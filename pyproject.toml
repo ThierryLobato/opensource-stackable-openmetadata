@@ -39,7 +39,7 @@ clean = { cmd = "docker compose down -v", help = "Stop the stack and delete all 
 health = { cmd = "python scripts/health.py", help = "Check every service and all three dbt targets" }
 ps = { cmd = "docker compose ps", help = "Show service status" }
 logs = { cmd = "docker compose logs -f --tail=100", help = "Follow logs" }
-lock = { sequence = [{ cmd = "uv lock" }, { cmd = "uv lock --project platform/airflow" }], help = "Refresh both lockfiles after changing a pyproject.toml" }
+lock = { sequence = [{ cmd = "uv lock" }, { cmd = "uv lock --project platform/airflow" }, { cmd = "uv lock --project platform/airflow/catalog" }], help = "Refresh the lockfiles after changing a pyproject.toml" }
 lint = { cmd = "pre-commit run --all-files", help = "Run every pre-commit hook on all files" }
 validate = { cmd = "vend validate --root . --no-lint", help = "Check every product definition" }
 validate-contracts = { cmd = "uv run --group contracts vend validate --root .", help = "As validate, and also lint every contract" }

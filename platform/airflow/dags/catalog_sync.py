@@ -1,0 +1,40 @@
+"""Keep OpenMetadata in step with the lake: runs after any product has finished.
+
+Only defined when the `catalog` profile is switched on. The task gets the ingestion
+bot's token from the Airflow connection `openmetadata`; no other task receives it.
+"""
+
+import os
+from datetime import datetime
+from functools import reduce
+from operator import or_
+from pathlib import Path
+
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.sdk import DAG, Asset
+
+from vend import naming
+from vend.product import load_valid_products
+
+PLATFORM = Path(os.environ.get("PLATFORM_DIR", "/opt/platform"))
+ENABLED = "catalog" in os.environ.get("COMPOSE_PROFILES", "").split(",")
+
+if ENABLED:
+    assets = [
+        Asset(naming.asset_name(product.domain, product.name))
+        for product in load_valid_products(PLATFORM / "products")
+    ]
+    with DAG(
+        dag_id="catalog_sync",
+        schedule=reduce(or_, assets) if assets else None,
+        start_date=datetime(2026, 1, 1),
+        catchup=False,
+        max_active_runs=1,
+        tags=["platform"],
+    ):
+        BashOperator(
+            task_id="sync_openmetadata",
+            bash_command="/opt/catalog-venv/bin/python /opt/platform/catalog/sync.py",
+            env={"OPENMETADATA_TOKEN": "{{ conn.openmetadata.password }}"},
+            append_env=True,
+        )

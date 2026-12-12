@@ -1,4 +1,4 @@
-"""Create .env from .env.example, filling every empty value with a random secret."""
+"""Create or complete .env from .env.example, giving every empty value a random secret."""
 
 import base64
 import secrets
@@ -6,32 +6,50 @@ import stat
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FERNET_KEY = "AIRFLOW_FERNET_KEY"
+# Airflow wants a URL-safe key, OpenMetadata a standard base64 one.
+KEY_ENCODERS = {
+    "AIRFLOW_FERNET_KEY": base64.urlsafe_b64encode,
+    "OPENMETADATA_FERNET_KEY": base64.b64encode,
+}
 
 
 def generate(name: str) -> str:
-    if name == FERNET_KEY:
-        return base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
+    if name in KEY_ENCODERS:
+        return KEY_ENCODERS[name](secrets.token_bytes(32)).decode()
     return secrets.token_hex(24)
 
 
-def render(template: str) -> str:
+def setting(line: str) -> str | None:
+    name, separator, _ = line.partition("=")
+    return name if separator and name.isupper() and name.replace("_", "").isalnum() else None
+
+
+def render(template: str, existing: str = "") -> str:
+    """Return what to write: the whole file, or only the settings `existing` lacks."""
+    known = {setting(line) for line in existing.splitlines()}
     lines = []
     for line in template.splitlines():
-        name, separator, value = line.partition("=")
-        if separator and not value and name.isupper():
+        name = setting(line)
+        if existing and (name is None or name in known):
+            continue
+        if name and line.endswith("="):
             line = f"{name}={generate(name)}"
         lines.append(line)
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" if lines else ""
 
 
 def main() -> None:
     target = ROOT / ".env"
-    if target.exists():
+    template = (ROOT / ".env.example").read_text()
+    existing = target.read_text() if target.exists() else ""
+    addition = render(template, existing)
+    if not addition:
         return
-    target.write_text(render((ROOT / ".env.example").read_text()), newline="\n")
+    with target.open("a", newline="\n") as file:
+        file.write(addition)
     target.chmod(stat.S_IRUSR | stat.S_IWUSR)
-    print("Created .env with generated secrets.")
+    names = [setting(line) for line in addition.splitlines() if setting(line)]
+    print(f"{'Updated' if existing else 'Created'} .env: {', '.join(names)}")
 
 
 if __name__ == "__main__":

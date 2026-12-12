@@ -17,6 +17,7 @@ from pathlib import Path
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG, Asset
 
+from vend import naming
 from vend.dependencies import upstream_products
 from vend.product import Engine, Product, load_product, product_directories
 
@@ -68,7 +69,7 @@ def contract_command(product: Product) -> str:
 
 
 def asset(product: Product) -> Asset:
-    return Asset(f"product/{product.domain}/{product.name}")
+    return Asset(naming.asset_name(product.domain, product.name))
 
 
 def build_dag(product: Product, upstream: list[Product]) -> DAG:

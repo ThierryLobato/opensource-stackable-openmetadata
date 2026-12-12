@@ -6,7 +6,9 @@ ingestion, medallion layers, contract checks and metadata registration.
 
 **Status:** the vending machine works for products fed by a REST API, on DuckDB, Trino or
 Spark, with Polars for Python models: `vend new` scaffolds a product and Airflow runs it end
-to end. OpenMetadata and access control are not built yet. See [`spikes/phase0/`](spikes/phase0/) for the proof of the architecture.
+to end, and OpenMetadata can be switched on as a catalog around it. Access control is not
+built yet: least privilege is a requirement of this project and the core stack does not meet
+it so far. See [`spikes/phase0/`](spikes/phase0/) for the proof of the architecture.
 
 ## Quickstart
 
@@ -114,6 +116,35 @@ declared: the order follows from the refs in the dbt models, and `uv run vend li
 
 `sales/order_items` reads `sales/menu`, so a run of `sales__menu` starts `sales__order_items`.
 
+## The catalog: OpenMetadata
+
+Optional. It needs about 2.5 GB of extra memory, so give Docker 8 GB. Add this line to `.env` and start again:
+
+```
+COMPOSE_PROFILES=catalog
+```
+
+```bash
+uv run poe up
+```
+
+OpenMetadata is then at http://localhost:8585. It creates its admin with a fixed default
+password (see `.env.example`); change it in the UI.
+
+After every product run that passed its contract test, the DAG `catalog_sync` brings
+OpenMetadata up to date. Unpause it once in Airflow. For each product it sets:
+
+- the tables of all three layers, read through Trino;
+- descriptions, test results and lineage from the dbt artifacts, across engines and products;
+- a team as owner, the domain and a data product with the gold tables as output ports;
+- the data contract, imported from `contract.odcs.yaml`.
+
+Airflow only holds the token of OpenMetadata's ingestion bot, as an encrypted connection.
+OpenMetadata has its own database role that can reach only its own database.
+
+Not there yet: DAGs as pipelines in the lineage, tags from the contract, and owners taken
+from an identity provider instead of from the contract.
+
 ## Development
 
 ```bash
@@ -124,13 +155,14 @@ installs the git hooks. They run ruff on Python and sqlfluff on the dbt models, 
 versions taken from `uv.lock`. SQL uses uppercase keywords and lowercase identifiers.
 `uv run poe test` runs the unit tests of the CLI and `uv run poe lint` runs every hook.
 
-There are two lockfiles: `uv.lock` for the tooling in this repository and
-`platform/airflow/uv.lock` for what the Airflow image installs. After changing a
+There are three lockfiles: `uv.lock` for the tooling in this repository and
+`platform/airflow/uv.lock` for what the Airflow tasks run, plus
+`platform/airflow/catalog/uv.lock` for the OpenMetadata ingestion. After changing a
 `pyproject.toml`, run `uv run poe lock`.
 
 Measured when idle: about 1.9 GB of memory in total, of which Trino 0.9 GB and the three
 Airflow processes 0.8 GB. With five products running at once the scheduler and Trino each
-used about 1.3 GB. The Airflow image is 4.3 GB because it carries dbt with three
+used about 1.3 GB. The Airflow image is 4.7 GB because it carries dbt with three
 adapters, DuckDB, Polars, PySpark, a JVM and the Iceberg jars.
 
 The stack has no authentication between services and is meant for local development only.

@@ -23,5 +23,12 @@ RUN UV_PROJECT_ENVIRONMENT="$PLATFORM_VENV" uv sync --frozen --no-cache \
         "$base/iceberg-aws-bundle/${ICEBERG_VERSION}/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" \
     && for tool in dbt datacontract dlt; do ln -s "$PLATFORM_VENV/bin/$tool" "/usr/local/bin/$tool"; done
 
+# OpenMetadata ingestion needs its own interpreter and environment: its dependencies
+# conflict with both Airflow's and dbt's.
+ENV CATALOG_VENV=/opt/catalog-venv UV_PYTHON_INSTALL_DIR=/opt/uv-python
+COPY catalog/pyproject.toml catalog/uv.lock /opt/catalog-runtime/
+RUN UV_PROJECT_ENVIRONMENT="$CATALOG_VENV" uv sync --frozen --no-cache \
+        --project /opt/catalog-runtime --python 3.11
+
 USER airflow
 RUN "$PLATFORM_VENV/bin/python" -c "import duckdb; duckdb.sql('INSTALL httpfs; INSTALL iceberg')"

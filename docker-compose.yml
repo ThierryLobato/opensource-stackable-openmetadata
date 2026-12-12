@@ -33,12 +33,16 @@ x-airflow-common: &airflow-common
     DBT_PROFILES_DIR: /opt/platform/dbt
     DBT_PROJECT_DIR: /opt/platform/dbt
     PYTHONPATH: /opt/platform/vending
+    # The catalog DAG only exists when the catalog profile is switched on in .env.
+    COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
+    OPENMETADATA_URL: http://openmetadata-server:8585
   volumes:
     - ./platform/airflow/dags:/opt/airflow/dags
     - ./dbt:/opt/platform/dbt
     - ./products:/opt/platform/products
     - ./platform/ingestion:/opt/platform/ingestion
     - ./vending/vend:/opt/platform/vending/vend:ro
+    - ./platform/catalog:/opt/platform/catalog:ro
     - airflow-logs:/opt/airflow/logs
   depends_on: &airflow-depends-on
     postgres: {condition: service_healthy}
@@ -179,7 +183,87 @@ services:
       <<: *airflow-depends-on
       airflow-init: {condition: service_completed_successfully}
 
+  # --- Profile "catalog": OpenMetadata. Enable with COMPOSE_PROFILES=catalog in .env. ---
+
+  openmetadata-db-init:
+    profiles: [catalog]
+    image: postgres:17
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      OPENMETADATA_DB_PASSWORD: ${OPENMETADATA_DB_PASSWORD:-}
+    volumes:
+      - ./platform/openmetadata/db-init.sh:/db-init.sh:ro
+    entrypoint: ["sh", "/db-init.sh"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  elasticsearch:
+    profiles: [catalog]
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.3.0
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE 'green|yellow'"]
+      interval: 10s
+      retries: 30
+
+  openmetadata-migrate:
+    profiles: [catalog]
+    image: docker.getcollate.io/openmetadata/server:2.1.1
+    command: ./bootstrap/openmetadata-ops.sh migrate
+    environment: &openmetadata-env
+      DB_DRIVER_CLASS: org.postgresql.Driver
+      DB_SCHEME: postgresql
+      DB_PARAMS: sslmode=disable
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: openmetadata
+      DB_USER_PASSWORD: ${OPENMETADATA_DB_PASSWORD:-}
+      OM_DATABASE: openmetadata
+      SEARCH_TYPE: elasticsearch
+      ELASTICSEARCH_HOST: elasticsearch
+      ELASTICSEARCH_PORT: "9200"
+      ELASTICSEARCH_SCHEME: http
+      FERNET_KEY: ${OPENMETADATA_FERNET_KEY:-}
+      # Ingestion runs from this platform's own Airflow, not from one OpenMetadata manages.
+      PIPELINE_SERVICE_CLIENT_ENABLED: "false"
+      OPENMETADATA_HEAP_OPTS: -Xmx1G -Xms1G
+    depends_on:
+      openmetadata-db-init: {condition: service_completed_successfully}
+      elasticsearch: {condition: service_healthy}
+
+  openmetadata-server:
+    profiles: [catalog]
+    image: docker.getcollate.io/openmetadata/server:2.1.1
+    environment: *openmetadata-env
+    ports:
+      - "${OPENMETADATA_PORT:-8585}:8585"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8586/healthcheck"]
+      interval: 10s
+      retries: 30
+      start_period: 60s
+    depends_on:
+      openmetadata-migrate: {condition: service_completed_successfully}
+
+  catalog-init:
+    <<: *airflow-common
+    profiles: [catalog]
+    environment:
+      <<: *airflow-env
+      OPENMETADATA_ADMIN_EMAIL: ${OPENMETADATA_ADMIN_EMAIL:-admin@open-metadata.org}
+      OPENMETADATA_ADMIN_PASSWORD: ${OPENMETADATA_ADMIN_PASSWORD:-admin}
+    entrypoint: ["python", "/opt/platform/catalog/bootstrap.py"]
+    depends_on:
+      airflow-init: {condition: service_completed_successfully}
+      openmetadata-server: {condition: service_healthy}
+
 volumes:
+  elasticsearch-data:
   postgres-data:
   s3-data:
   airflow-logs:

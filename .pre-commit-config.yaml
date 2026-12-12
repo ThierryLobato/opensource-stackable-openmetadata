@@ -64,3 +64,9 @@ repos:
         language: system
         files: ^platform/airflow/(pyproject\.toml|uv\.lock)$
         pass_filenames: false
+      - id: uv-lock-catalog
+        name: platform/airflow/catalog/uv.lock is current
+        entry: uv lock --check --project platform/airflow/catalog
+        language: system
+        files: ^platform/airflow/catalog/(pyproject\.toml|uv\.lock)$
+        pass_filenames: false

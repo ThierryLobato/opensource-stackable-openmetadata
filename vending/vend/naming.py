@@ -30,3 +30,8 @@ def model_name(product: str, name: str) -> str:
 
 def model_path(domain: str, product: str) -> str:
     return f"models/{domain}/{product}"
+
+
+def asset_name(domain: str, product: str) -> str:
+    """The Airflow asset a product updates when a run passed its contract test."""
+    return f"product/{domain}/{product}"

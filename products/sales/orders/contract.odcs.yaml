@@ -1,0 +1,82 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: sales-orders
+name: orders
+version: 1.0.0
+status: active
+domain: sales
+description:
+  purpose: Order facts from the webshop, one row per order.
+  usage: Revenue and order volume reporting.
+  limitations: Amounts are in the shop currency; refunds are not included.
+team:
+  name: sales
+tags: ["tier:gold"]
+servers:
+  - server: trino
+    type: trino
+    host: trino
+    port: 8080
+    catalog: lake
+    schema: sales__gold
+schema:
+  - name: orders__fct_orders
+    physicalName: orders__fct_orders
+    physicalType: table
+    description: Order facts.
+    properties:
+      - name: order_id
+        description: Identifier of the order.
+        logicalType: string
+        physicalType: varchar
+        primaryKey: true
+        required: true
+        unique: true
+      - name: customer_id
+        description: Identifier of the customer who placed the order.
+        logicalType: string
+        physicalType: varchar
+        required: true
+      - name: store_id
+        description: Identifier of the store that took the order.
+        logicalType: string
+        physicalType: varchar
+        required: true
+      - name: ordered_at
+        description: Moment the order was placed.
+        logicalType: date
+        physicalType: timestamp(6)
+        required: true
+      - name: order_date
+        description: Calendar date the order was placed.
+        logicalType: date
+        physicalType: date
+        required: true
+      - name: subtotal
+        description: Amount before tax.
+        logicalType: number
+        physicalType: decimal(18,2)
+        required: true
+      - name: tax_paid
+        description: Tax charged on the order.
+        logicalType: number
+        physicalType: decimal(18,2)
+        required: true
+      - name: order_total
+        description: Amount charged including tax.
+        logicalType: number
+        physicalType: decimal(18,2)
+        required: true
+        quality:
+          - type: sql
+            description: order_total equals subtotal plus tax_paid
+            query: SELECT count(*) FROM orders__fct_orders WHERE order_total <> subtotal + tax_paid
+            mustBe: 0
+          - type: sql
+            description: order_total is never negative
+            query: SELECT count(*) FROM orders__fct_orders WHERE order_total < 0
+            mustBe: 0
+    quality:
+      - type: library
+        metric: rowCount
+        mustBeGreaterThan: 0

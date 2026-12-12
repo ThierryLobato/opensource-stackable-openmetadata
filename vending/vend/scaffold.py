@@ -1,0 +1,88 @@
+"""Generate the files of a new data product."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from jinja2 import Environment, PackageLoader, StrictUndefined
+
+from vend import naming
+from vend.contract import SUPPORTED_API_VERSION
+from vend.product import PRODUCT_FILE, Engine
+
+SCAFFOLDED_ENGINES = (Engine.DUCKDB,)
+
+
+@dataclass(frozen=True)
+class ScaffoldRequest:
+    domain: str
+    product: str
+    base_url: str
+    resources: list[str]
+    key: str
+    engine: Engine = Engine.DUCKDB
+
+
+def _environment(engine: Engine) -> Environment:
+    # The generated files contain dbt's own {{ }} and {% %}, so the templates use [[ ]] and [% %].
+    return Environment(
+        loader=PackageLoader("vend", f"templates/{engine.value}"),
+        variable_start_string="[[",
+        variable_end_string="]]",
+        block_start_string="[%",
+        block_end_string="%]",
+        undefined=StrictUndefined,
+        keep_trailing_newline=True,
+    )
+
+
+def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
+    """Return every file to create, keyed by path, without touching the disk."""
+    for kind, name in (("domain", request.domain), ("product", request.product)):
+        if not naming.is_valid_name(name):
+            raise ValueError(f"{kind} '{name}' must be lowercase snake_case without '__'")
+    if request.engine not in SCAFFOLDED_ENGINES:
+        supported = ", ".join(e.value for e in SCAFFOLDED_ENGINES)
+        raise ValueError(f"no templates for engine '{request.engine.value}' yet; use {supported}")
+
+    env = _environment(request.engine)
+    context = {
+        "domain": request.domain,
+        "product": request.product,
+        "base_url": request.base_url,
+        "resources": request.resources,
+        "key": request.key,
+        "api_version": SUPPORTED_API_VERSION,
+        "gold_schema": naming.schema(request.domain, "gold"),
+    }
+    product_dir = root / "products" / request.domain / request.product
+    models = root / "dbt" / naming.model_path(request.domain, request.product)
+
+    def render(template: str, **extra: str) -> str:
+        return env.get_template(template).render(**context, **extra)
+
+    files = {
+        product_dir / "contract.odcs.yaml": render("contract.odcs.yaml.j2"),
+        product_dir / PRODUCT_FILE: render("product.yml.j2"),
+        models / "sources.yml": render("sources.yml.j2"),
+        models / "schema.yml": render("schema.yml.j2"),
+    }
+    for resource in request.resources:
+        names = {
+            "bronze": naming.model_name(request.product, f"raw_{resource}"),
+            "silver": naming.model_name(request.product, resource),
+            "gold": naming.model_name(request.product, f"fct_{resource}"),
+        }
+        for layer, model in names.items():
+            files[models / layer / f"{model}.sql"] = render(f"{layer}.sql.j2", resource=resource)
+    return files
+
+
+def create(request: ScaffoldRequest, root: Path) -> list[Path]:
+    files = plan(request, root)
+    existing = [path for path in files if path.exists()]
+    if existing:
+        raise FileExistsError(f"refusing to overwrite {existing[0].relative_to(root)}")
+    for path, content in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    return list(files)

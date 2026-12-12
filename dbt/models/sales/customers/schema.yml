@@ -1,0 +1,15 @@
+version: 2
+
+models:
+  - name: customers__raw_customers
+    description: "customers exactly as landed, one row per record per load."
+  - name: customers__customers
+    description: "One row per id, latest load wins."
+    columns:
+      - name: id
+        data_tests: [not_null, unique]
+  - name: customers__fct_customers
+    description: "The table the data contract describes."
+    columns:
+      - name: id
+        data_tests: [not_null, unique]

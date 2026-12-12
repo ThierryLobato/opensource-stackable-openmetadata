@@ -1,0 +1,32 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: sales-customers
+name: customers
+version: 0.1.0
+status: draft
+domain: sales
+description:
+  purpose: Describe what customers delivers and to whom.
+team:
+  name: sales
+servers:
+  - server: trino
+    type: trino
+    host: trino
+    port: 8080
+    catalog: lake
+    schema: sales__gold
+schema:
+  - name: customers__fct_customers
+    physicalName: customers__fct_customers
+    physicalType: table
+    properties:
+      - name: id
+        logicalType: string
+        primaryKey: true
+        required: true
+        unique: true
+    quality:
+      - type: library
+        metric: rowCount
+        mustBeGreaterThan: 0

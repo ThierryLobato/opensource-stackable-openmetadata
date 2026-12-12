@@ -1,0 +1,34 @@
+apiVersion: [[ api_version ]]
+kind: DataContract
+id: [[ domain ]]-[[ product ]]
+name: [[ product ]]
+version: 0.1.0
+status: draft
+domain: [[ domain ]]
+description:
+  purpose: Describe what [[ product ]] delivers and to whom.
+team:
+  name: [[ domain ]]
+servers:
+  - server: trino
+    type: trino
+    host: trino
+    port: 8080
+    catalog: lake
+    schema: [[ gold_schema ]]
+schema:
+[%- for resource in resources %]
+  - name: [[ product ]]__fct_[[ resource ]]
+    physicalName: [[ product ]]__fct_[[ resource ]]
+    physicalType: table
+    properties:
+      - name: [[ key ]]
+        logicalType: string
+        primaryKey: true
+        required: true
+        unique: true
+    quality:
+      - type: library
+        metric: rowCount
+        mustBeGreaterThan: 0
+[%- endfor %]

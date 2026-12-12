@@ -1,6 +1,7 @@
 [tool.ruff]
 target-version = "py313"
 line-length = 100
+src = ["vending"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ANN", "SIM"]

@@ -1,0 +1,12 @@
+name: lakehouse
+version: "0.1.0"
+profile: lakehouse
+model-paths: ["models"]
+macro-paths: ["macros"]
+target-path: "target_{{ target.name }}"
+
+models:
+  lakehouse:
+    +materialized: "{{ 'iceberg_table' if target.type == 'duckdb' else 'table' }}"
+    # dbt-spark needs 'iceberg' here; dbt-trino reads the same key as the data file format.
+    +file_format: "{{ 'iceberg' if target.type == 'spark' else 'parquet' }}"

@@ -13,3 +13,11 @@ repos:
       - id: ruff-check
         args: [--fix]
       - id: ruff-format
+  - repo: https://github.com/sqlfluff/sqlfluff
+    rev: 4.6.0
+    hooks:
+      - id: sqlfluff-lint
+        files: ^dbt/models/.*\.sql$
+      - id: sqlfluff-fix
+        files: ^dbt/models/.*\.sql$
+        stages: [manual]

@@ -1,0 +1,87 @@
+{
+  "$defs": {
+    "Engine": {
+      "enum": [
+        "duckdb",
+        "trino",
+        "spark"
+      ],
+      "title": "Engine",
+      "type": "string"
+    },
+    "RestApiSource": {
+      "additionalProperties": false,
+      "description": "Paginated JSON API; every resource becomes a folder of Parquet files.",
+      "properties": {
+        "type": {
+          "const": "rest_api",
+          "title": "Type",
+          "type": "string"
+        },
+        "base_url": {
+          "pattern": "^https?://",
+          "title": "Base Url",
+          "type": "string"
+        },
+        "resources": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Resources",
+          "type": "array"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        }
+      },
+      "required": [
+        "type",
+        "base_url",
+        "resources"
+      ],
+      "title": "RestApiSource",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "default": "contract.odcs.yaml",
+      "description": "Path of the ODCS data contract, relative to this file.",
+      "title": "Contract",
+      "type": "string"
+    },
+    "engine": {
+      "$ref": "#/$defs/Engine",
+      "default": "duckdb",
+      "description": "Engine dbt runs the models on."
+    },
+    "schedule": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Cron expression or @preset; leave out for manual runs only.",
+      "title": "Schedule"
+    },
+    "source": {
+      "$ref": "#/$defs/RestApiSource"
+    }
+  },
+  "required": [
+    "source"
+  ],
+  "title": "ProductSpec",
+  "type": "object"
+}

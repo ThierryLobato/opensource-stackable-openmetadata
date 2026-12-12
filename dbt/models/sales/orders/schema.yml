@@ -1,0 +1,19 @@
+version: 2
+
+models:
+  - name: orders__raw_orders
+    description: Orders exactly as landed, one row per order per load.
+  - name: orders__orders
+    description: One row per order, typed, amounts converted from cents.
+    columns:
+      - name: order_id
+        data_tests: [not_null, unique]
+  - name: orders__fct_orders
+    description: Order facts; the table the data contract describes.
+    columns:
+      - name: order_id
+        description: Identifier of the order.
+        data_tests: [not_null, unique]
+      - name: order_total
+        description: Amount charged including tax.
+        data_tests: [not_null]

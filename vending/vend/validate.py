@@ -1,0 +1,115 @@
+"""Checks a product must pass before the platform will build it."""
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from vend import naming
+from vend.contract import SUPPORTED_API_VERSION
+from vend.product import Product, load_product
+
+CATALOG = "lake"
+CONTRACT_SERVER = "trino"
+
+
+def _format(error: ValidationError) -> list[str]:
+    return [
+        f"{'.'.join(str(part) for part in e['loc']) or 'file'}: {e['msg']}" for e in error.errors()
+    ]
+
+
+def _name_issues(product: Product) -> list[str]:
+    issues = []
+    for kind, name in (("domain", product.domain), ("product", product.name)):
+        if not naming.is_valid_name(name):
+            issues.append(f"{kind} directory '{name}' must be lowercase snake_case without '__'")
+    return issues
+
+
+def _contract_issues(product: Product) -> list[str]:
+    contract = product.contract
+    issues = []
+    if contract.api_version != SUPPORTED_API_VERSION:
+        issues.append(
+            f"contract apiVersion is {contract.api_version}; OpenMetadata only imports "
+            f"{SUPPORTED_API_VERSION}"
+        )
+    if contract.kind != "DataContract":
+        issues.append(f"contract kind is '{contract.kind}', expected 'DataContract'")
+    if contract.domain != product.domain:
+        issues.append(
+            f"contract domain '{contract.domain}' does not match directory '{product.domain}'"
+        )
+    if contract.name != product.name:
+        issues.append(f"contract name '{contract.name}' does not match directory '{product.name}'")
+    if not contract.objects:
+        issues.append("contract has no schema objects")
+
+    server = contract.server(CONTRACT_SERVER)
+    gold = product.schema("gold")
+    if server is None:
+        issues.append(f"contract has no server named '{CONTRACT_SERVER}'")
+    elif (server.type, server.catalog, server.schema_name) != ("trino", CATALOG, gold):
+        issues.append(
+            f"contract server '{CONTRACT_SERVER}' must be type trino, catalog {CATALOG}, "
+            f"schema {gold}"
+        )
+    return issues
+
+
+def _model_issues(product: Product, dbt_dir: Path) -> list[str]:
+    models = dbt_dir / product.model_path
+    issues = [
+        f"missing model directory {product.model_path}/{layer}"
+        for layer in naming.LAYERS
+        if not (models / layer).is_dir()
+    ]
+    prefix = naming.model_name(product.name, "")
+    for obj in product.contract.objects:
+        if not obj.table.startswith(prefix):
+            issues.append(f"contract table '{obj.table}' must start with '{prefix}'")
+            continue
+        model = models / "gold" / f"{obj.table}.sql"
+        if not model.is_file():
+            issues.append(f"contract table '{obj.table}' has no gold model {obj.table}.sql")
+            continue
+        sql = model.read_text()
+        if re.search(r"\*", sql):
+            continue
+        missing = [p.name for p in obj.properties if not re.search(rf"\b{p.name}\b", sql)]
+        if missing:
+            issues.append(f"gold model {obj.table}.sql does not mention contract columns {missing}")
+    return issues
+
+
+def _lint_issues(product: Product) -> list[str]:
+    executable = shutil.which("datacontract")
+    if executable is None:
+        return ["datacontract CLI not found; install datacontract-cli or pass --no-lint"]
+    result = subprocess.run(
+        [executable, "lint", str(product.contract_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        return []
+    return [f"datacontract lint failed:\n{(result.stdout + result.stderr).strip()}"]
+
+
+def validate_product(directory: Path, dbt_dir: Path, lint: bool = True) -> list[str]:
+    """Return every problem found; an empty list means the product is valid."""
+    try:
+        product = load_product(directory)
+    except FileNotFoundError as error:
+        return [f"missing file: {error.filename}"]
+    except ValidationError as error:
+        return _format(error)
+
+    issues = _name_issues(product) + _contract_issues(product) + _model_issues(product, dbt_dir)
+    if lint:
+        issues += _lint_issues(product)
+    return issues

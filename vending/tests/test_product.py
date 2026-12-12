@@ -1,0 +1,56 @@
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from vend.product import Engine, ProductSpec, load_product, product_directories
+
+SOURCE = {"type": "rest_api", "base_url": "https://example.test", "resources": ["orders"]}
+
+
+def test_defaults() -> None:
+    spec = ProductSpec.model_validate({"source": SOURCE})
+    assert spec.engine is Engine.DUCKDB
+    assert spec.schedule is None
+    assert spec.contract == "contract.odcs.yaml"
+
+
+@pytest.mark.parametrize("schedule", ["0 6 * * *", "@daily"])
+def test_schedule_accepted(schedule: str) -> None:
+    assert ProductSpec.model_validate({"source": SOURCE, "schedule": schedule}).schedule == schedule
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"schedule": "every day"},
+        {"engine": "snowflake"},
+        {"owner": "someone"},
+        {"source": {**SOURCE, "resources": []}},
+        {"source": {**SOURCE, "resources": ["Order-Lines"]}},
+        {"source": {**SOURCE, "base_url": "ftp://example.test"}},
+        {"source": {**SOURCE, "type": "sql_database"}},
+    ],
+)
+def test_invalid_spec_rejected(override: dict) -> None:
+    with pytest.raises(ValidationError):
+        ProductSpec.model_validate({"source": SOURCE, **override})
+
+
+def test_load_product_derives_identity_from_path(product_dir: Path) -> None:
+    product = load_product(product_dir)
+    assert (product.domain, product.name) == ("sales", "orders")
+    assert product.dag_id == "sales__orders"
+    assert product.schema("gold") == "sales__gold"
+    assert product.contract.objects[0].table == "orders__fct_orders"
+
+
+def test_product_directories_finds_only_products(repo: Path, product_dir: Path) -> None:
+    (repo / "products" / "sales" / "notes").mkdir()
+    assert product_directories(repo / "products") == [product_dir]
+
+
+def test_committed_json_schema_is_current() -> None:
+    committed = Path(__file__).parents[2] / "products" / "product.schema.json"
+    assert yaml.safe_load(committed.read_text()) == ProductSpec.model_json_schema()

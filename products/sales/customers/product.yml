@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=../../product.schema.json
+contract: contract.odcs.yaml
+engine: duckdb
+source:
+  type: rest_api
+  base_url: https://jaffle-shop.scalevector.ai/api/v1
+  resources:
+    - customers

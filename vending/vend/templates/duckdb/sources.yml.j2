@@ -1,0 +1,11 @@
+version: 2
+
+sources:
+  - name: landing_[[ product ]]
+    description: Parquet files written by the ingestion task into the landing zone.
+    meta:
+      external_location: "read_parquet('s3://{{ env_var('LANDING_BUCKET') }}/[[ product ]]/{name}/*.parquet', filename = true)"
+    tables:
+[%- for resource in resources %]
+      - name: [[ resource ]]
+[%- endfor %]

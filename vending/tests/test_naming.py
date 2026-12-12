@@ -1,0 +1,22 @@
+import pytest
+
+from vend import naming
+
+
+@pytest.mark.parametrize("name", ["sales", "order_lines", "a1", "web_shop_2"])
+def test_valid_names(name: str) -> None:
+    assert naming.is_valid_name(name)
+
+
+@pytest.mark.parametrize(
+    "name", ["Sales", "1orders", "order__lines", "orders_", "_orders", "a-b", ""]
+)
+def test_invalid_names(name: str) -> None:
+    assert not naming.is_valid_name(name)
+
+
+def test_derived_names() -> None:
+    assert naming.dag_id("sales", "orders") == "sales__orders"
+    assert naming.schema("sales", "gold") == "sales__gold"
+    assert naming.model_name("orders", "fct_orders") == "orders__fct_orders"
+    assert naming.model_path("sales", "orders") == "models/sales/orders"

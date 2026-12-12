@@ -1,0 +1,71 @@
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+import yaml
+
+from vend.validate import validate_product
+
+
+def issues(repo: Path, product_dir: Path) -> list[str]:
+    return validate_product(product_dir, repo / "dbt", lint=False)
+
+
+def edit_yaml(path: Path, change: Callable[[dict], None]) -> None:
+    document = yaml.safe_load(path.read_text())
+    change(document)
+    path.write_text(yaml.safe_dump(document))
+
+
+def test_scaffolded_product_is_valid(repo: Path, product_dir: Path) -> None:
+    assert issues(repo, product_dir) == []
+
+
+def test_missing_contract_reported(repo: Path, product_dir: Path) -> None:
+    (product_dir / "contract.odcs.yaml").unlink()
+    assert any("missing file" in issue for issue in issues(repo, product_dir))
+
+
+def test_invalid_product_file_reported(repo: Path, product_dir: Path) -> None:
+    edit_yaml(product_dir / "product.yml", lambda d: d.update(engine="snowflake"))
+    assert any(issue.startswith("engine") for issue in issues(repo, product_dir))
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (lambda d: d.update(apiVersion="v3.2.0"), "apiVersion"),
+        (lambda d: d.update(domain="finance"), "contract domain"),
+        (lambda d: d.update(name="invoices"), "contract name"),
+        (lambda d: d.update(servers=[]), "no server named"),
+        (lambda d: d["servers"][0].update(schema="sales__silver"), "schema sales__gold"),
+        (lambda d: d.update(schema=[]), "no schema objects"),
+        (lambda d: d["schema"][0].update(physicalName="fct_orders"), "must start with"),
+        (lambda d: d["schema"][0].update(physicalName="orders__missing"), "no gold model"),
+    ],
+)
+def test_contract_rules(
+    repo: Path, product_dir: Path, change: Callable[[dict], None], expected: str
+) -> None:
+    edit_yaml(product_dir / "contract.odcs.yaml", change)
+    assert any(expected in issue for issue in issues(repo, product_dir))
+
+
+def test_missing_layer_directory_reported(repo: Path, product_dir: Path) -> None:
+    silver = repo / "dbt" / "models" / "sales" / "orders" / "silver"
+    for model in silver.iterdir():
+        model.unlink()
+    silver.rmdir()
+    assert any("models/sales/orders/silver" in issue for issue in issues(repo, product_dir))
+
+
+def test_gold_model_must_mention_contract_columns(repo: Path, product_dir: Path) -> None:
+    gold = repo / "dbt" / "models" / "sales" / "orders" / "gold" / "orders__fct_orders.sql"
+    gold.write_text("SELECT order_total FROM {{ ref('orders__orders') }}\n")
+    assert any("contract columns ['id']" in issue for issue in issues(repo, product_dir))
+
+
+def test_invalid_directory_name_reported(repo: Path, product_dir: Path) -> None:
+    renamed = product_dir.with_name("Orders")
+    product_dir.rename(renamed)
+    assert any("lowercase snake_case" in issue for issue in issues(repo, renamed))

@@ -1,0 +1,32 @@
+"""Names derived from a product's place in the repository.
+
+Everything downstream (DAG ids, schemas, model paths) follows from the directory
+products/<domain>/<product>/, so a name never has to be configured twice.
+"""
+
+import re
+
+LAYERS = ("bronze", "silver", "gold")
+SEPARATOR = "__"
+_NAME = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
+
+
+def is_valid_name(name: str) -> bool:
+    """Lowercase snake_case without a double underscore, which is the separator."""
+    return bool(_NAME.match(name))
+
+
+def dag_id(domain: str, product: str) -> str:
+    return f"{domain}{SEPARATOR}{product}"
+
+
+def schema(domain: str, layer: str) -> str:
+    return f"{domain}{SEPARATOR}{layer}"
+
+
+def model_name(product: str, name: str) -> str:
+    return f"{product}{SEPARATOR}{name}"
+
+
+def model_path(domain: str, product: str) -> str:
+    return f"models/{domain}/{product}"

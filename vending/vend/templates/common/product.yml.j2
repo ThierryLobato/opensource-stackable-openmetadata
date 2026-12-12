@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../product.schema.json
+contract: contract.odcs.yaml
+engine: [[ engine ]]
+source:
+  type: rest_api
+  base_url: [[ base_url ]]
+  resources:
+[%- for resource in resources %]
+    - [[ resource ]]
+[%- endfor %]
+[%- if params %]
+  params:
+[%- for key, value in params.items() %]
+    [[ key ]]: "[[ value ]]"
+[%- endfor %]
+[%- endif %]

@@ -10,11 +10,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /usr/local/bin/uv
 
-# dbt, the engines and the contract tooling live in their own virtualenv so their
-# dependency tree never has to resolve against Airflow's.
-COPY requirements-platform.txt /tmp/requirements-platform.txt
-RUN uv venv "$PLATFORM_VENV" --python "$(command -v python)" \
-    && uv pip install --no-cache --python "$PLATFORM_VENV/bin/python" -r /tmp/requirements-platform.txt \
+# dbt, the engines and the contract tooling live in their own uv-managed environment,
+# installed from the lockfile, so their dependency tree never has to resolve against Airflow's.
+COPY pyproject.toml uv.lock /opt/platform-runtime/
+RUN UV_PROJECT_ENVIRONMENT="$PLATFORM_VENV" uv sync --frozen --no-cache \
+        --project /opt/platform-runtime --python "$(command -v python)" \
     && jars="$("$PLATFORM_VENV/bin/python" -c 'import pyspark, pathlib; print(pathlib.Path(pyspark.__file__).parent / "jars")')" \
     && base=https://repo1.maven.org/maven2/org/apache/iceberg \
     && curl -fsSL -o "$jars/iceberg-spark-runtime-${SPARK_SCALA}-${ICEBERG_VERSION}.jar" \

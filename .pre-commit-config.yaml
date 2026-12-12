@@ -1,23 +1,66 @@
+# Every hook runs from the uv-managed project environment, so tool versions come
+# from uv.lock and nowhere else. Run `uv sync` and `uv run poe setup` once.
 repos:
-  - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+  - repo: local
     hooks:
       - id: end-of-file-fixer
+        name: fix end of files
+        entry: uv run --frozen end-of-file-fixer
+        language: system
+        types: [text]
       - id: trailing-whitespace
+        name: trim trailing whitespace
+        entry: uv run --frozen trailing-whitespace-fixer
+        language: system
+        types: [text]
       - id: check-yaml
+        name: check yaml
+        entry: uv run --frozen check-yaml
+        language: system
+        types: [yaml]
       - id: check-added-large-files
+        name: check for added large files
+        entry: uv run --frozen check-added-large-files
+        language: system
       - id: detect-private-key
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.7
-    hooks:
+        name: detect private key
+        entry: uv run --frozen detect-private-key
+        language: system
+        types: [text]
       - id: ruff-check
-        args: [--fix]
+        name: ruff check
+        entry: uv run --frozen ruff check --fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
       - id: ruff-format
-  - repo: https://github.com/sqlfluff/sqlfluff
-    rev: 4.6.0
-    hooks:
+        name: ruff format
+        entry: uv run --frozen ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
       - id: sqlfluff-lint
+        name: sqlfluff lint
+        entry: uv run --frozen sqlfluff lint
+        language: system
         files: ^dbt/models/.*\.sql$
+        require_serial: true
       - id: sqlfluff-fix
+        name: sqlfluff fix
+        entry: uv run --frozen sqlfluff fix
+        language: system
         files: ^dbt/models/.*\.sql$
         stages: [manual]
+        require_serial: true
+      - id: uv-lock
+        name: uv.lock is current
+        entry: uv lock --check
+        language: system
+        files: ^(pyproject\.toml|uv\.lock|vending/pyproject\.toml)$
+        pass_filenames: false
+      - id: uv-lock-runtime
+        name: platform/airflow/uv.lock is current
+        entry: uv lock --check --project platform/airflow
+        language: system
+        files: ^platform/airflow/(pyproject\.toml|uv\.lock)$
+        pass_filenames: false

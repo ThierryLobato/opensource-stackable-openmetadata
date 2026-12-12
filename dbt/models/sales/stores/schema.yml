@@ -1,0 +1,15 @@
+version: 2
+
+models:
+  - name: stores__raw_stores
+    description: "stores exactly as landed, one row per record per load."
+  - name: stores__stores
+    description: "One row per store, latest load wins. Built by Trino."
+    columns:
+      - name: id
+        data_tests: [not_null, unique]
+  - name: stores__fct_stores
+    description: "The table the data contract describes."
+    columns:
+      - name: store_id
+        data_tests: [not_null, unique]

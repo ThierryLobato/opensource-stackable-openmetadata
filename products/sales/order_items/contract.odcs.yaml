@@ -1,0 +1,59 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: sales-order_items
+name: order_items
+version: 0.1.0
+status: draft
+domain: sales
+description:
+  purpose: Order lines enriched with the menu item that was sold.
+team:
+  name: sales
+servers:
+- server: trino
+  type: trino
+  host: trino
+  port: 8080
+  catalog: lake
+  schema: sales__gold
+schema:
+- name: order_items__fct_items
+  physicalName: order_items__fct_items
+  physicalType: table
+  properties:
+  - name: item_id
+    logicalType: string
+    physicalType: varchar
+    description: Identifier of the order line.
+    primaryKey: true
+    required: true
+    unique: true
+  - name: order_id
+    logicalType: string
+    physicalType: varchar
+    description: Order the line belongs to.
+    required: true
+  - name: sku
+    logicalType: string
+    physicalType: varchar
+    description: Stock keeping unit that was sold.
+    required: true
+  - name: product_name
+    logicalType: string
+    physicalType: varchar
+    description: Name of the item, from the menu product.
+    required: true
+  - name: product_type
+    logicalType: string
+    physicalType: varchar
+    description: Kind of item, from the menu product.
+    required: true
+  - name: price
+    logicalType: number
+    physicalType: decimal(18,2)
+    description: Price in dollars, from the menu product.
+    required: true
+  quality:
+  - type: library
+    metric: rowCount
+    mustBeGreaterThan: 0

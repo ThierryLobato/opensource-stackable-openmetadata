@@ -1,0 +1,17 @@
+version: 2
+
+models:
+  - name: order_items__raw_items
+    description: "items exactly as landed, one row per record per load."
+  - name: order_items__items
+    description: "One row per id, latest load wins."
+    columns:
+      - name: id
+        data_tests: [not_null, unique]
+  - name: order_items__fct_items
+    description: "Order lines with the menu item they refer to. A Polars model that joins this product's items to the menu product."
+    columns:
+      - name: item_id
+        data_tests: [not_null, unique]
+      - name: product_name
+        data_tests: [not_null]

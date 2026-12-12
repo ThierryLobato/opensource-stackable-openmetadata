@@ -1,7 +1,7 @@
 name: opensource-dbt-engine
 
 x-lakekeeper-env: &lakekeeper-env
-  LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY:?run make env}
+  LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY:?run uv run poe env}
   LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/lakekeeper
   LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/lakekeeper
 

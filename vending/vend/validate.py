@@ -72,12 +72,16 @@ def _model_issues(product: Product, dbt_dir: Path) -> list[str]:
         if not obj.table.startswith(prefix):
             issues.append(f"contract table '{obj.table}' must start with '{prefix}'")
             continue
-        model = models / "gold" / f"{obj.table}.sql"
+        gold = models / "gold"
+        if (gold / f"{obj.table}.py").is_file():
+            # A Python model builds its columns at run time; the contract test checks them.
+            continue
+        model = gold / f"{obj.table}.sql"
         if not model.is_file():
-            issues.append(f"contract table '{obj.table}' has no gold model {obj.table}.sql")
+            issues.append(f"contract table '{obj.table}' has no gold model {obj.table}.sql or .py")
             continue
         sql = model.read_text()
-        if re.search(r"\*", sql):
+        if "*" in sql:
             continue
         missing = [p.name for p in obj.properties if not re.search(rf"\b{p.name}\b", sql)]
         if missing:

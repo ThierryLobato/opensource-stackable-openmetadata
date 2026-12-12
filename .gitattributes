@@ -1,0 +1,2 @@
+# Scripts and SQL are mounted into Linux containers, where CRLF line endings break them.
+* text=auto eol=lf

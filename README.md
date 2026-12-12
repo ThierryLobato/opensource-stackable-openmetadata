@@ -4,24 +4,30 @@ A data product vending machine: an open source data platform where a team orders
 The pull request contains a data contract and a product definition; the platform provides
 ingestion, medallion layers, contract checks and metadata registration.
 
-**Status:** the vending machine works for DuckDB products fed by a REST API: `vend new`
-scaffolds a product and Airflow runs it end to end. Trino and Spark as product engines,
-OpenMetadata and access control are not built yet. See [`spikes/phase0/`](spikes/phase0/) for the proof of the architecture.
+**Status:** the vending machine works for products fed by a REST API, on DuckDB, Trino or
+Spark, with Polars for Python models: `vend new` scaffolds a product and Airflow runs it end
+to end. OpenMetadata and access control are not built yet. See [`spikes/phase0/`](spikes/phase0/) for the proof of the architecture.
 
 ## Quickstart
 
-Requires Docker with Compose v2, `make` and `openssl`. Give Docker at least 4 GB of memory.
+Requires Docker with Compose v2 and [uv](https://docs.astral.sh/uv/). Give Docker at least
+6 GB of memory. The commands are the same on macOS, Linux and Windows; only uv manages
+Python packages, for the tooling here and inside the Airflow image.
 
 ```bash
-make up
+uv sync
 ```
 
 ```bash
-make health
+uv run poe up
 ```
 
-`make up` creates `.env` with generated secrets, builds the Airflow image and starts
-everything. The first build downloads about 4 GB.
+```bash
+uv run poe health
+```
+
+`poe up` creates `.env` with generated secrets, builds the Airflow image and starts
+everything. The first build downloads about 4 GB. `uv run poe` lists every task.
 
 | Service | URL | Notes |
 |---|---|---|
@@ -30,14 +36,15 @@ everything. The first build downloads about 4 GB.
 | Lakekeeper | http://localhost:8181 | Iceberg REST catalog |
 | Object storage console | http://localhost:9001 | keys are in `.env` |
 
-`make down` stops the stack and keeps the data; `make clean` also deletes the data.
+`uv run poe down` stops the stack and keeps the data; `uv run poe clean` also deletes the data.
+
+On Windows, clone with the line endings the repository asks for (`.gitattributes` forces LF);
+scripts that run inside the Linux containers break on CRLF.
 
 ## Ordering a data product
 
-The `vend` CLI needs [uv](https://docs.astral.sh/uv/). Run it from `vending/`:
-
 ```bash
-uv run vend new sales customers --root .. --base-url https://jaffle-shop.scalevector.ai/api/v1 --resource customers
+uv run vend new sales customers --base-url https://jaffle-shop.scalevector.ai/api/v1 --resource customers
 ```
 
 That creates two things:
@@ -46,37 +53,74 @@ That creates two things:
   the product definition (`product.yml`: engine, schedule, source).
 - `dbt/models/sales/customers/`: a bronze, silver and gold model per resource.
 
+Options: `--engine trino|spark` builds silver and gold on that engine, `--polars` makes gold
+a Polars Python model, `--key` names the identifying column and `--param key=value` adds a
+query parameter for the source API.
+
 The domain and product name come from the directory path and are not repeated in the files.
-The scaffold runs as it is; fill in the typed columns in silver and gold and describe them
-in the contract.
+Models live under `dbt/models/<domain>/<product>/<layer>/`; there is no folder per engine,
+because the engine is a property of the product. The scaffold runs as it is; fill in the
+typed columns in silver and gold and describe them in the contract.
 
 ```bash
-make validate
+uv run poe validate
 ```
 
 checks every product: the definition, the contract, the naming rules and that each contract
 table has a gold model. Open a pull request; once merged, Airflow shows a DAG named
-`<domain>__<product>` with three tasks:
+`<domain>__<product>` with four tasks:
 
 1. `ingest`: dlt writes Parquet to the landing zone.
-2. `dbt_build`: dbt builds the Iceberg tables `lake.<domain>__{bronze,silver,gold}.<product>__*`
+2. `dbt_bronze`: DuckDB loads the landing zone into `lake.<domain>__bronze`, for every product.
+3. `dbt_build`: the product's engine builds `lake.<domain>__silver` and `lake.<domain>__gold`
    and runs the tests.
-3. `contract_test`: the gold tables are checked against the contract through Trino.
+4. `contract_test`: the gold tables are checked against the contract through Trino.
 
-Two example products are included: `sales/orders` (typed models, full contract) and
-`sales/customers` (the unmodified scaffold).
+### Choosing an engine
+
+All engines write Iceberg tables to the same catalog, so a product can read any other
+product's tables regardless of what built them.
+
+| Engine | Use it when | Limits here |
+|---|---|---|
+| `duckdb` (default) | The data fits on one machine. Fastest start, no cluster. | Every run rebuilds the table: drop, then create, so readers can briefly miss it. No incremental models. |
+| `duckdb` with `--polars` | The logic is easier in DataFrame code than in SQL. | Same as DuckDB. The model loads its inputs into memory. Column checks happen only in the contract test. |
+| `trino` | Queries are large or join many products; you want the engine consumers also query with. | No Python models. Shares the one Trino node with the contract tests. |
+| `spark` | You need Spark SQL or already have Spark logic. | Runs as a local session inside the Airflow worker: slow to start and no cluster behind it. |
+
+SQL differs per engine. The scaffold writes Trino and Spark models in SQL both accept and
+marks each file with its lint dialect (`-- sqlfluff:dialect:trino`).
+
+### Example products
+
+| Product | Engine | Shows |
+|---|---|---|
+| `sales/orders` | duckdb | typed models and a full contract |
+| `sales/customers` | duckdb | the unmodified scaffold |
+| `sales/stores` | trino | silver and gold built by Trino |
+| `sales/menu` | spark | silver and gold built by Spark |
+| `sales/order_items` | duckdb + polars | a Polars model that joins its own data to the Spark-built menu |
+
+`sales/order_items` reads `sales/menu`, but nothing orders the two DAGs yet: run `sales__menu`
+first.
 
 ## Development
 
 ```bash
-uvx pre-commit install
+uv run poe setup
 ```
 
-The hooks run ruff on Python and sqlfluff on the dbt models. SQL uses uppercase keywords
-and lowercase identifiers. `make test` runs the unit tests of the CLI.
+installs the git hooks. They run ruff on Python and sqlfluff on the dbt models, with tool
+versions taken from `uv.lock`. SQL uses uppercase keywords and lowercase identifiers.
+`uv run poe test` runs the unit tests of the CLI and `uv run poe lint` runs every hook.
+
+There are two lockfiles: `uv.lock` for the tooling in this repository and
+`platform/airflow/uv.lock` for what the Airflow image installs. After changing a
+`pyproject.toml`, run `uv run poe lock`.
 
 Measured when idle: about 1.9 GB of memory in total, of which Trino 0.9 GB and the three
-Airflow processes 0.8 GB. The Airflow image is 4.3 GB because it carries dbt with three
+Airflow processes 0.8 GB. With five products running at once the scheduler and Trino each
+used about 1.3 GB. The Airflow image is 4.3 GB because it carries dbt with three
 adapters, DuckDB, Polars, PySpark, a JVM and the Iceberg jars.
 
 The stack has no authentication between services and is meant for local development only.

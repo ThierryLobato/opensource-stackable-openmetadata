@@ -1,0 +1,9 @@
+version: 2
+
+sources:
+  - name: landing_menu
+    description: Parquet files written by the ingestion task into the landing zone.
+    meta:
+      external_location: "read_parquet('s3://{{ env_var('LANDING_BUCKET') }}/menu/{name}/*.parquet', filename = true)"
+    tables:
+      - name: products

@@ -1,10 +1,8 @@
 # yaml-language-server: $schema=../../product.schema.json
 contract: contract.odcs.yaml
-engine: duckdb
+engine: trino
 source:
   type: rest_api
-  base_url: [[ base_url ]]
+  base_url: https://jaffle-shop.scalevector.ai/api/v1
   resources:
-[%- for resource in resources %]
-    - [[ resource ]]
-[%- endfor %]
+    - stores

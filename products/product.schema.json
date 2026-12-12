@@ -60,7 +60,7 @@
     "engine": {
       "$ref": "#/$defs/Engine",
       "default": "duckdb",
-      "description": "Engine dbt runs the models on."
+      "description": "Engine dbt builds silver and gold on. Bronze is always landed by DuckDB."
     },
     "schedule": {
       "anyOf": [

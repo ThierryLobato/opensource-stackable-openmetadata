@@ -1,0 +1,53 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: sales-menu
+name: menu
+version: 0.1.0
+status: draft
+domain: sales
+description:
+  purpose: Every item on the menu with its price.
+team:
+  name: sales
+servers:
+- server: trino
+  type: trino
+  host: trino
+  port: 8080
+  catalog: lake
+  schema: sales__gold
+schema:
+- name: menu__fct_products
+  physicalName: menu__fct_products
+  physicalType: table
+  properties:
+  - name: sku
+    logicalType: string
+    physicalType: varchar
+    description: Stock keeping unit of the menu item.
+    primaryKey: true
+    required: true
+    unique: true
+  - name: product_name
+    logicalType: string
+    physicalType: varchar
+    description: Name of the item.
+    required: true
+  - name: product_type
+    logicalType: string
+    physicalType: varchar
+    description: Kind of item, such as jaffle or beverage.
+    required: true
+  - name: description
+    logicalType: string
+    physicalType: varchar
+    description: What the item is.
+  - name: price
+    logicalType: number
+    physicalType: decimal(18,2)
+    description: Price in dollars.
+    required: true
+  quality:
+  - type: library
+    metric: rowCount
+    mustBeGreaterThan: 0

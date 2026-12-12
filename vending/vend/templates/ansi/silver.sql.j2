@@ -1,0 +1,14 @@
+-- sqlfluff:dialect:[[ dialect ]]
+-- The ingestion appends, so the same record arrives once per load; keep the latest.
+WITH ranked AS (
+    SELECT
+        _dlt_id,
+        ROW_NUMBER() OVER (PARTITION BY [[ key ]] ORDER BY _dlt_load_id DESC) AS load_rank
+    FROM {{ ref('[[ product ]]__raw_[[ resource ]]') }}
+)
+
+-- Replace the star with typed, renamed columns once the source shape is known.
+SELECT landed.*  -- noqa: AM04
+FROM {{ ref('[[ product ]]__raw_[[ resource ]]') }} AS landed
+INNER JOIN ranked ON landed._dlt_id = ranked._dlt_id
+WHERE ranked.load_rank = 1

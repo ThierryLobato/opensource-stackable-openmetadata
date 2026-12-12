@@ -1,3 +1,50 @@
+[project]
+name = "opensource-dbt-engine"
+version = "0.1.0"
+description = "Data product vending machine on Airflow, dbt, Iceberg and OpenMetadata."
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "vend",
+    "poethepoet==0.49.0",
+    "pre-commit==4.7.0",
+    "pre-commit-hooks==6.0.0",
+    "pytest>=9,<10",
+    "ruff==0.17.7",
+    "sqlfluff==4.6.0",
+]
+contracts = ["datacontract-cli==1.2.12"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["vending"]
+exclude = ["platform/airflow"]
+
+[tool.uv.sources]
+vend = { workspace = true }
+
+# Tasks run with `uv run poe <task>` and behave the same on macOS, Linux and Windows.
+[tool.poe.tasks]
+setup = { cmd = "pre-commit install", help = "Install the git hooks" }
+env = { cmd = "python scripts/init_env.py", help = "Create .env with generated secrets if it does not exist" }
+build = { sequence = ["env", { cmd = "docker compose build" }], help = "Build the Airflow image" }
+up = { sequence = ["env", { cmd = "docker compose up -d --build --wait" }], help = "Start the core stack and wait until it is healthy" }
+down = { cmd = "docker compose down", help = "Stop the stack, keep data" }
+clean = { cmd = "docker compose down -v", help = "Stop the stack and delete all data" }
+health = { cmd = "python scripts/health.py", help = "Check every service and all three dbt targets" }
+ps = { cmd = "docker compose ps", help = "Show service status" }
+logs = { cmd = "docker compose logs -f --tail=100", help = "Follow logs" }
+lock = { sequence = [{ cmd = "uv lock" }, { cmd = "uv lock --project platform/airflow" }], help = "Refresh both lockfiles after changing a pyproject.toml" }
+lint = { cmd = "pre-commit run --all-files", help = "Run every pre-commit hook on all files" }
+validate = { cmd = "vend validate --root . --no-lint", help = "Check every product definition" }
+validate-contracts = { cmd = "uv run --group contracts vend validate --root .", help = "As validate, and also lint every contract" }
+test = { cmd = "pytest -q vending/tests", help = "Run the unit tests of the vend CLI" }
+
 [tool.ruff]
 target-version = "py313"
 line-length = 100

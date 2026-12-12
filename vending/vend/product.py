@@ -46,7 +46,10 @@ class ProductSpec(BaseModel):
         default="contract.odcs.yaml",
         description="Path of the ODCS data contract, relative to this file.",
     )
-    engine: Engine = Field(default=Engine.DUCKDB, description="Engine dbt runs the models on.")
+    engine: Engine = Field(
+        default=Engine.DUCKDB,
+        description="Engine dbt builds silver and gold on. Bronze is always landed by DuckDB.",
+    )
     schedule: str | None = Field(
         default=None,
         description="Cron expression or @preset; leave out for manual runs only.",

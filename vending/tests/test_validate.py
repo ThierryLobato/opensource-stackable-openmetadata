@@ -1,9 +1,12 @@
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
 
+from vend import scaffold
+from vend.product import Engine
 from vend.validate import validate_product
 
 
@@ -69,3 +72,17 @@ def test_invalid_directory_name_reported(repo: Path, product_dir: Path) -> None:
     renamed = product_dir.with_name("Orders")
     product_dir.rename(renamed)
     assert any("lowercase snake_case" in issue for issue in issues(repo, renamed))
+
+
+@pytest.mark.parametrize("engine", list(Engine))
+def test_scaffold_of_every_engine_is_valid(tmp_path: Path, engine: Engine) -> None:
+    request = scaffold.ScaffoldRequest("sales", "stores", "https://example.test", ["stores"], "id")
+    scaffold.create(replace(request, engine=engine), tmp_path)
+    product_dir = tmp_path / "products" / "sales" / "stores"
+    assert issues(tmp_path, product_dir) == []
+
+
+def test_python_gold_model_satisfies_contract_table(repo: Path, product_dir: Path) -> None:
+    gold = repo / "dbt" / "models" / "sales" / "orders" / "gold"
+    (gold / "orders__fct_orders.sql").rename(gold / "orders__fct_orders.py")
+    assert issues(repo, product_dir) == []

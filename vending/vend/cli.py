@@ -23,11 +23,26 @@ def new(
     base_url: Annotated[str, typer.Option(help="Base URL of the source REST API.")],
     resource: Annotated[list[str], typer.Option(help="API resource to load; repeatable.")],
     key: Annotated[str, typer.Option(help="Column that identifies a record.")] = "id",
-    engine: Annotated[Engine, typer.Option(help="Engine dbt runs the models on.")] = Engine.DUCKDB,
+    engine: Annotated[
+        Engine, typer.Option(help="Engine dbt builds silver and gold on.")
+    ] = Engine.DUCKDB,
+    param: Annotated[
+        list[str] | None, typer.Option(help="Query parameter as key=value; repeatable.")
+    ] = None,
+    polars: Annotated[
+        bool, typer.Option("--polars", help="Make gold a Polars Python model (duckdb only).")
+    ] = False,
     root: Root = Path("."),
 ) -> None:
     """Create the contract, product definition and dbt models of a new product."""
-    request = scaffold.ScaffoldRequest(domain, product, base_url, resource, key, engine)
+    try:
+        params = dict(item.split("=", 1) for item in param or [])
+    except ValueError as error:
+        typer.echo("error: --param must be key=value", err=True)
+        raise typer.Exit(1) from error
+    request = scaffold.ScaffoldRequest(
+        domain, product, base_url, resource, key, engine, params, polars
+    )
     try:
         created = scaffold.create(request, root)
     except (ValueError, FileExistsError) as error:

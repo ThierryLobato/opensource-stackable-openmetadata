@@ -1,15 +1,17 @@
 """Generate the files of a new data product."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from jinja2 import Environment, PackageLoader, StrictUndefined
+from jinja2 import ChoiceLoader, Environment, PackageLoader, StrictUndefined
 
 from vend import naming
 from vend.contract import SUPPORTED_API_VERSION
 from vend.product import PRODUCT_FILE, Engine
 
-SCAFFOLDED_ENGINES = (Engine.DUCKDB,)
+# Trino and Spark share templates written in the SQL both accept; only the lint dialect differs.
+TEMPLATE_DIR = {Engine.DUCKDB: "duckdb", Engine.TRINO: "ansi", Engine.SPARK: "ansi"}
+SQLFLUFF_DIALECT = {Engine.DUCKDB: "duckdb", Engine.TRINO: "trino", Engine.SPARK: "sparksql"}
 
 
 @dataclass(frozen=True)
@@ -20,12 +22,19 @@ class ScaffoldRequest:
     resources: list[str]
     key: str
     engine: Engine = Engine.DUCKDB
+    params: dict[str, str] = field(default_factory=dict)
+    polars: bool = False
 
 
 def _environment(engine: Engine) -> Environment:
     # The generated files contain dbt's own {{ }} and {% %}, so the templates use [[ ]] and [% %].
     return Environment(
-        loader=PackageLoader("vend", f"templates/{engine.value}"),
+        loader=ChoiceLoader(
+            [
+                PackageLoader("vend", f"templates/{TEMPLATE_DIR[engine]}"),
+                PackageLoader("vend", "templates/common"),
+            ]
+        ),
         variable_start_string="[[",
         variable_end_string="]]",
         block_start_string="[%",
@@ -40,9 +49,8 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
     for kind, name in (("domain", request.domain), ("product", request.product)):
         if not naming.is_valid_name(name):
             raise ValueError(f"{kind} '{name}' must be lowercase snake_case without '__'")
-    if request.engine not in SCAFFOLDED_ENGINES:
-        supported = ", ".join(e.value for e in SCAFFOLDED_ENGINES)
-        raise ValueError(f"no templates for engine '{request.engine.value}' yet; use {supported}")
+    if request.polars and request.engine is not Engine.DUCKDB:
+        raise ValueError("a Polars model runs inside dbt-duckdb; use it with engine duckdb")
 
     env = _environment(request.engine)
     context = {
@@ -51,6 +59,9 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
         "base_url": request.base_url,
         "resources": request.resources,
         "key": request.key,
+        "engine": request.engine.value,
+        "params": request.params,
+        "dialect": SQLFLUFF_DIALECT[request.engine],
         "api_version": SUPPORTED_API_VERSION,
         "gold_schema": naming.schema(request.domain, "gold"),
     }
@@ -73,7 +84,10 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
             "gold": naming.model_name(request.product, f"fct_{resource}"),
         }
         for layer, model in names.items():
-            files[models / layer / f"{model}.sql"] = render(f"{layer}.sql.j2", resource=resource)
+            suffix = "py" if request.polars and layer == "gold" else "sql"
+            files[models / layer / f"{model}.{suffix}"] = render(
+                f"{layer}.{suffix}.j2", resource=resource
+            )
     return files
 
 

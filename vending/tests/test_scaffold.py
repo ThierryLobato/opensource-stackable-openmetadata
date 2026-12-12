@@ -64,8 +64,45 @@ def test_invalid_names_rejected(
         scaffold.plan(replace(request_orders, **change), tmp_path)
 
 
-def test_engine_without_templates_rejected(
+@pytest.mark.parametrize(
+    ("engine", "dialect"), [(Engine.TRINO, "trino"), (Engine.SPARK, "sparksql")]
+)
+def test_other_engines_share_bronze_and_set_their_lint_dialect(
+    tmp_path: Path, request_orders: scaffold.ScaffoldRequest, engine: Engine, dialect: str
+) -> None:
+    files = scaffold.plan(replace(request_orders, engine=engine), tmp_path)
+    duckdb = scaffold.plan(request_orders, tmp_path)
+    models = tmp_path / "dbt" / "models" / "sales" / "orders"
+    bronze = models / "bronze" / "orders__raw_orders.sql"
+    assert files[bronze] == duckdb[bronze]
+    for layer, model in (("silver", "orders__orders"), ("gold", "orders__fct_orders")):
+        sql = files[models / layer / f"{model}.sql"]
+        assert sql.startswith(f"-- sqlfluff:dialect:{dialect}\n")
+        assert "QUALIFY" not in sql
+        assert "EXCLUDE" not in sql
+    product = yaml.safe_load(files[tmp_path / "products/sales/orders/product.yml"])
+    assert product["engine"] == engine.value
+
+
+def test_polars_makes_gold_a_python_model(
     tmp_path: Path, request_orders: scaffold.ScaffoldRequest
 ) -> None:
-    with pytest.raises(ValueError, match="no templates"):
-        scaffold.plan(replace(request_orders, engine=Engine.TRINO), tmp_path)
+    files = scaffold.plan(replace(request_orders, polars=True), tmp_path)
+    gold = tmp_path / "dbt" / "models" / "sales" / "orders" / "gold"
+    assert gold / "orders__fct_orders.sql" not in files
+    model = files[gold / "orders__fct_orders.py"]
+    assert 'dbt.config(materialized="iceberg_table")' in model
+    compile(model, "orders__fct_orders.py", "exec")
+
+
+def test_polars_requires_duckdb(tmp_path: Path, request_orders: scaffold.ScaffoldRequest) -> None:
+    with pytest.raises(ValueError, match="Polars"):
+        scaffold.plan(replace(request_orders, engine=Engine.TRINO, polars=True), tmp_path)
+
+
+def test_params_end_up_in_product_file(
+    tmp_path: Path, request_orders: scaffold.ScaffoldRequest
+) -> None:
+    files = scaffold.plan(replace(request_orders, params={"page_size": "100"}), tmp_path)
+    product = yaml.safe_load(files[tmp_path / "products/sales/orders/product.yml"])
+    assert product["source"]["params"] == {"page_size": "100"}

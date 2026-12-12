@@ -1,7 +1,8 @@
 """One DAG per data product, derived from products/<domain>/<product>/product.yml.
 
-Each DAG has the same three tasks: land the source data, build the medallion
-layers with dbt on the product's engine, and check the result against its contract.
+Each DAG has the same four tasks: land the source data, load it into bronze with
+DuckDB, build silver and gold with dbt on the product's engine, and check the
+result against its contract.
 """
 
 import logging
@@ -13,7 +14,7 @@ from pathlib import Path
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG
 
-from vend.product import Product, load_product, product_directories
+from vend.product import Engine, Product, load_product, product_directories
 
 PLATFORM = Path(os.environ.get("PLATFORM_DIR", "/opt/platform"))
 PYTHON = "/opt/platform-venv/bin/python"
@@ -38,22 +39,22 @@ def ingest_command(product: Product) -> str:
     return shlex.join(args)
 
 
-def dbt_command(product: Product) -> str:
-    # Every product gets its own target directory so concurrent runs never share
-    # dbt's manifest and partial-parse files.
+def dbt_command(product: Product, target: str, layers: tuple[str, ...]) -> str:
+    # Every product and target gets its own target directory so concurrent runs never
+    # share dbt's manifest and partial-parse files.
     dbt = PLATFORM / "dbt"
     return shlex.join(
         [
             "dbt",
             "build",
             "--target",
-            product.spec.engine.value,
+            target,
             "--select",
-            f"path:{product.model_path}",
+            *(f"path:{product.model_path}/{layer}" for layer in layers),
             "--project-dir",
             str(dbt),
             "--target-path",
-            str(dbt / "target" / product.dag_id),
+            str(dbt / "target" / product.dag_id / target),
         ]
     )
 
@@ -76,14 +77,23 @@ def build_dag(product: Product) -> DAG:
         ],
     ) as dag:
         ingest = BashOperator(task_id="ingest", bash_command=ingest_command(product))
-        dbt_build = BashOperator(task_id="dbt_build", bash_command=dbt_command(product))
+        # Bronze reads the Parquet landing zone, which only DuckDB does well without a
+        # cluster, so it is the same for every product; the product's engine starts at silver.
+        dbt_bronze = BashOperator(
+            task_id="dbt_bronze",
+            bash_command=dbt_command(product, Engine.DUCKDB.value, ("bronze",)),
+        )
+        dbt_build = BashOperator(
+            task_id="dbt_build",
+            bash_command=dbt_command(product, product.spec.engine.value, ("silver", "gold")),
+        )
         contract_test = BashOperator(
             task_id="contract_test",
             bash_command=contract_command(product),
             env={"DATACONTRACT_TRINO_USERNAME": "airflow", "DATACONTRACT_TRINO_PASSWORD": ""},
             append_env=True,
         )
-        ingest >> dbt_build >> contract_test
+        ingest >> dbt_bronze >> dbt_build >> contract_test
     return dag
 
 

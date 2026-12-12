@@ -46,6 +46,8 @@ SYNC_RESOURCES = [
     "pipeline",
     "storageService",
     "container",
+    "dashboardService",
+    "dashboard",
 ]
 SYNC_OPERATIONS = ["Create", "EditAll", "ViewAll", "BulkCreate", "BulkUpdate"]
 # The ingestion removes what no longer exists in the lake, so it may delete these and only these.

@@ -34,6 +34,7 @@ everything. The first build downloads about 4 GB. `uv run poe` lists every task.
 | Service | URL | Notes |
 |---|---|---|
 | Airflow | http://localhost:8080 | log in through Keycloak, see [Access and secrets](#access-and-secrets) |
+| Sales overview | http://localhost:8501 | a Streamlit app on gold tables; log in through Keycloak, see [Apps](#apps) |
 | Trino | https://localhost:8081 | catalog `lake`; needs a token, see [Access and secrets](#access-and-secrets) |
 | Keycloak | http://localhost:8082 | `admin` / `KEYCLOAK_ADMIN_PASSWORD` in `.env` |
 | Lakekeeper | http://localhost:8181 | Iceberg REST catalog |
@@ -149,6 +150,8 @@ OpenMetadata up to date. Unpause it once in Airflow. For each product it sets:
 - on the contract: the owner, the strictest classification of its columns, and the
   outcome of the product's last contract test.
 
+Apps under `apps/` appear as dashboards that read the gold tables they name.
+
 Airflow only holds the token of a bot, `platform-sync`, that may maintain the entities the
 sync writes and nothing else: it cannot touch users, roles or policies. The token is valid
 for 30 days and renewed on every start.
@@ -211,8 +214,9 @@ Least privilege is a requirement of this project. What holds today, and is check
   access in Trino and the catalog without a restart.
 
 What does not hold yet, and why this stack is for local development only: everyone who
-can log in to OpenMetadata sees the metadata of every domain, there are no row filters,
-and Keycloak runs in development mode over plain HTTP.
+can log in to OpenMetadata sees the metadata of every domain, a row filter does not carry
+over to the products built from a table, and Keycloak runs in development mode over plain
+HTTP.
 
 ### Domains
 
@@ -245,11 +249,41 @@ properties:
     classification: confidential
 ```
 
+### Apps
+
+`apps/sales_overview` is a Streamlit app on two gold tables. It has no rights on the data.
+A person logs in through Keycloak and the app sends every query to Trino with that
+person's token, so column masks and row filters hold in the app exactly as in a direct
+query: `anna` sees the orders of her store and no customer names, `frank` sees no orders.
+
+`app.yml` next to the app says which products it reads. The catalog sync shows the app in
+OpenMetadata as a dashboard under the service `streamlit`, at the end of the lineage that
+starts in the landing zone.
+
+### Filtering rows
+
+A contract can name one column per table that decides which rows a consumer sees:
+
+```yaml
+schema:
+  - name: orders__fct_orders
+    customProperties:
+      - property: rowFilter
+        value: store_id
+```
+
+A consumer then sees the rows whose value they hold a group for in the identity provider:
+`domain-<domain>-<column>-<value>`, here `domain-sales-store_id-<id of the store>`. The
+group `domain-sales-store_id-all` gives every row; without any such group there are no
+rows. Owners and the contract test see everything. The filter holds for that table only:
+a product built from it does not inherit it and needs a filter of its own.
+
 ### Querying as a person
 
-The example realm has five people: `anna` (consumer of sales), `bob` (consumer of sales
-who may see confidential columns), `carol` (consumer of finance), `erin` (owner of sales)
-and `dave` (administrator of Airflow). Their password is `DEMO_USER_PASSWORD` in `.env`;
+The example realm has six people: `anna` (consumer of sales, orders of the Philadelphia
+store), `bob` (consumer of sales who may see confidential columns and the orders of all
+stores), `frank` (consumer of sales, orders of the Brooklyn store), `carol` (consumer of
+finance), `erin` (owner of sales) and `dave` (administrator of Airflow). Their password is `DEMO_USER_PASSWORD` in `.env`;
 it also logs them in to Airflow. Trino listens on <https://localhost:8081> with a
 certificate from a local authority, and takes a token from the client `trino-cli`.
 `uv run poe health` runs the same checks as these people and reports what each could do.
@@ -337,6 +371,44 @@ to Trino's policies and to Airflow. People read through Trino only.
 | Metadata | OpenMetadata, fed through its Trino connector |
 | Identity | Keycloak (OpenID Connect) |
 | Authorization | OpenFGA for the catalog, Open Policy Agent for Trino |
+
+## On Kubernetes with Stackable
+
+The same platform can run on a local Kubernetes cluster, with the
+[Stackable](https://stackable.tech) operators running Trino and the policy engine. Compose
+stays the default; this is a first stage and has no Airflow or OpenMetadata yet.
+
+It needs Docker with 16 GB of memory, `kind`, `kubectl` and `stackablectl`. Stop the compose
+stack first, and run from the repository root:
+
+```bash
+kind create cluster --config deploy/stackable/kind.yaml
+```
+
+```bash
+stackablectl operator install commons=26.11.0 secret=26.11.0 listener=26.11.0 opa=26.11.0 trino=26.11.0
+```
+
+```bash
+uv run python scripts/stackable.py
+```
+
+```bash
+kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs -f job/access-check
+```
+
+The last command writes a few sample rows as the sales pipeline and then runs the same
+access check as on compose; it ends with `access check passed`.
+
+| What | Where | How |
+|---|---|---|
+| Trino 483, OPA 1.20 | `deploy/stackable/trino.yaml` | Stackable operators; TLS from the secret operator, tokens from Keycloak through a config override |
+| Postgres, object storage, Keycloak, OpenFGA, Lakekeeper | `deploy/stackable/platform.yaml` | plain manifests, same images and init scripts as compose |
+| Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data to a ConfigMap and the service identities to Secrets |
+
+Secrets go from `.env` into a Kubernetes Secret and are never written into a manifest. The
+pods read files straight from the repository, which kind mounts into its node, so this
+setup is for a local cluster only.
 
 ## License
 

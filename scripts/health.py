@@ -28,6 +28,7 @@ FOREIGN_SECRETS = (
     "OIDC_PLATFORM_ADMIN_SECRET",
     "OPA_ADMIN_TOKEN",
     "OIDC_OPENMETADATA_ADMIN_SECRET",
+    "OIDC_DASHBOARD_SECRET",
     "S3_ROOT_PASSWORD",
     "S3_LAKEKEEPER_SECRET",
     "S3_INGESTION_SECRET",
@@ -237,6 +238,10 @@ def main() -> int:
         (
             "airflow api",
             lambda: http_ok(f"http://localhost:{env['AIRFLOW_PORT']}/api/v2/monitor/health"),
+        ),
+        (
+            "dashboard",
+            lambda: http_ok(f"http://localhost:{env.get('DASHBOARD_PORT', '8501')}/_stcore/health"),
         ),
         ("trino", lambda: compose_ok("trino", "curl", "-sf", "http://localhost:8080/v1/info")),
         ("lakekeeper", lambda: http_ok(f"http://localhost:{env['LAKEKEEPER_PORT']}/health")),

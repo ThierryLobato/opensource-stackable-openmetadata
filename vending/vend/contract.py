@@ -26,10 +26,27 @@ class ContractProperty(_OdcsModel):
     classification: str | None = None
 
 
+class CustomProperty(_OdcsModel):
+    property: str
+    value: object = None
+
+
+# The custom property on a schema object that names the column rows are filtered on.
+ROW_FILTER = "rowFilter"
+
+
 class ContractObject(_OdcsModel):
     name: str
     physical_name: str | None = Field(default=None, alias="physicalName")
     properties: list[ContractProperty] = []
+    custom_properties: list[CustomProperty] = Field(default=[], alias="customProperties")
+
+    @property
+    def row_filter(self) -> str | None:
+        """The column whose value decides which rows a consumer sees, if any."""
+        return next(
+            (str(c.value) for c in self.custom_properties if c.property == ROW_FILTER), None
+        )
 
     @property
     def table(self) -> str:

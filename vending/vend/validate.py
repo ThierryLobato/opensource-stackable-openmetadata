@@ -48,6 +48,10 @@ def _contract_issues(product: Product) -> list[str]:
     if not contract.objects:
         issues.append("contract has no schema objects")
     for obj in contract.objects:
+        if obj.row_filter and obj.row_filter not in {column.name for column in obj.properties}:
+            issues.append(
+                f"{obj.table} filters rows on '{obj.row_filter}', which is not one of its columns"
+            )
         for column in obj.properties:
             if column.classification not in CLASSIFICATIONS:
                 issues.append(

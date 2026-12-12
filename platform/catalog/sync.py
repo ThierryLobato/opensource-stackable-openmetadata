@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import requests
+import yaml
 from metadata.workflow.metadata import MetadataWorkflow
 
 from vend import idp, naming
@@ -177,6 +178,8 @@ CLASSIFICATION = "DataClassification"
 ENGINE = "Engine"
 ORCHESTRATOR = "airflow"
 LANDING = "landing"
+APPS = "streamlit"
+DASHBOARD_BROWSER_URL = os.environ.get("DASHBOARD_BROWSER_URL", "http://localhost:8501")
 LANDING_BUCKET = os.environ.get("LANDING_BUCKET", "landing")
 # Where a person opens Airflow; the sync itself never calls it.
 AIRFLOW_BROWSER_URL = os.environ.get("AIRFLOW_BROWSER_URL", "http://localhost:8080")
@@ -373,6 +376,42 @@ def landing_containers(
     }
 
 
+def publish_app(api: Api, definition: Path, products: list[Product]) -> int:
+    """Show an app as a dashboard that reads the gold tables its definition names."""
+    app = yaml.safe_load(definition.read_text())
+    team = api.call("GET", f"/teams/name/{team_name(app['domain'], 'owner')}")
+    dashboard = api.put(
+        "/dashboards",
+        {
+            "name": definition.parent.name,
+            "displayName": app["title"],
+            "description": app["description"],
+            "service": APPS,
+            "sourceUrl": DASHBOARD_BROWSER_URL,
+            "domains": [app["domain"]],
+            "owners": [reference(team, "team")],
+        },
+    )
+    by_path = {f"{product.domain}/{product.name}": product for product in products}
+    edges = 0
+    for path in app["reads"]:
+        product = by_path[path]
+        names = {obj.table for obj in product.contract.objects}
+        for table in api.tables(product.schema("gold")):
+            if table["name"] in names:
+                api.put(
+                    "/lineage",
+                    {
+                        "edge": {
+                            "fromEntity": reference(table, "table"),
+                            "toEntity": reference(dashboard, "dashboard"),
+                        }
+                    },
+                )
+                edges += 1
+    return edges
+
+
 def govern(api: Api, product: Product) -> int:
     """Set owner, domain, data product and contract; returns the number of tables found."""
     prefix = naming.model_name(product.name, "")
@@ -530,6 +569,14 @@ def main() -> int:
             "description": "The landing zone: raw files as the ingest tasks fetched them.",
         },
     )
+    api.put(
+        "/services/dashboardServices",
+        {
+            "name": APPS,
+            "serviceType": "CustomDashboard",
+            "description": "Streamlit apps that read gold tables as the person looking.",
+        },
+    )
     print(f"mirrored domains {', '.join(sorted(domains))} from the identity provider")
     failed = False
     for product in products:
@@ -546,6 +593,14 @@ def main() -> int:
         print(
             f"{product.dag_id}: {count} tables, dbt artifacts {'loaded' if has_dbt else 'absent'}"
         )
+    for definition in sorted((PLATFORM / "apps").glob("*/app.yml")):
+        try:
+            edges = publish_app(api, definition, products)
+        except Exception:
+            log.exception("app %s failed", definition.parent.name)
+            failed = True
+            continue
+        print(f"app {definition.parent.name}: reads {edges} tables")
     return int(failed)
 
 

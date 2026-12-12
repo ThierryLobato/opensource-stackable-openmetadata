@@ -253,6 +253,15 @@
     },
     {
       "name": "platform-admin"
+    },
+    {
+      "name": "domain-sales-store_id-4b6c2304-2b9e-41e4-942a-cf11a1819378"
+    },
+    {
+      "name": "domain-sales-store_id-40e6ddd6-b8f6-4e17-8bd6-5e53966809d2"
+    },
+    {
+      "name": "domain-sales-store_id-all"
     }
   ],
   "clients": [
@@ -496,6 +505,31 @@
       ],
       "optionalClientScopes": [],
       "secret": "${OIDC_OPENMETADATA_ADMIN_SECRET}"
+    },
+    {
+      "clientId": "dashboard",
+      "description": "People logging in to the Streamlit app; it queries Trino with their token.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${OIDC_DASHBOARD_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8501",
+        "http://localhost:8501/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8501"
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "trino"
+      ],
+      "optionalClientScopes": []
     }
   ],
   "users": [
@@ -560,7 +594,8 @@
         }
       ],
       "groups": [
-        "/domain-sales-consumer"
+        "/domain-sales-consumer",
+        "/domain-sales-store_id-4b6c2304-2b9e-41e4-942a-cf11a1819378"
       ]
     },
     {
@@ -579,7 +614,8 @@
       ],
       "groups": [
         "/domain-sales-consumer",
-        "/domain-sales-confidential"
+        "/domain-sales-confidential",
+        "/domain-sales-store_id-all"
       ]
     },
     {
@@ -655,6 +691,25 @@
       "email": "catalog-bootstrap@example.com",
       "emailVerified": true,
       "groups": []
+    },
+    {
+      "username": "frank",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Frank",
+      "lastName": "Example",
+      "email": "frank@example.com",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/domain-sales-consumer",
+        "/domain-sales-store_id-40e6ddd6-b8f6-4e17-8bd6-5e53966809d2"
+      ]
     }
   ]
 }

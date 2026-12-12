@@ -10,6 +10,40 @@ platform := {
 		"carol": ["domain-finance-consumer"],
 	},
 	"classifications": {"sales__gold": {"customers": {"id": "internal", "name": "confidential"}}},
+	"row_filters": {"sales__gold": {"orders": "store_id"}},
+}
+
+orders(user) := {
+	"context": {"identity": {"user": user}},
+	"action": {"operation": "GetRowFilters", "resource": {"table": {"catalogName": "lake", "schemaName": "sales__gold", "tableName": "orders"}}},
+}
+
+filters(user, groups) := found if {
+	found := trino.rowFilters with input as orders(user) with data.platform as object.union(platform, {"groups": {user: groups}})
+}
+
+test_consumer_without_row_group_sees_no_rows if filters("anna", ["domain-sales-consumer"]) == {{"expression": "false"}}
+
+test_consumer_sees_rows_of_own_values if {
+	groups := ["domain-sales-consumer", "domain-sales-store_id-b", "domain-sales-store_id-a"]
+	filters("anna", groups) == {{"expression": "CAST(\"store_id\" AS varchar) IN ('a', 'b')"}}
+}
+
+test_row_group_all_lifts_the_filter if count(filters("anna", ["domain-sales-consumer", "domain-sales-store_id-all"])) == 0
+
+test_owner_and_contract_test_see_all_rows if {
+	count(filters("erin", ["domain-sales-owner"])) == 0
+	count(filters("service-account-contract-test", ["platform-reader-gold"])) == 0
+}
+
+test_row_value_cannot_break_out_of_the_filter if {
+	groups := ["domain-sales-consumer", "domain-sales-store_id-x' OR '1'='1"]
+	filters("anna", groups) == {{"expression": "CAST(\"store_id\" AS varchar) IN ('x'' OR ''1''=''1')"}}
+}
+
+test_table_without_filter_is_not_filtered if {
+	other := object.union(orders("anna"), {"action": {"resource": {"table": {"tableName": "customers"}}}})
+	count(trino.rowFilters) == 0 with input as other with data.platform as platform
 }
 
 table(user, operation, schema) := {
@@ -49,3 +83,26 @@ test_internal_visible_for_consumer if not masked(column("anna", "id"))
 test_uncontracted_column_masked_for_consumer if masked(column("bob", "_dlt_id"))
 
 test_owner_sees_everything if not masked(column("service-account-svc-sales", "name"))
+
+
+customer_column(name) := {"column": {"catalogName": "lake", "schemaName": "sales__gold", "tableName": "customers", "columnName": name}}
+
+test_batched_masks_match_single_masks if {
+	request := {
+		"context": {"identity": {"user": "anna"}},
+		"action": {"operation": "GetColumnMask", "filterResources": [customer_column("id"), customer_column("name")]},
+	}
+	found := trino.batchColumnMasks with input as request with data.platform as platform
+	found == {{"index": 1, "viewExpression": {"expression": "NULL"}}}
+}
+
+customers_in(schema) := {"table": {"catalogName": "lake", "schemaName": schema, "tableName": "customers"}}
+
+test_batched_filter_keeps_only_allowed_resources if {
+	request := {
+		"context": {"identity": {"user": "anna"}},
+		"action": {"operation": "FilterTables", "filterResources": [customers_in("finance__gold"), customers_in("sales__gold")]},
+	}
+	found := trino.batch with input as request with data.platform as platform
+	found == {1}
+}

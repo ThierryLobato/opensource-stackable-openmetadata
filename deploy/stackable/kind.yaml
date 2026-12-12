@@ -1,0 +1,13 @@
+# One node. Run kind from the repository root: the repository is mounted read-only into the
+# node, so the cluster uses the same files as the compose stack. The ports are where the
+# host reaches Trino and Keycloak in the cluster.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: platform
+nodes:
+  - role: control-plane
+    extraMounts:
+      - {hostPath: ., containerPath: /repo, readOnly: true}
+    extraPortMappings:
+      - {containerPort: 30843, hostPort: 9443, protocol: TCP}
+      - {containerPort: 30882, hostPort: 9082, protocol: TCP}

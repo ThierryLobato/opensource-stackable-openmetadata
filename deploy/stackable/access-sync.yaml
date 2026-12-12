@@ -1,0 +1,58 @@
+# The access sync, every two minutes: namespaces, roles and grants in the catalog, the
+# policy engine's data as a ConfigMap, and the service identities as Secrets.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: access-sync, namespace: platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: access-sync, namespace: platform}
+rules:
+  # Create cannot be limited to names, so the sync may write any ConfigMap and Secret in
+  # this namespace. It reads none.
+  - {apiGroups: [""], resources: [configmaps, secrets], verbs: [create, update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: access-sync, namespace: platform}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: access-sync}
+subjects: [{kind: ServiceAccount, name: access-sync, namespace: platform}]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: access-sync, namespace: platform}
+spec:
+  schedule: "*/2 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          serviceAccountName: access-sync
+          restartPolicy: Never
+          containers:
+            - name: sync
+              image: os-airflow-dbt-openmetadata/airflow:local
+              imagePullPolicy: Never
+              command: [python, /opt/platform/access/sync.py]
+              env:
+                - {name: KUBERNETES_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
+                - {name: PYTHONPATH, value: /opt/platform/vending}
+                - {name: LAKE_WAREHOUSE, value: "${LAKE_WAREHOUSE}"}
+                - {name: LAKE_BUCKET, value: "${LAKE_BUCKET}"}
+                - {name: S3_REGION, value: "${S3_REGION}"}
+                - {name: S3_ENDPOINT, value: "http://s3:9000"}
+                - {name: OIDC_PLATFORM_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_PLATFORM_ADMIN_SECRET}}}
+                - {name: S3_LAKEKEEPER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LAKEKEEPER_SECRET}}}
+              resources: {limits: {memory: 512Mi}}
+              volumeMounts:
+                - {name: access, mountPath: /opt/platform/access, readOnly: true}
+                - {name: vend, mountPath: /opt/platform/vending/vend, readOnly: true}
+                - {name: products, mountPath: /opt/platform/products, readOnly: true}
+          volumes:
+            - {name: access, hostPath: {path: /repo/platform/access}}
+            - {name: vend, hostPath: {path: /repo/vending/vend}}
+            - {name: products, hostPath: {path: /repo/products}}

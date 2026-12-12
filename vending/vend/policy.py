@@ -5,6 +5,7 @@ from pathlib import Path
 from vend.product import load_valid_products
 
 Classified = dict[str, dict[str, dict[str, str]]]
+RowFilters = dict[str, dict[str, str]]
 
 
 def column_classifications(products_dir: Path) -> Classified:
@@ -23,3 +24,13 @@ def column_classifications(products_dir: Path) -> Classified:
                 if column.classification
             }
     return classified
+
+
+def row_filters(products_dir: Path) -> RowFilters:
+    """Schema and table to the column its rows are filtered on, where a contract names one."""
+    filters: RowFilters = {}
+    for product in load_valid_products(products_dir):
+        for obj in product.contract.objects:
+            if obj.row_filter:
+                filters.setdefault(product.schema("gold"), {})[obj.table] = obj.row_filter
+    return filters

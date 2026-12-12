@@ -1,0 +1,235 @@
+# What Stackable has no operator for: the database, object storage, the identity provider,
+# the catalog and its authorization store. Same images, scripts and settings as the compose
+# stack; files come from the repository, which kind mounts into the node at /repo.
+# Secrets come from the Secret platform-env, which scripts/stackable.py fills from .env;
+# every container takes only the keys it needs.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres, namespace: platform}
+spec:
+  selector: {matchLabels: {app: postgres}}
+  strategy: {type: Recreate}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17
+          env:
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: POSTGRES_PASSWORD}}}
+          ports: [{containerPort: 5432}]
+          readinessProbe: {exec: {command: [pg_isready, -U, postgres]}, periodSeconds: 3}
+          resources: {requests: {memory: 128Mi}, limits: {memory: 512Mi}}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data, subPath: data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: postgres-data}}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: postgres-data, namespace: platform}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 2Gi}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: platform}
+spec: {selector: {app: postgres}, ports: [{port: 5432}]}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: postgres-init, namespace: platform}
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init
+          image: postgres:17
+          command: [sh, /init.sh]
+          env:
+            - {name: DATABASES, value: lakekeeper keycloak openfga}
+            - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: POSTGRES_PASSWORD}}}
+            - {name: LAKEKEEPER_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: LAKEKEEPER_DB_PASSWORD}}}
+            - {name: KEYCLOAK_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: KEYCLOAK_DB_PASSWORD}}}
+            - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENFGA_DB_PASSWORD}}}
+          volumeMounts: [{name: script, mountPath: /init.sh, readOnly: true}]
+      volumes: [{name: script, hostPath: {path: /repo/platform/postgres/init.sh, type: File}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: s3, namespace: platform}
+spec:
+  selector: {matchLabels: {app: s3}}
+  strategy: {type: Recreate}
+  template:
+    metadata: {labels: {app: s3}}
+    spec:
+      containers:
+        - name: s3
+          image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
+          args: [server, /data]
+          env:
+            - {name: MINIO_ROOT_USER, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ROOT_USER}}}
+            - {name: MINIO_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ROOT_PASSWORD}}}
+          ports: [{containerPort: 9000}]
+          readinessProbe: {exec: {command: [mc, ready, local]}, periodSeconds: 3}
+          resources: {requests: {memory: 128Mi}, limits: {memory: 512Mi}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: s3-data}}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: s3-data, namespace: platform}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 5Gi}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: s3, namespace: platform}
+spec: {selector: {app: s3}, ports: [{port: 9000}]}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: s3-init, namespace: platform}
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init
+          image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
+          command: [/bin/sh, /init.sh]
+          env:
+            - {name: LAKE_BUCKET, value: "${LAKE_BUCKET}"}
+            - {name: LANDING_BUCKET, value: "${LANDING_BUCKET}"}
+            - {name: S3_ROOT_USER, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ROOT_USER}}}
+            - {name: S3_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ROOT_PASSWORD}}}
+            - {name: S3_LAKEKEEPER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LAKEKEEPER_SECRET}}}
+            - {name: S3_INGESTION_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_INGESTION_SECRET}}}
+            - {name: S3_LANDING_READER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LANDING_READER_SECRET}}}
+          volumeMounts: [{name: script, mountPath: /init.sh, readOnly: true}]
+      volumes: [{name: script, hostPath: {path: /repo/platform/s3/init.sh, type: File}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: keycloak, namespace: platform}
+spec:
+  selector: {matchLabels: {app: keycloak}}
+  strategy: {type: Recreate}
+  template:
+    metadata: {labels: {app: keycloak}}
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.0.7
+          args: [start-dev, --import-realm]
+          env:
+            - {name: KC_DB, value: postgres}
+            - {name: KC_DB_URL, value: "jdbc:postgresql://postgres:5432/keycloak"}
+            - {name: KC_DB_USERNAME, value: keycloak}
+            - {name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin}
+            - {name: KC_HEALTH_ENABLED, value: "true"}
+            - {name: KC_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: KEYCLOAK_DB_PASSWORD}}}
+            - {name: KC_BOOTSTRAP_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: KEYCLOAK_ADMIN_PASSWORD}}}
+            # Substituted into the realm file on first import.
+            - {name: OIDC_OPENFGA_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_OPENFGA_SECRET}}}
+            - {name: OIDC_PLATFORM_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_PLATFORM_ADMIN_SECRET}}}
+            - {name: OIDC_TRINO_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_TRINO_SECRET}}}
+            - {name: OIDC_DOMAIN_READER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_DOMAIN_READER_SECRET}}}
+            - {name: OIDC_AIRFLOW_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_AIRFLOW_SECRET}}}
+            - {name: OIDC_OPENMETADATA_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_OPENMETADATA_ADMIN_SECRET}}}
+            - {name: OIDC_DASHBOARD_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_DASHBOARD_SECRET}}}
+            - {name: DEMO_USER_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: DEMO_USER_PASSWORD}}}
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /realms/platform/.well-known/openid-configuration, port: 8080}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources: {requests: {memory: 512Mi}, limits: {memory: 1Gi}}
+          volumeMounts: [{name: realm, mountPath: /opt/keycloak/data/import/realm.json, readOnly: true}]
+      volumes: [{name: realm, hostPath: {path: /repo/platform/keycloak/realm.json, type: File}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: keycloak, namespace: platform}
+spec:
+  type: NodePort
+  selector: {app: keycloak}
+  ports: [{port: 8080, nodePort: 30882}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: openfga, namespace: platform}
+spec:
+  selector: {matchLabels: {app: openfga}}
+  template:
+    metadata: {labels: {app: openfga}}
+    spec:
+      initContainers:
+        - name: migrate
+          image: openfga/openfga:v1.14
+          args: [migrate]
+          env: &openfga-env
+            - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENFGA_DB_PASSWORD}}}
+            - {name: OPENFGA_DATASTORE_ENGINE, value: postgres}
+            - {name: OPENFGA_DATASTORE_URI, value: "postgres://openfga:$(OPENFGA_DB_PASSWORD)@postgres:5432/openfga?sslmode=disable"}
+      containers:
+        - name: openfga
+          image: openfga/openfga:v1.14
+          args: [run]
+          env:
+            - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENFGA_DB_PASSWORD}}}
+            - {name: OPENFGA_DATASTORE_ENGINE, value: postgres}
+            - {name: OPENFGA_DATASTORE_URI, value: "postgres://openfga:$(OPENFGA_DB_PASSWORD)@postgres:5432/openfga?sslmode=disable"}
+            - {name: OPENFGA_PLAYGROUND_ENABLED, value: "false"}
+            - {name: OPENFGA_AUTHN_METHOD, value: oidc}
+            - {name: OPENFGA_AUTHN_OIDC_ISSUER, value: "http://keycloak:8080/realms/platform"}
+            - {name: OPENFGA_AUTHN_OIDC_AUDIENCE, value: openfga}
+            - {name: OPENFGA_HTTP_TLS_ENABLED, value: "false"}
+          ports: [{containerPort: 8081}]
+          readinessProbe: {exec: {command: [/usr/local/bin/grpc_health_probe, "-addr=localhost:8081"]}, periodSeconds: 5}
+          resources: {requests: {memory: 64Mi}, limits: {memory: 256Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: openfga, namespace: platform}
+spec: {selector: {app: openfga}, ports: [{port: 8081}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: lakekeeper, namespace: platform}
+spec:
+  selector: {matchLabels: {app: lakekeeper}}
+  template:
+    metadata: {labels: {app: lakekeeper}}
+    spec:
+      initContainers:
+        - name: migrate
+          image: quay.io/lakekeeper/catalog:v0.15.3
+          args: [migrate]
+          env: &lakekeeper-env
+            - {name: LAKEKEEPER_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: LAKEKEEPER_DB_PASSWORD}}}
+            - {name: LAKEKEEPER__PG_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: LAKEKEEPER_ENCRYPTION_KEY}}}
+            - {name: LAKEKEEPER__OPENFGA__CLIENT_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_OPENFGA_SECRET}}}
+            - {name: LAKEKEEPER__PG_DATABASE_URL_READ, value: "postgresql://lakekeeper:$(LAKEKEEPER_DB_PASSWORD)@postgres:5432/lakekeeper"}
+            - {name: LAKEKEEPER__PG_DATABASE_URL_WRITE, value: "postgresql://lakekeeper:$(LAKEKEEPER_DB_PASSWORD)@postgres:5432/lakekeeper"}
+            # Every request needs a token from the identity provider, and every action a grant.
+            - {name: LAKEKEEPER__OPENID_PROVIDER_URI, value: "http://keycloak:8080/realms/platform"}
+            - {name: LAKEKEEPER__OPENID_AUDIENCE, value: lakekeeper}
+            - {name: LAKEKEEPER__AUTHZ_BACKEND, value: openfga}
+            - {name: LAKEKEEPER__OPENFGA__ENDPOINT, value: "http://openfga:8081"}
+            - {name: LAKEKEEPER__OPENFGA__CLIENT_ID, value: openfga}
+            - {name: LAKEKEEPER__OPENFGA__TOKEN_ENDPOINT, value: "http://keycloak:8080/realms/platform/protocol/openid-connect/token"}
+            - {name: LAKEKEEPER__OPENFGA__ALLOW_HTTP_TOKEN_ENDPOINT, value: "true"}
+      containers:
+        - name: lakekeeper
+          image: quay.io/lakekeeper/catalog:v0.15.3
+          args: [serve]
+          env: *lakekeeper-env
+          ports: [{containerPort: 8181}]
+          readinessProbe: {exec: {command: [/home/nonroot/lakekeeper, healthcheck]}, periodSeconds: 3}
+          resources: {requests: {memory: 64Mi}, limits: {memory: 256Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: lakekeeper, namespace: platform}
+spec: {selector: {app: lakekeeper}, ports: [{port: 8181}]}

@@ -15,7 +15,7 @@ repos:
         types: [text]
       - id: check-yaml
         name: check yaml
-        entry: uv run --frozen check-yaml
+        entry: uv run --frozen check-yaml --allow-multiple-documents
         language: system
         types: [yaml]
       - id: check-added-large-files
@@ -63,6 +63,12 @@ repos:
         entry: uv lock --check --project platform/airflow
         language: system
         files: ^platform/airflow/(pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+      - id: uv-lock-apps
+        name: platform/streamlit/uv.lock is current
+        entry: uv lock --check --project platform/streamlit
+        language: system
+        files: ^platform/streamlit/(pyproject\.toml|uv\.lock)$
         pass_filenames: false
       - id: uv-lock-catalog
         name: platform/airflow/catalog/uv.lock is current

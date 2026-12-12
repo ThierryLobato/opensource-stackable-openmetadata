@@ -104,6 +104,23 @@ def test_unknown_classification_reported(repo: Path, product_dir: Path) -> None:
     assert any("needs a classification" in issue for issue in issues(repo, product_dir))
 
 
+def test_row_filter_on_unknown_column_reported(repo: Path, product_dir: Path) -> None:
+    def add(contract: dict) -> None:
+        contract["schema"][0]["customProperties"] = [{"property": "rowFilter", "value": "nope"}]
+
+    edit_yaml(product_dir / "contract.odcs.yaml", add)
+    assert any("filters rows on 'nope'" in issue for issue in issues(repo, product_dir))
+
+
+def test_row_filter_on_contract_column_accepted(repo: Path, product_dir: Path) -> None:
+    def add(contract: dict) -> None:
+        column = contract["schema"][0]["properties"][0]["name"]
+        contract["schema"][0]["customProperties"] = [{"property": "rowFilter", "value": column}]
+
+    edit_yaml(product_dir / "contract.odcs.yaml", add)
+    assert issues(repo, product_dir) == []
+
+
 def test_domain_unknown_to_identity_provider_reported(repo: Path, product_dir: Path) -> None:
     domain = product_dir.parent.name
     known = validate_product(product_dir, repo / "dbt", lint=False, domains={domain})

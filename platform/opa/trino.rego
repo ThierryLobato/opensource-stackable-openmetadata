@@ -2,6 +2,7 @@
 #
 # data.platform.groups            user name -> group names, loaded by the access sync
 # data.platform.classifications   schema -> table -> column -> classification, from the contracts
+# data.platform.row_filters       schema -> table -> column rows are filtered on, from the contracts
 #
 # Without that data nobody is in any group, so everything is refused.
 package trino
@@ -160,4 +161,43 @@ offered(column) if classification(column) in {"public", "internal"}
 offered(column) if {
 	classification(column) in masked_classifications
 	sprintf("domain-%s-%s", [domain_of(column.schemaName), classification(column)]) in groups
+}
+
+# ---- batched requests ------------------------------------------------------------
+
+# Trino may ask about many resources at once; Stackable configures it to. Each answer is
+# the rule above, applied per resource.
+batch contains index if {
+	some index, one in input.action.filterResources
+	allow with input.action.resource as one
+}
+
+batchColumnMasks contains {"index": index, "viewExpression": mask} if {
+	some index, one in input.action.filterResources
+	mask := columnMask with input.action.resource as one
+}
+
+# ---- row filters -----------------------------------------------------------------
+
+# Where a contract names a filter column, a consumer sees the rows whose value they hold a
+# group for: domain-<domain>-<column>-<value>. The value "all" lifts the filter; without
+# any such group there are no rows.
+rowFilters contains {"expression": expression} if {
+	table := resource.table
+	table.catalogName == catalog
+	filter_column := platform.row_filters[table.schemaName][table.tableName]
+	not owns(table.schemaName)
+	not "platform-reader-gold" in groups
+	prefix := sprintf("domain-%s-%s-", [domain_of(table.schemaName), filter_column])
+	values := {trim_prefix(group, prefix) | some group in groups; startswith(group, prefix)}
+	not "all" in values
+	expression := row_expression(filter_column, values)
+}
+
+row_expression(_, values) := "false" if count(values) == 0
+
+row_expression(filter_column, values) := expression if {
+	count(values) > 0
+	quoted := sort([sprintf("'%s'", [replace(value, "'", "''")]) | some value in values])
+	expression := sprintf("CAST(\"%s\" AS varchar) IN (%s)", [filter_column, concat(", ", quoted)])
 }

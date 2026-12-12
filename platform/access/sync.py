@@ -43,7 +43,14 @@ LAKEKEEPER = os.environ.get("LAKEKEEPER_URL", "http://lakekeeper:8181")
 TOKEN_URI = f"{KEYCLOAK}/realms/{REALM}/protocol/openid-connect/token"
 ADMIN_CLIENT = "platform-admin"
 TRINO_CLIENT = "trino"
-OPA = os.environ["OPA_URL"]
+OPA = os.environ.get("OPA_URL")
+# Set on Kubernetes. There the policy engine reads its data from a ConfigMap and the
+# identities go to Secrets, because neither OPA's data API nor Airflow's database is
+# where they belong on a cluster.
+NAMESPACE = os.environ.get("KUBERNETES_NAMESPACE")
+KUBERNETES = "https://kubernetes.default.svc"
+SERVICE_ACCOUNT_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
+POLICY_CONFIGMAP = "platform-policy-data"
 PRODUCTS = Path(os.environ.get("PRODUCTS_DIR", "/opt/platform/products"))
 SERVICE_ACCOUNT = "service-account-"
 # Read-only service identities, and the Airflow connection each gets.
@@ -140,7 +147,28 @@ def load_policy_data(groups: dict[str, list[dict[str, str]]]) -> None:
     for name, members in groups.items():
         for member in members:
             by_user.setdefault(member["username"], []).append(name)
-    data = {"groups": by_user, "classifications": policy.column_classifications(PRODUCTS)}
+    data = {
+        "groups": by_user,
+        "classifications": policy.column_classifications(PRODUCTS),
+        "row_filters": policy.row_filters(PRODUCTS),
+    }
+    if NAMESPACE:
+        document = "package platform\n\n" + "\n\n".join(
+            f"{name} := {json.dumps(value, indent=1, sort_keys=True)}"
+            for name, value in data.items()
+        )
+        kube_apply(
+            "configmaps",
+            {
+                "metadata": {
+                    "name": POLICY_CONFIGMAP,
+                    "labels": {"opa.stackable.tech/bundle": "true"},
+                },
+                "data": {"platform.rego": document + "\n"},
+            },
+        )
+        print(f"policy engine: wrote groups of {len(by_user)} identities to a ConfigMap")
+        return
     headers = {"Authorization": f"Bearer {os.environ['OPA_ADMIN_TOKEN']}"}
     for attempt in range(30):
         try:
@@ -154,6 +182,29 @@ def load_policy_data(groups: dict[str, list[dict[str, str]]]) -> None:
                 raise
             time.sleep(2)
     print(f"policy engine: loaded groups of {len(by_user)} identities")
+
+
+def kube_apply(kind: str, body: dict[str, Any]) -> None:
+    """Create or replace an object in this pod's namespace, as its service account."""
+    session = requests.Session()
+    session.headers["Authorization"] = f"Bearer {(SERVICE_ACCOUNT_DIR / 'token').read_text()}"
+    session.verify = str(SERVICE_ACCOUNT_DIR / "ca.crt")
+    collection = f"{KUBERNETES}/api/v1/namespaces/{NAMESPACE}/{kind}"
+    response = session.put(f"{collection}/{body['metadata']['name']}", json=body, timeout=30)
+    if response.status_code == 404:
+        response = session.post(collection, json=body, timeout=30)
+    response.raise_for_status()
+
+
+def store_secrets(identities: dict[str, Identity]) -> None:
+    for name, who in identities.items():
+        kube_apply(
+            "secrets",
+            {
+                "metadata": {"name": f"identity-{name.replace('_', '-')}"},
+                "stringData": {"clientId": who.client_id, "clientSecret": who.secret},
+            },
+        )
 
 
 def ensure_warehouse(catalog: Api) -> str:
@@ -391,6 +442,10 @@ def main() -> None:
             catalog.call("DELETE", f"/management/v1/role/{role_id}")
             print(f"catalog: removed role {name}, its group is gone")
     load_policy_data(groups)
+    if NAMESPACE:
+        store_secrets(identities)
+        print(f"kubernetes: stored identities {', '.join(sorted(identities)) or '(none)'}")
+        return
     ensure_airflow_roles(sorted(domains(groups)))
     store_connections(identities)
     for name in stored_connections() - set(identities):

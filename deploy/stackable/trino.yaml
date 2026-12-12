@@ -1,0 +1,68 @@
+# The part Stackable runs: the policy engine and Trino, with the same rules as compose.
+apiVersion: opa.stackable.tech/v1alpha2
+kind: OpaCluster
+metadata: {name: opa, namespace: platform}
+spec:
+  image: {productVersion: "1.20.2"}
+  servers:
+    config:
+      resources: {memory: {limit: 256Mi}}
+    roleGroups:
+      default: {}
+---
+apiVersion: trino.stackable.tech/v1alpha2
+kind: TrinoCatalog
+metadata: {name: lake, namespace: platform, labels: {trino: trino}}
+spec:
+  connector:
+    iceberg:
+      catalog:
+        rest:
+          hostname: lakekeeper
+          port: 8181
+          path: /catalog
+          authentication:
+            oAuth2:
+              server:
+                hostname: keycloak
+                port: 8080
+                path: /realms/platform/protocol/openid-connect/token
+              clientCredentials:
+                secretName: trino-catalog-client
+                scopes: [lakekeeper]
+  configOverrides:
+    iceberg.rest-catalog.warehouse: "${LAKE_WAREHOUSE}"
+    iceberg.rest-catalog.vended-credentials-enabled: "true"
+    fs.native-s3.enabled: "true"
+    s3.endpoint: http://s3:9000
+    s3.region: "${S3_REGION}"
+    s3.path-style-access: "true"
+---
+apiVersion: trino.stackable.tech/v1alpha1
+kind: TrinoCluster
+metadata: {name: trino, namespace: platform}
+spec:
+  image: {productVersion: "483"}
+  clusterConfig:
+    catalogLabelSelector: {matchLabels: {trino: trino}}
+    tls: {serverSecretClass: tls}
+    authorization:
+      opa: {configMapName: opa, package: trino}
+  coordinators:
+    config:
+      resources: {memory: {limit: 2Gi}, cpu: {min: 250m, max: "2"}}
+    configOverrides:
+      # Stackable documents password, LDAP and OIDC web login. This platform's clients
+      # present a token from the identity provider, so the token check is set by hand.
+      config.properties:
+        http-server.authentication.type: JWT
+        http-server.authentication.jwt.key-file: http://keycloak:8080/realms/platform/protocol/openid-connect/certs
+        http-server.authentication.jwt.required-audience: trino
+        http-server.authentication.jwt.principal-field: preferred_username
+        # A local cluster has no room for a separate worker; the coordinator runs the queries.
+        node-scheduler.include-coordinator: "true"
+    roleGroups:
+      default: {replicas: 1}
+  workers:
+    roleGroups:
+      default: {replicas: 0}

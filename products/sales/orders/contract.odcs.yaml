@@ -8,7 +8,7 @@ domain: sales
 description:
   purpose: Order facts from the webshop, one row per order.
   usage: Revenue and order volume reporting.
-  limitations: Amounts are in the shop currency; refunds are not included.
+  limitations: Amounts are in the shop currency; refunds are not included. Consumers see the orders of the stores they hold a group for.
 team:
   name: sales
 tags: ["tier:gold"]
@@ -24,6 +24,9 @@ schema:
     physicalName: orders__fct_orders
     physicalType: table
     description: Order facts.
+    customProperties:
+      - property: rowFilter
+        value: store_id
     properties:
       - name: order_id
         classification: internal

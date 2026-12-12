@@ -1,0 +1,41 @@
+# The same check as on compose: what Trino lets each kind of user do. It first writes a
+# few sample rows as the sales pipeline, because no product has run on the cluster yet.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: access-check, namespace: platform}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: check
+          image: os-airflow-dbt-openmetadata/airflow:local
+          imagePullPolicy: Never
+          command: [sh, -c, "$PY /probes/seed_sample.py && $PY /probes/trino_access.py && echo access check passed"]
+          env:
+            - {name: PY, value: /opt/platform-venv/bin/python}
+            - {name: TRINO_HOST, value: trino-coordinator.platform.svc.cluster.local}
+            - {name: TRINO_PORT, value: "8443"}
+            - {name: TRINO_CA, value: /tls/ca.crt}
+            - {name: LAKE_TOKEN_URI, value: "http://keycloak:8080/realms/platform/protocol/openid-connect/token"}
+            - {name: SERVICE_CLIENT_ID, valueFrom: {secretKeyRef: {name: identity-domain-sales, key: clientId}}}
+            - {name: SERVICE_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: identity-domain-sales, key: clientSecret}}}
+            - {name: DEMO_USER_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: DEMO_USER_PASSWORD}}}
+          volumeMounts:
+            - {name: probes, mountPath: /probes, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+      volumes:
+        - {name: probes, hostPath: {path: /repo/scripts/probes}}
+        # Only the public certificate of the cluster's authority, to verify Trino.
+        - name: tls
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  secrets.stackable.tech/class: tls
+                  secrets.stackable.tech/scope: pod
+              spec:
+                storageClassName: secrets.stackable.tech
+                accessModes: [ReadWriteOnce]
+                resources: {requests: {storage: "1"}}

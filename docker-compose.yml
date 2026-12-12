@@ -56,6 +56,7 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__PARALLELISM: ${AIRFLOW_PARALLELISM:-2}
     OPENMETADATA_URL: http://openmetadata-server:8585
     AIRFLOW_BROWSER_URL: http://localhost:${AIRFLOW_PORT:-8080}
+    DASHBOARD_BROWSER_URL: http://localhost:${DASHBOARD_PORT:-8501}
   volumes:
     - ./platform/airflow/dags:/opt/airflow/dags
     - ./platform/airflow/webserver_config.py:/opt/airflow/webserver_config.py:ro
@@ -64,6 +65,7 @@ x-airflow-common: &airflow-common
     - ./platform/ingestion:/opt/platform/ingestion
     - ./vending/vend:/opt/platform/vending/vend:ro
     - ./platform/catalog:/opt/platform/catalog:ro
+    - ./apps:/opt/platform/apps:ro
     - ./platform/access:/opt/platform/access:ro
     - tls-public:/opt/platform/tls:ro
     - airflow-logs:/opt/airflow/logs
@@ -117,6 +119,7 @@ services:
       OIDC_DOMAIN_READER_SECRET: ${OIDC_DOMAIN_READER_SECRET:-}
       OIDC_AIRFLOW_SECRET: ${OIDC_AIRFLOW_SECRET:-}
       OIDC_OPENMETADATA_ADMIN_SECRET: ${OIDC_OPENMETADATA_ADMIN_SECRET:-}
+      OIDC_DASHBOARD_SECRET: ${OIDC_DASHBOARD_SECRET:-}
     volumes:
       - ./platform/keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
     healthcheck:
@@ -356,6 +359,34 @@ services:
     depends_on:
       <<: *airflow-depends-on
       airflow-init: {condition: service_completed_successfully}
+
+  # A Streamlit app on a gold table. It has no rights on the data: people log in through
+  # the identity provider and every query runs as the person looking.
+  dashboard:
+    build:
+      context: ./platform/streamlit
+    image: os-airflow-dbt-openmetadata/streamlit:local
+    mem_limit: 512m
+    environment:
+      OIDC_DASHBOARD_SECRET: ${OIDC_DASHBOARD_SECRET:-}
+      OIDC_REALM_URL: http://keycloak:8080/realms/platform
+      OIDC_BROWSER_REALM_URL: http://localhost:${KEYCLOAK_PORT:-8082}/realms/platform
+      APP_URL: http://localhost:${DASHBOARD_PORT:-8501}
+      TRINO_HOST: trino
+      TRINO_PORT: "8443"
+      TRINO_CA: /opt/platform/tls/ca.pem
+    volumes:
+      - ./apps/sales_overview:/app:ro
+      - tls-public:/opt/platform/tls:ro
+    ports:
+      - "${DASHBOARD_PORT:-8501}:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 5s
+      retries: 20
+    depends_on:
+      keycloak: {condition: service_healthy}
+      trino: {condition: service_healthy}
 
   # --- Profile "catalog": OpenMetadata. Enable with COMPOSE_PROFILES=catalog in .env. ---
 

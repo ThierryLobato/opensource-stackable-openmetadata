@@ -34,8 +34,8 @@ setup = { cmd = "pre-commit install", help = "Install the git hooks" }
 env = { cmd = "python scripts/init_env.py", help = "Create .env with generated secrets if it does not exist" }
 build = { sequence = ["env", { cmd = "docker compose build" }], help = "Build the Airflow image" }
 up = { sequence = ["env", { cmd = "docker compose up -d --build --wait" }], help = "Start the core stack and wait until it is healthy" }
-down = { cmd = "docker compose down", help = "Stop the stack, keep data" }
-clean = { cmd = "docker compose down -v", help = "Stop the stack and delete all data" }
+down = { cmd = "docker compose --profile '*' down", help = "Stop the stack, keep data" }
+clean = { cmd = "docker compose --profile '*' down -v", help = "Stop the stack and delete all data" }
 health = { cmd = "python scripts/health.py", help = "Check every service and all three dbt targets" }
 ps = { cmd = "docker compose ps", help = "Show service status" }
 logs = { cmd = "docker compose logs -f --tail=100", help = "Follow logs" }

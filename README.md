@@ -36,7 +36,7 @@ everything. The first build downloads about 4 GB. `uv run poe` lists every task.
 | Airflow | http://localhost:8080 | user and password are in `.env` |
 | Trino | http://localhost:8081 | catalog `lake`, no authentication |
 | Lakekeeper | http://localhost:8181 | Iceberg REST catalog |
-| Object storage console | http://localhost:9001 | keys are in `.env` |
+| Object storage console | http://localhost:9001 | user `root`, password `S3_ROOT_PASSWORD` in `.env` |
 
 `uv run poe down` stops the stack and keeps the data; `uv run poe clean` also deletes the data.
 
@@ -128,8 +128,9 @@ COMPOSE_PROFILES=catalog
 uv run poe up
 ```
 
-OpenMetadata is then at http://localhost:8585. It creates its admin with a fixed default
-password (see `.env.example`); change it in the UI.
+OpenMetadata is then at http://localhost:8585. Sign in as `admin@open-metadata.org` with
+`OPENMETADATA_ADMIN_PASSWORD` from `.env`; the first start replaces OpenMetadata's
+well-known default password with that generated one.
 
 After every product run that passed its contract test, the DAG `catalog_sync` brings
 OpenMetadata up to date. Unpause it once in Airflow. For each product it sets:
@@ -139,8 +140,9 @@ OpenMetadata up to date. Unpause it once in Airflow. For each product it sets:
 - a team as owner, the domain and a data product with the gold tables as output ports;
 - the data contract, imported from `contract.odcs.yaml`.
 
-Airflow only holds the token of OpenMetadata's ingestion bot, as an encrypted connection.
-OpenMetadata has its own database role that can reach only its own database.
+Airflow only holds the token of a bot, `platform-sync`, that may maintain the entities the
+sync writes and nothing else: it cannot touch users, roles or policies. The token is valid
+for 30 days and renewed on every start.
 
 Not there yet: DAGs as pipelines in the lineage, tags from the contract, and owners taken
 from an identity provider instead of from the contract.
@@ -165,7 +167,26 @@ Airflow processes 0.8 GB. With five products running at once the scheduler and T
 used about 1.3 GB. The Airflow image is 4.7 GB because it carries dbt with three
 adapters, DuckDB, Polars, PySpark, a JVM and the Iceberg jars.
 
-The stack has no authentication between services and is meant for local development only.
+## Access and secrets
+
+Least privilege is a requirement of this project. What holds today, and is checked by
+`uv run poe health`:
+
+- Airflow, Lakekeeper and OpenMetadata each have their own database role, without admin
+  rights, that reaches only its own database.
+- Object storage has one identity per job: `lakekeeper` for the lake bucket, `ingestion`
+  to write the landing bucket and `landing-reader` to read it.
+- The storage keys are encrypted Airflow connections, handed to the one task that needs
+  them: ingestion gets the write key, bronze the read key, silver, gold and the contract
+  test get none. The Airflow services and Trino hold no secret that belongs to another service.
+- The Postgres superuser and the storage root key are used by the init containers only.
+
+What does not hold yet: Lakekeeper and Trino have no authentication, and every product DAG
+runs with the same identity, so a DAG of one domain can write to another domain's tables.
+Use this stack for local development only.
+
+After pulling a version that changes roles or identities, `uv run poe up` may ask you to
+run `uv run poe clean`, which deletes the local data.
 
 ## Architecture
 

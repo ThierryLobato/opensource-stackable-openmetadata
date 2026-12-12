@@ -16,8 +16,9 @@ lakehouse:
         - type: s3
           name: landing
           scope: "s3://{{ env_var('LANDING_BUCKET') }}"
-          key_id: "{{ env_var('S3_ACCESS_KEY') }}"
-          secret: "{{ env_var('S3_SECRET_KEY') }}"
+          # Only the bronze task receives this read-only key; elsewhere it stays empty.
+          key_id: "{{ env_var('LANDING_READ_KEY', '') }}"
+          secret: "{{ env_var('LANDING_READ_SECRET', '') }}"
           endpoint: "{{ env_var('S3_ENDPOINT') | replace('http://', '') }}"
           region: "{{ env_var('S3_REGION') }}"
           url_style: path

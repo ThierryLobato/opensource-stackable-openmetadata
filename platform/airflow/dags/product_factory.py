@@ -85,12 +85,28 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
             f"engine:{product.spec.engine.value}",
         ],
     ) as dag:
-        ingest = BashOperator(task_id="ingest", bash_command=ingest_command(product))
+        # Each storage key reaches only the task that needs it: writing the landing zone
+        # for ingestion, reading it for bronze. Silver and gold use the catalog's
+        # short-lived credentials and get no key at all.
+        ingest = BashOperator(
+            task_id="ingest",
+            bash_command=ingest_command(product),
+            env={
+                "S3_ACCESS_KEY": "{{ conn.landing_writer.login }}",
+                "S3_SECRET_KEY": "{{ conn.landing_writer.password }}",
+            },
+            append_env=True,
+        )
         # Bronze reads the Parquet landing zone, which only DuckDB does well without a
         # cluster, so it is the same for every product; the product's engine starts at silver.
         dbt_bronze = BashOperator(
             task_id="dbt_bronze",
             bash_command=dbt_command(product, Engine.DUCKDB.value, ("bronze",)),
+            env={
+                "LANDING_READ_KEY": "{{ conn.landing_reader.login }}",
+                "LANDING_READ_SECRET": "{{ conn.landing_reader.password }}",
+            },
+            append_env=True,
         )
         dbt_build = BashOperator(
             task_id="dbt_build",

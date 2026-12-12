@@ -1,4 +1,4 @@
-# opensource-dbt-engine
+# os-airflow-dbt-openmetadata
 
 A data product vending machine: an open source data platform where a team orders a data product by opening a pull request.
 The pull request contains a data contract and a product definition; the platform provides
@@ -13,7 +13,7 @@ it so far. See [`spikes/phase0/`](spikes/phase0/) for the proof of the architect
 ## Quickstart
 
 Requires Docker with Compose v2 and [uv](https://docs.astral.sh/uv/). Give Docker at least
-6 GB of memory. The commands are the same on macOS, Linux and Windows; only uv manages
+8 GB of memory. The commands are the same on macOS, Linux and Windows; only uv manages
 Python packages, for the tooling here and inside the Airflow image.
 
 ```bash
@@ -33,8 +33,9 @@ everything. The first build downloads about 4 GB. `uv run poe` lists every task.
 
 | Service | URL | Notes |
 |---|---|---|
-| Airflow | http://localhost:8080 | user and password are in `.env` |
-| Trino | http://localhost:8081 | catalog `lake`, no authentication |
+| Airflow | http://localhost:8080 | log in through Keycloak, see [Access and secrets](#access-and-secrets) |
+| Trino | https://localhost:8081 | catalog `lake`; needs a token, see [Access and secrets](#access-and-secrets) |
+| Keycloak | http://localhost:8082 | `admin` / `KEYCLOAK_ADMIN_PASSWORD` in `.env` |
 | Lakekeeper | http://localhost:8181 | Iceberg REST catalog |
 | Object storage console | http://localhost:9001 | user `root`, password `S3_ROOT_PASSWORD` in `.env` |
 
@@ -118,7 +119,7 @@ declared: the order follows from the refs in the dbt models, and `uv run vend li
 
 ## The catalog: OpenMetadata
 
-Optional. It needs about 2.5 GB of extra memory, so give Docker 8 GB. Add this line to `.env` and start again:
+Optional. It needs about 2 GB of extra memory; with 8 GB for Docker that is tight, so give it 10 GB. Add this line to `.env` and start again:
 
 ```
 COMPOSE_PROFILES=catalog
@@ -128,9 +129,10 @@ COMPOSE_PROFILES=catalog
 uv run poe up
 ```
 
-OpenMetadata is then at http://localhost:8585. Sign in as `admin@open-metadata.org` with
-`OPENMETADATA_ADMIN_PASSWORD` from `.env`; the first start replaces OpenMetadata's
-well-known default password with that generated one.
+OpenMetadata is then at http://localhost:8585. Sign in through Keycloak as one of the
+example people, with `DEMO_USER_PASSWORD` from `.env`; `dave` is the administrator.
+OpenMetadata has no local accounts. A first login asks the person to confirm a profile;
+the next catalog sync then puts them in the teams of their groups.
 
 After every product run that passed its contract test, the DAG `catalog_sync` brings
 OpenMetadata up to date. Unpause it once in Airflow. For each product it sets:
@@ -138,14 +140,22 @@ OpenMetadata up to date. Unpause it once in Airflow. For each product it sets:
 - the tables of all three layers, read through Trino;
 - descriptions, test results and lineage from the dbt artifacts, across engines and products;
 - a team as owner, the domain and a data product with the gold tables as output ports;
-- the data contract, imported from `contract.odcs.yaml`.
+- the data contract, imported from `contract.odcs.yaml`;
+- a tag `Engine.<engine>` on every table, because all engines write to the same lake and
+  OpenMetadata reads it through Trino only;
+- the product's DAG as a pipeline under the service `airflow`, with its four tasks, a link
+  to Airflow, and its name on every lineage edge into the product's tables;
+- the landing zone folders the DAG fills, as the start of the lineage into bronze;
+- on the contract: the owner, the strictest classification of its columns, and the
+  outcome of the product's last contract test.
 
 Airflow only holds the token of a bot, `platform-sync`, that may maintain the entities the
 sync writes and nothing else: it cannot touch users, roles or policies. The token is valid
 for 30 days and renewed on every start.
 
-Not there yet: DAGs as pipelines in the lineage, tags from the contract, and owners taken
-from an identity provider instead of from the contract.
+Not there yet: the status of DAG runs, and results per test case. OpenMetadata cannot run
+the contract's tests itself here, so the sync passes on what the DAG found. The sync
+describes the DAGs from the product definitions and never reads Airflow itself.
 
 ## Development
 
@@ -155,16 +165,18 @@ uv run poe setup
 
 installs the git hooks. They run ruff on Python and sqlfluff on the dbt models, with tool
 versions taken from `uv.lock`. SQL uses uppercase keywords and lowercase identifiers.
-`uv run poe test` runs the unit tests of the CLI and `uv run poe lint` runs every hook.
+`uv run poe test` runs the unit tests of the CLI, `uv run poe test-policy` those of the
+Trino access rules, and `uv run poe lint` runs every hook.
 
 There are three lockfiles: `uv.lock` for the tooling in this repository and
 `platform/airflow/uv.lock` for what the Airflow tasks run, plus
 `platform/airflow/catalog/uv.lock` for the OpenMetadata ingestion. After changing a
 `pyproject.toml`, run `uv run poe lock`.
 
-Measured when idle: about 1.9 GB of memory in total, of which Trino 0.9 GB and the three
-Airflow processes 0.8 GB. With five products running at once the scheduler and Trino each
-used about 1.3 GB. The Airflow image is 4.7 GB because it carries dbt with three
+Measured shortly after a run of all products: about 3.9 GB of memory in total, and 5.9 GB
+with the catalog profile. Trino is limited to 2 GB and Keycloak to 1 GB, and Airflow runs
+two tasks at once (`AIRFLOW_PARALLELISM` in `.env`); without that, four products at once
+filled a Docker of 8 GB. The Airflow image is 4.7 GB because it carries dbt with three
 adapters, DuckDB, Polars, PySpark, a JVM and the Iceberg jars.
 
 ## Access and secrets
@@ -181,33 +193,138 @@ Least privilege is a requirement of this project. What holds today, and is check
   test get none. The Airflow services and Trino hold no secret that belongs to another service.
 - The Postgres superuser and the storage root key are used by the init containers only.
 
-What does not hold yet: Lakekeeper and Trino have no authentication, and every product DAG
-runs with the same identity, so a DAG of one domain can write to another domain's tables.
-Use this stack for local development only.
+- The catalog serves nothing without a token from the identity provider, and every action
+  needs a grant. Each domain's pipelines run as that domain's own identity, which can read
+  and write its own three schemas and nothing else.
+
+- Trino accepts queries only over TLS with a token from the identity provider. A policy
+  engine (OPA) decides per user: owners work in their own domain, consumers read its gold
+  schema, and nobody else gets in. The contract test and the catalog sync have read-only
+  identities of their own.
+- A consumer sees a column only if the contract offers it. Columns the contract classifies
+  `confidential` or `restricted` are masked unless the identity provider puts the consumer
+  in the group for that classification; columns that are not in the contract are masked too.
+
+- People log in to Airflow through the identity provider and see and start only the DAGs
+  of their own domain.
+- A sync repeats every two minutes, so leaving a group in the identity provider ends the
+  access in Trino and the catalog without a restart.
+
+What does not hold yet, and why this stack is for local development only: everyone who
+can log in to OpenMetadata sees the metadata of every domain, there are no row filters,
+and Keycloak runs in development mode over plain HTTP.
+
+### Domains
+
+A domain exists in one place: the identity provider. Locally that is Keycloak, at
+<http://localhost:8082> (user `admin`, password `KEYCLOAK_ADMIN_PASSWORD` in `.env`), with an
+example realm that has the domains `sales` and `finance`.
+
+| In the identity provider | What the platform makes of it |
+|---|---|
+| group `domain-<domain>-owner` | schemas `<domain>__bronze`, `__silver`, `__gold`; a catalog role that may read and write them |
+| group `domain-<domain>-consumer` | a catalog role that may read `<domain>__gold` |
+| client `svc-<domain>` | the identity the domain's DAGs run as, stored as an Airflow connection |
+
+| group `domain-<domain>-<classification>` | consumers in it see the columns of that classification unmasked |
+
+To add a domain, create the groups and the client in the identity provider; the sync picks
+it up within two minutes. `uv run poe validate-domains` refuses a product whose domain the
+identity provider does not know. Removing a group withdraws its rights; schemas and tables
+are never dropped. `uv run vend codeowners --org <organisation>` prints a CODEOWNERS file
+that makes each domain's owner group the reviewer of its products.
+
+### Classifying columns
+
+Every column in a contract carries a `classification`: `public`, `internal`,
+`confidential` or `restricted`. `vend validate` refuses a contract without it.
+
+```yaml
+properties:
+  - name: name
+    classification: confidential
+```
+
+### Querying as a person
+
+The example realm has five people: `anna` (consumer of sales), `bob` (consumer of sales
+who may see confidential columns), `carol` (consumer of finance), `erin` (owner of sales)
+and `dave` (administrator of Airflow). Their password is `DEMO_USER_PASSWORD` in `.env`;
+it also logs them in to Airflow. Trino listens on <https://localhost:8081> with a
+certificate from a local authority, and takes a token from the client `trino-cli`.
+`uv run poe health` runs the same checks as these people and reports what each could do.
 
 After pulling a version that changes roles or identities, `uv run poe up` may ask you to
 run `uv run poe clean`, which deletes the local data.
 
 ## Architecture
 
-```
-contract.odcs.yaml + product.yml (PR) --> vend CLI --> dbt scaffold + validation
-                                              |
-                                              v
-                              Airflow DAG factory (one DAG per product)
+```mermaid
+flowchart TB
+    subgraph order["Ordering a product"]
+        files["contract.odcs.yaml + product.yml<br/>in a pull request"]
+        vend["vend CLI<br/>scaffold and validate"]
+        factory["DAG factory<br/>one DAG per product"]
+        files --> vend --> factory
+    end
 
-source --> Airflow + dlt --> landing zone (Parquet on object storage)
-                                 |
-                                 v   dbt, engine chosen per product:
-                                 |   DuckDB | Trino | Spark  (+ Polars in Python models)
-                   bronze --> silver --> gold     Iceberg tables, one REST catalog
-                                 |
-                                 v
-                   contract check (datacontract test) through Trino
-                                 |
-                                 v
-     OpenMetadata: catalog, contracts, lineage, ownership, tests, domains
+    subgraph identity["Identity and access"]
+        keycloak["Keycloak<br/>domains are groups"]
+        sync["access sync<br/>every two minutes"]
+        opa["OPA<br/>who reads what, column masks"]
+        openfga["OpenFGA<br/>rights in the catalog"]
+        keycloak --> sync
+        sync --> opa
+        sync --> openfga
+    end
+
+    subgraph run["One product DAG in Airflow"]
+        ingest["ingest<br/>dlt"]
+        bronze["dbt_bronze"]
+        build["dbt_build<br/>silver and gold"]
+        test["contract_test<br/>datacontract-cli"]
+        ingest --> bronze --> build --> test
+    end
+
+    subgraph lake["The lake"]
+        landing[("landing zone<br/>Parquet files")]
+        iceberg[("bronze, silver, gold<br/>Iceberg tables")]
+        lakekeeper["Lakekeeper<br/>REST catalog"]
+        lakekeeper --- iceberg
+    end
+
+    source["source API"] --> ingest
+    factory --> run
+    ingest --> landing
+    landing --> bronze
+    bronze -- "DuckDB, Trino or Spark<br/>as the product's domain" --> lakekeeper
+    build --> lakekeeper
+    openfga --> lakekeeper
+    sync -- "roles per domain" --> run
+
+    trino["Trino<br/>TLS, tokens only"]
+    opa --> trino
+    trino --> lakekeeper
+    test --> trino
+    people["people<br/>gold of their domain"] --> trino
+
+    subgraph catalog["Catalog, optional"]
+        catalogsync["catalog_sync DAG"]
+        openmetadata["OpenMetadata<br/>tables, lineage, contracts,<br/>owners, pipelines"]
+        catalogsync --> openmetadata
+    end
+
+    test -- "passed" --> catalogsync
+    trino --> catalogsync
+    keycloak -- "teams, owners, login" --> openmetadata
+    keycloak -- "login" --> run
 ```
+
+A product is ordered with two files. The DAG factory turns them into a DAG that fetches
+the source into the landing zone, builds bronze, silver and gold as Iceberg tables with
+the engine the product chose, and tests gold against the contract. Keycloak is the one
+place where domains and their members exist; the access sync carries them to the catalog,
+to Trino's policies and to Airflow. People read through Trino only.
 
 | Concern | Component |
 |---|---|
@@ -218,6 +335,8 @@ source --> Airflow + dlt --> landing zone (Parquet on object storage)
 | Engines | DuckDB (default), Trino, Spark, Polars (inside dbt Python models) |
 | Data contracts | Open Data Contract Standard v3.1.0, datacontract-cli |
 | Metadata | OpenMetadata, fed through its Trino connector |
+| Identity | Keycloak (OpenID Connect) |
+| Authorization | OpenFGA for the catalog, Open Policy Agent for Trino |
 
 ## License
 

@@ -15,8 +15,15 @@ class _OdcsModel(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
 
+# From least to most sensitive. Columns of the last two are masked for consumers
+# unless the identity provider puts them in the group for that classification.
+CLASSIFICATIONS = ("public", "internal", "confidential", "restricted")
+MASKED_CLASSIFICATIONS = ("confidential", "restricted")
+
+
 class ContractProperty(_OdcsModel):
     name: str
+    classification: str | None = None
 
 
 class ContractObject(_OdcsModel):

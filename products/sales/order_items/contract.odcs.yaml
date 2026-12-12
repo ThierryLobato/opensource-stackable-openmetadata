@@ -7,13 +7,15 @@ status: draft
 domain: sales
 description:
   purpose: Order lines enriched with the menu item that was sold.
+  usage: Reporting what was sold, per item and per kind of item.
+  limitations: The price is the current menu price, not the price at the time of the order.
 team:
   name: sales
 servers:
 - server: trino
   type: trino
   host: trino
-  port: 8080
+  port: 8443
   catalog: lake
   schema: sales__gold
 schema:
@@ -22,6 +24,7 @@ schema:
   physicalType: table
   properties:
   - name: item_id
+    classification: internal
     logicalType: string
     physicalType: varchar
     description: Identifier of the order line.
@@ -29,26 +32,31 @@ schema:
     required: true
     unique: true
   - name: order_id
+    classification: internal
     logicalType: string
     physicalType: varchar
     description: Order the line belongs to.
     required: true
   - name: sku
+    classification: internal
     logicalType: string
     physicalType: varchar
     description: Stock keeping unit that was sold.
     required: true
   - name: product_name
+    classification: internal
     logicalType: string
     physicalType: varchar
     description: Name of the item, from the menu product.
     required: true
   - name: product_type
+    classification: internal
     logicalType: string
     physicalType: varchar
     description: Kind of item, from the menu product.
     required: true
   - name: price
+    classification: internal
     logicalType: number
     physicalType: decimal(18,2)
     description: Price in dollars, from the menu product.

@@ -7,13 +7,15 @@ status: draft
 domain: sales
 description:
   purpose: Every item on the menu with its price.
+  usage: Looking up what a stock keeping unit is and what it costs.
+  limitations: Prices are the current ones, in dollars; price history is not kept.
 team:
   name: sales
 servers:
 - server: trino
   type: trino
   host: trino
-  port: 8080
+  port: 8443
   catalog: lake
   schema: sales__gold
 schema:
@@ -22,6 +24,7 @@ schema:
   physicalType: table
   properties:
   - name: sku
+    classification: internal
     logicalType: string
     physicalType: varchar
     description: Stock keeping unit of the menu item.
@@ -29,20 +32,24 @@ schema:
     required: true
     unique: true
   - name: product_name
+    classification: internal
     logicalType: string
     physicalType: varchar
     description: Name of the item.
     required: true
   - name: product_type
+    classification: internal
     logicalType: string
     physicalType: varchar
     description: Kind of item, such as jaffle or beverage.
     required: true
   - name: description
+    classification: internal
     logicalType: string
     physicalType: varchar
     description: What the item is.
   - name: price
+    classification: internal
     logicalType: number
     physicalType: decimal(18,2)
     description: Price in dollars.

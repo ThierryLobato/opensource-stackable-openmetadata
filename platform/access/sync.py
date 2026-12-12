@@ -1,0 +1,422 @@
+"""Turn what the identity provider says into what the catalog enforces.
+
+The identity provider is the only place where domains exist: a domain is a pair of
+groups `domain-<name>-owner` and `domain-<name>-consumer` plus a client `svc-<name>`
+that its pipelines run as. This script reads them and makes sure that:
+
+- the catalog is bootstrapped and has its warehouse;
+- every domain has its three namespaces;
+- every group is a role in the catalog: owners may create and change tables in the
+  domain's namespaces, consumers may read its gold namespace;
+- the service identities in a group are members of that role. People are not: they
+  reach data through Trino only, where columns can be masked;
+- the policy engine behind Trino knows who is in which group and how the contracts
+  classify each column;
+- Airflow has one connection per service identity that pipelines run as;
+- what the identity provider no longer says is withdrawn: memberships, roles of groups
+  that are gone, and connections of domains that are gone. Namespaces and their tables
+  are never dropped, they only become unreachable.
+
+Safe to repeat; with `--every <seconds>` it keeps repeating, so a change in the identity
+provider takes effect without a restart. It is the only component that holds the
+catalog's admin identity.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import requests
+
+from vend import policy
+
+KEYCLOAK = os.environ.get("KEYCLOAK_URL", "http://keycloak:8080")
+REALM = os.environ.get("KEYCLOAK_REALM", "platform")
+LAKEKEEPER = os.environ.get("LAKEKEEPER_URL", "http://lakekeeper:8181")
+TOKEN_URI = f"{KEYCLOAK}/realms/{REALM}/protocol/openid-connect/token"
+ADMIN_CLIENT = "platform-admin"
+TRINO_CLIENT = "trino"
+OPA = os.environ["OPA_URL"]
+PRODUCTS = Path(os.environ.get("PRODUCTS_DIR", "/opt/platform/products"))
+SERVICE_ACCOUNT = "service-account-"
+# Read-only service identities, and the Airflow connection each gets.
+READERS = {
+    "contract-test": "trino_contract_test",
+    "openmetadata": "trino_openmetadata",
+    "domain-reader": "idp_reader",
+}
+WAREHOUSE = os.environ["LAKE_WAREHOUSE"]
+LAYERS = ("bronze", "silver", "gold")
+GROUP = re.compile(r"^domain-(?P<domain>[a-z][a-z0-9_]*)-(?P<role>owner|consumer)$")
+# What a role may do in which layer of its own domain.
+GRANTS = {
+    "owner": {layer: ("describe", "select", "create", "modify") for layer in LAYERS},
+    "consumer": {"gold": ("describe", "select")},
+}
+
+
+@dataclass(frozen=True)
+class Identity:
+    client_id: str
+    secret: str
+    subject: str
+
+    @property
+    def user_id(self) -> str:
+        return f"oidc~{self.subject}"
+
+
+def token(client_id: str, secret: str) -> str:
+    response = requests.post(
+        TOKEN_URI,
+        data={
+            "grant_type": "client_credentials",
+            "client_id": client_id,
+            "client_secret": secret,
+            "scope": "lakekeeper",
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    return response.json()["access_token"]
+
+
+class Api:
+    def __init__(self, base: str, bearer: str) -> None:
+        self.base = base
+        self.session = requests.Session()
+        self.session.headers["Authorization"] = f"Bearer {bearer}"
+
+    def call(
+        self, method: str, path: str, body: object = None, ok: tuple[int, ...] = ()
+    ) -> dict[str, Any]:
+        response = self.session.request(method, f"{self.base}{path}", json=body, timeout=60)
+        if not response.ok and response.status_code not in ok:
+            raise RuntimeError(f"{method} {path}: {response.status_code} {response.text[:300]}")
+        try:
+            return response.json()
+        except ValueError:
+            return {}
+
+
+def identity(keycloak: Api, client_id: str) -> Identity | None:
+    clients = keycloak.call("GET", f"/clients?clientId={client_id}")
+    if not clients:
+        return None
+    internal = clients[0]["id"]
+    secret = keycloak.call("GET", f"/clients/{internal}/client-secret")["value"]
+    subject = keycloak.call("GET", f"/clients/{internal}/service-account-user")["id"]
+    return Identity(client_id, secret, subject)
+
+
+def memberships(keycloak: Api) -> dict[str, list[dict[str, str]]]:
+    """Group name to its members, for every group in the realm."""
+    return {
+        group["name"]: keycloak.call("GET", f"/groups/{group['id']}/members?max=10000")
+        for group in keycloak.call("GET", "/groups?max=10000")
+    }
+
+
+def domains(groups: dict[str, list[dict[str, str]]]) -> dict[str, list[str]]:
+    """Domain name to the roles it has a group for."""
+    found: dict[str, list[str]] = {}
+    for name in groups:
+        match = GROUP.match(name)
+        if match:
+            found.setdefault(match["domain"], []).append(match["role"])
+    return found
+
+
+def load_policy_data(groups: dict[str, list[dict[str, str]]]) -> None:
+    """Replace what the policy engine knows; it keeps nothing across a restart."""
+    by_user: dict[str, list[str]] = {}
+    for name, members in groups.items():
+        for member in members:
+            by_user.setdefault(member["username"], []).append(name)
+    data = {"groups": by_user, "classifications": policy.column_classifications(PRODUCTS)}
+    headers = {"Authorization": f"Bearer {os.environ['OPA_ADMIN_TOKEN']}"}
+    for attempt in range(30):
+        try:
+            response = requests.put(
+                f"{OPA}/v1/data/platform", json=data, headers=headers, timeout=30
+            )
+            response.raise_for_status()
+            break
+        except requests.ConnectionError:
+            if attempt == 29:
+                raise
+            time.sleep(2)
+    print(f"policy engine: loaded groups of {len(by_user)} identities")
+
+
+def ensure_warehouse(catalog: Api) -> str:
+    if not catalog.call("GET", "/management/v1/info")["bootstrapped"]:
+        catalog.call("POST", "/management/v1/bootstrap", {"accept-terms-of-use": True})
+        print("catalog: bootstrapped")
+    for warehouse in catalog.call("GET", "/management/v1/warehouse")["warehouses"]:
+        if warehouse["name"] == WAREHOUSE:
+            return warehouse["warehouse-id"] if "warehouse-id" in warehouse else warehouse["id"]
+    created = catalog.call(
+        "POST",
+        "/management/v1/warehouse",
+        {
+            "warehouse-name": WAREHOUSE,
+            "storage-profile": {
+                "type": "s3",
+                "bucket": os.environ["LAKE_BUCKET"],
+                "key-prefix": "warehouse",
+                "endpoint": os.environ["S3_ENDPOINT"],
+                "sts-endpoint": os.environ["S3_ENDPOINT"],
+                "region": os.environ["S3_REGION"],
+                "path-style-access": True,
+                "flavor": "s3-compat",
+                "sts-enabled": True,
+            },
+            "storage-credential": {
+                "type": "s3",
+                "credential-type": "access-key",
+                "access-key-id": "lakekeeper",
+                "secret-access-key": os.environ["S3_LAKEKEEPER_SECRET"],
+            },
+        },
+    )
+    print(f"catalog: created warehouse {WAREHOUSE}")
+    return created["warehouse-id"] if "warehouse-id" in created else created["id"]
+
+
+def ensure_namespace(catalog: Api, warehouse_id: str, name: str) -> str:
+    base = f"/catalog/v1/{warehouse_id}/namespaces"
+    catalog.call("POST", base, {"namespace": [name]}, ok=(409,))
+    loaded = catalog.call("GET", f"{base}/{name}?returnUuid=true")
+    return loaded.get("namespace-uuid") or loaded["properties"]["namespace_id"]
+
+
+def ensure_role(catalog: Api, name: str) -> str:
+    catalog.call(
+        "POST",
+        "/management/v1/role",
+        {"name": name, "description": "Mirrors the identity provider group of the same name."},
+        ok=(409,),
+    )
+    found = catalog.call("POST", "/management/v1/search/role", {"search": name})
+    return next(role["id"] for role in found["roles"] if role["name"] == name)
+
+
+def ensure_user(catalog: Api, who: Identity) -> None:
+    catalog.call(
+        "POST",
+        "/management/v1/user",
+        {"id": who.user_id, "name": who.client_id, "user-type": "application"},
+        ok=(409,),
+    )
+
+
+def grant(catalog: Api, path: str, assignments: list[dict[str, str]]) -> None:
+    # One at a time: a batch fails as a whole when any of its grants already exists.
+    for assignment in assignments:
+        catalog.call("POST", path, {"writes": [assignment]}, ok=(409,))
+
+
+def catalog_roles(catalog: Api) -> dict[str, str]:
+    """Name to id of every role in the catalog."""
+    roles: dict[str, str] = {}
+    page = ""
+    while True:
+        result = catalog.call("GET", f"/management/v1/role?pageSize=100{page}")
+        roles.update({role["name"]: role["id"] for role in result["roles"]})
+        if not result["roles"] or not result.get("next-page-token"):
+            return roles
+        page = f"&pageToken={result['next-page-token']}"
+
+
+def set_members(catalog: Api, role_id: str, user_ids: set[str]) -> int:
+    """Make the role's members exactly these; returns how many were withdrawn."""
+    path = f"/management/v1/permissions/role/{role_id}/assignments"
+    current = {
+        assignment["user"]
+        for assignment in catalog.call("GET", path)["assignments"]
+        if assignment["type"] == "assignee" and "user" in assignment
+    }
+    grant(catalog, path, [{"type": "assignee", "user": user} for user in user_ids - current])
+    withdrawn = current - user_ids
+    for user in withdrawn:
+        catalog.call("POST", path, {"deletes": [{"type": "assignee", "user": user}]})
+    return len(withdrawn)
+
+
+def stored_connections() -> set[str]:
+    listed = subprocess.run(
+        ["airflow", "connections", "list", "-o", "json"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return {connection["conn_id"] for connection in json.loads(listed.stdout)}
+
+
+AIRFLOW_MEMBER_ROLE = "domain-member"
+AIRFLOW_ROLE_TEMPLATE = "Viewer"
+
+
+def airflow(*arguments: str) -> str:
+    result = subprocess.run(["airflow", *arguments], check=True, capture_output=True, text=True)
+    return result.stdout
+
+
+def ensure_airflow_roles(domain_names: list[str]) -> None:
+    """One Airflow role per domain group, and one for what all domain members share.
+
+    The DAG factory names the domain roles in each DAG's access control; a DAG that
+    names a role Airflow does not have fails to load, so both roles of every domain
+    exist even when the identity provider has only one of the groups.
+    """
+    permissions = json.loads(airflow("roles", "list", "-p", "-o", "json"))
+    existing = {entry["name"] for entry in json.loads(airflow("roles", "list", "-o", "json"))}
+    wanted = {AIRFLOW_MEMBER_ROLE} | {
+        f"domain-{domain}-{role}" for domain in domain_names for role in GRANTS
+    }
+    missing = sorted(wanted - existing)
+    if missing:
+        airflow("roles", "create", *missing)
+        print(f"airflow: created roles {', '.join(missing)}")
+    if AIRFLOW_MEMBER_ROLE in missing:
+        # A viewer without the right to read every DAG; DAGs come per domain.
+        for entry in permissions:
+            if entry["name"] != AIRFLOW_ROLE_TEMPLATE:
+                continue
+            actions = [
+                action
+                for action in entry["action"].split(",")
+                if not (entry["resource"] == "DAGs" and action != "menu_access")
+            ]
+            if actions:
+                airflow(
+                    "roles",
+                    "add-perms",
+                    AIRFLOW_MEMBER_ROLE,
+                    "-r",
+                    entry["resource"],
+                    "-a",
+                    *actions,
+                )
+    # Applies each DAG's access control to the roles.
+    airflow("sync-perm", "--include-dags")
+
+
+def store_connections(identities: dict[str, Identity]) -> None:
+    connections = {
+        name: {"conn_type": "generic", "login": who.client_id, "password": who.secret}
+        for name, who in identities.items()
+    }
+    # Imported from a private file so no secret shows up in a process listing.
+    with tempfile.TemporaryDirectory() as directory:
+        file = Path(directory) / "connections.json"
+        file.touch(mode=0o600)
+        file.write_text(json.dumps(connections))
+        subprocess.run(
+            ["airflow", "connections", "import", str(file), "--overwrite"],
+            check=True,
+            capture_output=True,
+        )
+
+
+def main() -> None:
+    admin = token(ADMIN_CLIENT, os.environ["OIDC_PLATFORM_ADMIN_SECRET"])
+    keycloak = Api(f"{KEYCLOAK}/admin/realms/{REALM}", admin)
+    catalog = Api(LAKEKEEPER, admin)
+
+    warehouse_id = ensure_warehouse(catalog)
+    groups = memberships(keycloak)
+    identities: dict[str, Identity] = {}
+    for domain, roles in sorted(domains(groups).items()):
+        namespaces = {
+            layer: ensure_namespace(catalog, warehouse_id, f"{domain}__{layer}") for layer in LAYERS
+        }
+        for role in roles:
+            role_id = ensure_role(catalog, f"domain-{domain}-{role}")
+            for layer, actions in GRANTS[role].items():
+                grant(
+                    catalog,
+                    f"/management/v1/permissions/namespace/{namespaces[layer]}/assignments",
+                    [{"type": action, "role": role_id} for action in actions],
+                )
+            services = {
+                f"oidc~{member['id']}": member["username"]
+                for member in groups[f"domain-{domain}-{role}"]
+                if member["username"].startswith(SERVICE_ACCOUNT)
+            }
+            for user_id, name in services.items():
+                catalog.call(
+                    "POST",
+                    "/management/v1/user",
+                    {"id": user_id, "name": name, "user-type": "application"},
+                    ok=(409,),
+                )
+            withdrawn = set_members(catalog, role_id, set(services))
+            if withdrawn:
+                print(f"domain {domain}: withdrew {withdrawn} member(s) from role {role}")
+        service = identity(keycloak, f"svc-{domain}")
+        if service is None:
+            print(f"domain {domain}: no client svc-{domain}, so no pipeline identity")
+        else:
+            identities[f"domain_{domain}"] = service
+        print(f"domain {domain}: namespaces and roles {', '.join(sorted(roles))} in place")
+
+    # Trino reaches the catalog as one identity for all its users, so it holds rights on
+    # the whole warehouse; what each user may do is decided by the policy engine.
+    trino = identity(keycloak, TRINO_CLIENT)
+    if trino:
+        ensure_user(catalog, trino)
+        grant(
+            catalog,
+            f"/management/v1/permissions/warehouse/{warehouse_id}/assignments",
+            [
+                {"type": action, "user": trino.user_id}
+                for action in ("describe", "select", "create", "modify")
+            ],
+        )
+    for client_id, connection in READERS.items():
+        reader = identity(keycloak, client_id)
+        if reader:
+            identities[connection] = reader
+    for name, role_id in catalog_roles(catalog).items():
+        if GROUP.match(name) and name not in groups:
+            catalog.call("DELETE", f"/management/v1/role/{role_id}")
+            print(f"catalog: removed role {name}, its group is gone")
+    load_policy_data(groups)
+    ensure_airflow_roles(sorted(domains(groups)))
+    store_connections(identities)
+    for name in stored_connections() - set(identities):
+        if name.startswith("domain_"):
+            subprocess.run(
+                ["airflow", "connections", "delete", name], check=True, capture_output=True
+            )
+            print(f"airflow: removed connection {name}, its domain is gone")
+    print(f"airflow: stored connections {', '.join(sorted(identities)) or '(none)'}")
+
+
+def repeat(seconds: int) -> None:
+    while True:
+        time.sleep(seconds)
+        try:
+            main()
+        except (requests.RequestException, RuntimeError, subprocess.CalledProcessError) as error:
+            # Keep going: the next round may find the service back.
+            print(f"sync failed, retrying in {seconds}s: {error}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--every", type=int, help="keep syncing, this many seconds apart")
+    every = parser.parse_args().every
+    if every:
+        repeat(every)
+    else:
+        main()

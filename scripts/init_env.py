@@ -11,13 +11,9 @@ KEY_ENCODERS = {
     "AIRFLOW_FERNET_KEY": base64.urlsafe_b64encode,
     "OPENMETADATA_FERNET_KEY": base64.b64encode,
 }
-COMPLEX_PASSWORDS = {"OPENMETADATA_ADMIN_PASSWORD"}
 
 
 def generate(name: str) -> str:
-    if name in COMPLEX_PASSWORDS:
-        # OpenMetadata insists on upper and lower case, a digit and a special character.
-        return secrets.token_urlsafe(18) + "aA1!"
     if name in KEY_ENCODERS:
         return KEY_ENCODERS[name](secrets.token_bytes(32)).decode()
     return secrets.token_hex(24)

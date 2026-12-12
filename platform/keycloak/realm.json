@@ -1,0 +1,660 @@
+{
+  "realm": "platform",
+  "enabled": true,
+  "displayName": "Data platform",
+  "clientScopes": [
+    {
+      "name": "lakekeeper",
+      "description": "Adds the audience 'lakekeeper' to access tokens.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "lakekeeper-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "lakekeeper",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "openfga",
+      "description": "Adds the audience 'openfga' to access tokens.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "openfga-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "openfga",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "trino",
+      "description": "Adds the audience 'trino' and the user name Trino identifies people by.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "trino-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "trino",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "airflow",
+      "description": "Tells Airflow who logs in and which groups they are in.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false"
+          }
+        },
+        {
+          "name": "email",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "email",
+            "claim.name": "email",
+            "jsonType.label": "String",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false"
+          }
+        },
+        {
+          "name": "first name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "firstName",
+            "claim.name": "given_name",
+            "jsonType.label": "String",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false"
+          }
+        },
+        {
+          "name": "last name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "lastName",
+            "claim.name": "family_name",
+            "jsonType.label": "String",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "openmetadata",
+      "description": "Tells OpenMetadata who logs in, and names it as the audience of the token.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "email",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "email",
+            "claim.name": "email",
+            "jsonType.label": "String",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "full name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-full-name-mapper",
+          "config": {
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "openmetadata-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "openmetadata-ui",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email",
+      "description": "Asked for by the OpenMetadata page; the claims come from the scope openmetadata.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "profile",
+      "description": "Asked for by the OpenMetadata page; the claims come from the scope openmetadata.",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "domain-sales-owner"
+    },
+    {
+      "name": "domain-sales-consumer"
+    },
+    {
+      "name": "domain-finance-owner"
+    },
+    {
+      "name": "domain-finance-consumer"
+    },
+    {
+      "name": "domain-sales-confidential"
+    },
+    {
+      "name": "platform-reader-gold"
+    },
+    {
+      "name": "platform-reader-metadata"
+    },
+    {
+      "name": "platform-admin"
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "openfga",
+      "description": "Lakekeeper's connection to its authorization store.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "openfga"
+      ],
+      "optionalClientScopes": [],
+      "secret": "${OIDC_OPENFGA_SECRET}"
+    },
+    {
+      "clientId": "platform-admin",
+      "description": "Access sync: administers the catalog and reads domains from this realm.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "lakekeeper"
+      ],
+      "optionalClientScopes": [],
+      "secret": "${OIDC_PLATFORM_ADMIN_SECRET}"
+    },
+    {
+      "clientId": "trino",
+      "description": "Trino's connection to the catalog.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "lakekeeper"
+      ],
+      "optionalClientScopes": [],
+      "secret": "${OIDC_TRINO_SECRET}"
+    },
+    {
+      "clientId": "svc-sales",
+      "description": "Pipelines of domain sales. The secret is generated by the identity provider.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "lakekeeper",
+        "trino"
+      ],
+      "optionalClientScopes": [],
+      "attributes": {
+        "access.token.lifespan": "3600"
+      }
+    },
+    {
+      "clientId": "svc-finance",
+      "description": "Pipelines of domain finance. The secret is generated by the identity provider.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "lakekeeper",
+        "trino"
+      ],
+      "optionalClientScopes": [],
+      "attributes": {
+        "access.token.lifespan": "3600"
+      }
+    },
+    {
+      "clientId": "contract-test",
+      "description": "Contract tests: reads gold through Trino.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "trino"
+      ],
+      "optionalClientScopes": [],
+      "attributes": {
+        "access.token.lifespan": "3600"
+      }
+    },
+    {
+      "clientId": "openmetadata",
+      "description": "Catalog sync: reads table metadata through Trino.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "trino"
+      ],
+      "optionalClientScopes": [],
+      "attributes": {
+        "access.token.lifespan": "3600"
+      }
+    },
+    {
+      "clientId": "trino-cli",
+      "description": "People querying Trino from a client.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "trino"
+      ],
+      "optionalClientScopes": [
+        "openmetadata"
+      ]
+    },
+    {
+      "clientId": "domain-reader",
+      "description": "Looks up which groups exist. Used by `vend validate --idp` and the catalog sync.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "defaultClientScopes": [
+        "basic",
+        "roles"
+      ],
+      "optionalClientScopes": [],
+      "secret": "${OIDC_DOMAIN_READER_SECRET}"
+    },
+    {
+      "clientId": "airflow",
+      "description": "People logging in to Airflow.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${OIDC_AIRFLOW_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8080/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8080"
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "airflow"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "openmetadata-ui",
+      "description": "People logging in to OpenMetadata.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8585/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8585"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "openmetadata"
+      ],
+      "optionalClientScopes": [
+        "email",
+        "profile"
+      ]
+    },
+    {
+      "clientId": "openmetadata-admin",
+      "description": "Catalog bootstrap: creates the sync bot in OpenMetadata.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "openmetadata"
+      ],
+      "optionalClientScopes": [],
+      "secret": "${OIDC_OPENMETADATA_ADMIN_SECRET}"
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-platform-admin",
+      "enabled": true,
+      "serviceAccountClientId": "platform-admin",
+      "groups": [],
+      "clientRoles": {
+        "realm-management": [
+          "query-groups",
+          "query-clients",
+          "view-clients",
+          "view-users"
+        ]
+      }
+    },
+    {
+      "username": "service-account-svc-sales",
+      "enabled": true,
+      "serviceAccountClientId": "svc-sales",
+      "groups": [
+        "/domain-sales-owner"
+      ]
+    },
+    {
+      "username": "service-account-svc-finance",
+      "enabled": true,
+      "serviceAccountClientId": "svc-finance",
+      "groups": [
+        "/domain-finance-owner"
+      ]
+    },
+    {
+      "username": "service-account-contract-test",
+      "enabled": true,
+      "serviceAccountClientId": "contract-test",
+      "groups": [
+        "/platform-reader-gold"
+      ]
+    },
+    {
+      "username": "service-account-openmetadata",
+      "enabled": true,
+      "serviceAccountClientId": "openmetadata",
+      "groups": [
+        "/platform-reader-metadata"
+      ]
+    },
+    {
+      "username": "anna",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Anna",
+      "lastName": "Example",
+      "email": "anna@example.com",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/domain-sales-consumer"
+      ]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Example",
+      "email": "bob@example.com",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/domain-sales-consumer",
+        "/domain-sales-confidential"
+      ]
+    },
+    {
+      "username": "carol",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Carol",
+      "lastName": "Example",
+      "email": "carol@example.com",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/domain-finance-consumer"
+      ]
+    },
+    {
+      "username": "service-account-domain-reader",
+      "enabled": true,
+      "serviceAccountClientId": "domain-reader",
+      "groups": [],
+      "clientRoles": {
+        "realm-management": [
+          "query-groups",
+          "view-users"
+        ]
+      }
+    },
+    {
+      "username": "dave",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Dave",
+      "lastName": "Example",
+      "email": "dave@example.com",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/platform-admin"
+      ]
+    },
+    {
+      "username": "erin",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Erin",
+      "lastName": "Example",
+      "email": "erin@example.com",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/domain-sales-owner"
+      ]
+    },
+    {
+      "username": "service-account-openmetadata-admin",
+      "enabled": true,
+      "serviceAccountClientId": "openmetadata-admin",
+      "email": "catalog-bootstrap@example.com",
+      "emailVerified": true,
+      "groups": []
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 """Verify that every service answers, that each dbt target reaches the catalog, and
 that the least-privilege rules this stack already enforces still hold."""
 
+import json
 import os
 import subprocess
 import sys
@@ -11,13 +12,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DBT_TARGETS = ("duckdb", "trino", "spark")
-SERVICE_ROLES = ("airflow", "lakekeeper")
+# Example people: a consumer and an owner of sales, a consumer of finance, an administrator.
+PEOPLE = ("anna", "erin", "carol", "dave")
+SERVICE_ROLES = ("airflow", "lakekeeper", "keycloak", "openfga")
 # Secrets that Airflow and Trino have no business holding.
 FOREIGN_SECRETS = (
     "POSTGRES_PASSWORD",
     "LAKEKEEPER_DB_PASSWORD",
     "LAKEKEEPER_ENCRYPTION_KEY",
     "OPENMETADATA_DB_PASSWORD",
+    "KEYCLOAK_DB_PASSWORD",
+    "KEYCLOAK_ADMIN_PASSWORD",
+    "OPENFGA_DB_PASSWORD",
+    "OIDC_OPENFGA_SECRET",
+    "OIDC_PLATFORM_ADMIN_SECRET",
+    "OPA_ADMIN_TOKEN",
+    "OIDC_OPENMETADATA_ADMIN_SECRET",
     "S3_ROOT_PASSWORD",
     "S3_LAKEKEEPER_SECRET",
     "S3_INGESTION_SECRET",
@@ -44,7 +54,7 @@ def http_ok(url: str) -> bool:
 
 
 def compose(
-    service: str, *command: str, env: dict[str, str] | None = None
+    service: str, *command: str, env: dict[str, str] | None = None, stdin: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     # Values travel through this process's environment, so no secret is on a command line.
     names = [flag for name in env or {} for flag in ("-e", name)]
@@ -54,6 +64,7 @@ def compose(
         capture_output=True,
         text=True,
         check=False,
+        input=stdin,
         env={**os.environ, **(env or {})},
     )
 
@@ -125,15 +136,98 @@ def holds_no_foreign_secret(service: str, env: dict[str, str]) -> Callable[[], b
     return check
 
 
+# dbt reaches the catalog as a domain, so the check borrows the first domain identity
+# Airflow holds. It stays inside the container; nothing is printed.
+DBT_AS_DOMAIN = """
+import json, os, subprocess, sys
+
+def connections(*arguments):
+    command = ["airflow", "connections", *arguments, "-o", "json"]
+    return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+
+name = next(c["conn_id"] for c in connections("list") if c["conn_id"].startswith("domain_"))
+identity = connections("get", name)[0]
+os.environ.update(LAKE_CLIENT_ID=identity["login"], LAKE_CLIENT_SECRET=identity["password"])
+token = subprocess.run(
+    ["python", "/opt/platform/access/access_token.py"], capture_output=True, text=True, check=True
+)
+os.environ["TRINO_TOKEN"] = token.stdout.strip()
+os.execvp("dbt", ["dbt", "debug", "--target", sys.argv[1], "--project-dir", "/opt/platform/dbt"])
+"""
+
+
 def dbt_check(target: str) -> Callable[[], bool]:
-    return lambda: compose_ok(
-        "airflow-scheduler",
-        "dbt",
-        "debug",
-        "--target",
-        target,
-        "--project-dir",
-        "/opt/platform/dbt",
+    return lambda: compose_ok("airflow-scheduler", "python", "-c", DBT_AS_DOMAIN, target)
+
+
+def probe(name: str, python: str = "python", env: dict[str, str] | None = None) -> bool:
+    """Run a script from scripts/probes inside Airflow and show what it reports."""
+    script = (ROOT / "scripts" / "probes" / name).read_text()
+    result = compose("airflow-scheduler", python, "-", stdin=script, env=env)
+    report = result.stdout.strip() or (result.stderr.strip()[-500:] if result.returncode else "")
+    if report:
+        print(report)
+    return result.returncode == 0
+
+
+def airflow_follows_domains(env: dict[str, str]) -> bool:
+    """Log in as the example people; each must see the DAGs of the own domain only."""
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "probes" / "airflow_login.py"), *PEOPLE],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            "DEMO_USER_PASSWORD": env["DEMO_USER_PASSWORD"],
+            "AIRFLOW_URL": f"http://localhost:{env['AIRFLOW_PORT']}",
+        },
+    )
+    if result.returncode != 0:
+        print(result.stderr.strip()[-300:])
+        return False
+    seen = {line["user"]: line["dags"] for line in map(json.loads, result.stdout.splitlines())}
+    sales = [dag for dag in seen["dave"] if dag.startswith("sales__")]
+    return (
+        bool(sales)
+        and seen["anna"] == sales
+        and seen["erin"] == sales
+        and seen["carol"] == []
+        and len(seen["dave"]) >= len(sales)
+    )
+
+
+def catalog_login_follows_idp(env: dict[str, str]) -> bool:
+    """Log in to OpenMetadata as the example people; only the administrator may manage."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "probes" / "openmetadata_login.py"),
+            "dave",
+            "anna",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            "DEMO_USER_PASSWORD": env["DEMO_USER_PASSWORD"],
+            "OPENMETADATA_URL": f"http://localhost:{env.get('OPENMETADATA_PORT', '8585')}",
+            "OIDC_BROWSER_REALM_URL": (
+                f"http://localhost:{env.get('KEYCLOAK_PORT', '8082')}/realms/platform"
+            ),
+        },
+    )
+    if result.returncode != 0:
+        print(result.stderr.strip()[-300:])
+        return False
+    seen = {line["user"]: line for line in map(json.loads, result.stdout.splitlines())}
+    return (
+        seen[None]["status"] == 401
+        and seen["dave"]["status"] == 200
+        and seen["dave"]["admin"]
+        and seen["anna"]["status"] == 200
+        and not seen["anna"]["admin"]
     )
 
 
@@ -144,14 +238,26 @@ def main() -> int:
             "airflow api",
             lambda: http_ok(f"http://localhost:{env['AIRFLOW_PORT']}/api/v2/monitor/health"),
         ),
-        ("trino", lambda: http_ok(f"http://localhost:{env['TRINO_PORT']}/v1/info")),
+        ("trino", lambda: compose_ok("trino", "curl", "-sf", "http://localhost:8080/v1/info")),
         ("lakekeeper", lambda: http_ok(f"http://localhost:{env['LAKEKEEPER_PORT']}/health")),
         ("object storage", lambda: compose_ok("s3", "mc", "ready", "local")),
-        (
-            "trino reads catalog",
-            lambda: compose_ok("trino", "trino", "--execute", "SHOW SCHEMAS FROM lake"),
-        ),
         *((f"dbt target {target}", dbt_check(target)) for target in DBT_TARGETS),
+        (
+            "least privilege: people see only the DAGs of their domain",
+            lambda: airflow_follows_domains(env),
+        ),
+        (
+            "least privilege: the catalog keeps domains apart",
+            lambda: probe("catalog_isolation.py"),
+        ),
+        (
+            "least privilege: trino enforces domains and masks classified columns",
+            lambda: probe(
+                "trino_access.py",
+                python="/opt/platform-venv/bin/python",
+                env={"DEMO_USER_PASSWORD": env["DEMO_USER_PASSWORD"]},
+            ),
+        ),
         ("least privilege: service database roles have no admin rights", roles_are_plain),
         *(
             (f"least privilege: role {role} reaches only its own database", role_is_confined(role))
@@ -166,6 +272,13 @@ def main() -> int:
             for service in (*AIRFLOW_SERVICES, "trino")
         ),
     ]
+    if "catalog" in env.get("COMPOSE_PROFILES", ""):
+        checks.append(
+            (
+                "least privilege: openmetadata logs people in through the identity provider",
+                lambda: catalog_login_follows_idp(env),
+            )
+        )
 
     failed = False
     for name, check in checks:

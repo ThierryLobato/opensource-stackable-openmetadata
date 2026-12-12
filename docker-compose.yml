@@ -1,22 +1,40 @@
-name: opensource-dbt-engine
+name: os-airflow-dbt-openmetadata
 
 x-lakekeeper-env: &lakekeeper-env
   LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY:?run uv run poe env}
   LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD}@postgres:5432/lakekeeper
   LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD}@postgres:5432/lakekeeper
+  # Every request needs a token from the identity provider, and every action a grant.
+  LAKEKEEPER__OPENID_PROVIDER_URI: http://keycloak:8080/realms/platform
+  LAKEKEEPER__OPENID_AUDIENCE: lakekeeper
+  LAKEKEEPER__AUTHZ_BACKEND: openfga
+  LAKEKEEPER__OPENFGA__ENDPOINT: http://openfga:8081
+  LAKEKEEPER__OPENFGA__CLIENT_ID: openfga
+  LAKEKEEPER__OPENFGA__CLIENT_SECRET: ${OIDC_OPENFGA_SECRET:-}
+  LAKEKEEPER__OPENFGA__TOKEN_ENDPOINT: http://keycloak:8080/realms/platform/protocol/openid-connect/token
+  LAKEKEEPER__OPENFGA__ALLOW_HTTP_TOKEN_ENDPOINT: "true"
+
+x-openfga-env: &openfga-env
+  OPENFGA_DATASTORE_ENGINE: postgres
+  OPENFGA_DATASTORE_URI: postgres://openfga:${OPENFGA_DB_PASSWORD:-}@postgres:5432/openfga?sslmode=disable
 
 x-lake-env: &lake-env
   LAKE_CATALOG_URI: http://lakekeeper:8181/catalog
   LAKE_WAREHOUSE: ${LAKE_WAREHOUSE}
+  LAKE_TOKEN_URI: http://keycloak:8080/realms/platform/protocol/openid-connect/token
   S3_ENDPOINT: http://s3:9000
   S3_REGION: ${S3_REGION}
   LANDING_BUCKET: ${LANDING_BUCKET}
   TRINO_HOST: trino
-  TRINO_PORT: "8080"
+  TRINO_PORT: "8443"
+  TRINO_CA: /opt/platform/tls/ca.pem
+  OIDC_REALM_URL: http://keycloak:8080/realms/platform
+  OIDC_BROWSER_REALM_URL: http://localhost:${KEYCLOAK_PORT:-8082}/realms/platform
+  OIDC_AIRFLOW_SECRET: ${OIDC_AIRFLOW_SECRET:-}
 
 x-airflow-common: &airflow-common
   build: ./platform/airflow
-  image: opensource-dbt-engine/airflow:local
+  image: os-airflow-dbt-openmetadata/airflow:local
   environment: &airflow-env
     <<: *lake-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -33,18 +51,24 @@ x-airflow-common: &airflow-common
     PYTHONPATH: /opt/platform/vending
     # The catalog DAG only exists when the catalog profile is switched on in .env.
     COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
+    # Every task runs dbt inside the scheduler's container, some with a JVM of their own.
+    # Unbounded, four products at once filled a Docker of 8 GB.
+    AIRFLOW__CORE__PARALLELISM: ${AIRFLOW_PARALLELISM:-2}
     OPENMETADATA_URL: http://openmetadata-server:8585
+    AIRFLOW_BROWSER_URL: http://localhost:${AIRFLOW_PORT:-8080}
   volumes:
     - ./platform/airflow/dags:/opt/airflow/dags
+    - ./platform/airflow/webserver_config.py:/opt/airflow/webserver_config.py:ro
     - ./dbt:/opt/platform/dbt
     - ./products:/opt/platform/products
     - ./platform/ingestion:/opt/platform/ingestion
     - ./vending/vend:/opt/platform/vending/vend:ro
     - ./platform/catalog:/opt/platform/catalog:ro
+    - ./platform/access:/opt/platform/access:ro
+    - tls-public:/opt/platform/tls:ro
     - airflow-logs:/opt/airflow/logs
   depends_on: &airflow-depends-on
     postgres-init: {condition: service_completed_successfully}
-    lakekeeper-init: {condition: service_completed_successfully}
 
 services:
   postgres:
@@ -62,7 +86,9 @@ services:
     image: postgres:17
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD}
-      DATABASES: airflow lakekeeper
+      DATABASES: airflow lakekeeper keycloak openfga
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-}
+      OPENFGA_DB_PASSWORD: ${OPENFGA_DB_PASSWORD:-}
       AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:-}
       LAKEKEEPER_DB_PASSWORD: ${LAKEKEEPER_DB_PASSWORD:-}
     volumes:
@@ -70,6 +96,68 @@ services:
     entrypoint: ["sh", "/init.sh"]
     depends_on:
       postgres: {condition: service_healthy}
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    mem_limit: 1g
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-}
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}
+      KC_HEALTH_ENABLED: "true"
+      # Substituted into the realm file on first import.
+      OIDC_OPENFGA_SECRET: ${OIDC_OPENFGA_SECRET:-}
+      OIDC_PLATFORM_ADMIN_SECRET: ${OIDC_PLATFORM_ADMIN_SECRET:-}
+      OIDC_TRINO_SECRET: ${OIDC_TRINO_SECRET:-}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
+      OIDC_DOMAIN_READER_SECRET: ${OIDC_DOMAIN_READER_SECRET:-}
+      OIDC_AIRFLOW_SECRET: ${OIDC_AIRFLOW_SECRET:-}
+      OIDC_OPENMETADATA_ADMIN_SECRET: ${OIDC_OPENMETADATA_ADMIN_SECRET:-}
+    volumes:
+      - ./platform/keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET /realms/platform/.well-known/openid-configuration HTTP/1.1\r\nhost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q jwks_uri <&3
+      interval: 5s
+      retries: 40
+      start_period: 20s
+    ports:
+      - "${KEYCLOAK_PORT:-8082}:8080"
+    depends_on:
+      postgres-init: {condition: service_completed_successfully}
+
+  openfga-migrate:
+    image: openfga/openfga:v1.14
+    command: migrate
+    environment: *openfga-env
+    depends_on:
+      postgres-init: {condition: service_completed_successfully}
+
+  openfga:
+    image: openfga/openfga:v1.14
+    command: run
+    environment:
+      <<: *openfga-env
+      OPENFGA_PLAYGROUND_ENABLED: "false"
+      OPENFGA_AUTHN_METHOD: oidc
+      OPENFGA_AUTHN_OIDC_ISSUER: http://keycloak:8080/realms/platform
+      OPENFGA_AUTHN_OIDC_AUDIENCE: openfga
+      OPENFGA_HTTP_TLS_ENABLED: "false"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/grpc_health_probe", "-addr=localhost:8081"]
+      interval: 5s
+      retries: 20
+    depends_on:
+      openfga-migrate: {condition: service_completed_successfully}
+      keycloak: {condition: service_healthy}
 
   s3:
     image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
@@ -109,6 +197,7 @@ services:
     command: ["migrate"]
     depends_on:
       postgres-init: {condition: service_completed_successfully}
+      openfga: {condition: service_healthy}
 
   lakekeeper:
     image: quay.io/lakekeeper/catalog:v0.15.3
@@ -124,35 +213,60 @@ services:
     ports:
       - "${LAKEKEEPER_PORT:-8181}:8181"
 
-  lakekeeper-init:
-    image: curlimages/curl:8.24.0
-    depends_on:
-      lakekeeper: {condition: service_healthy}
-    environment:
-      LAKE_WAREHOUSE: ${LAKE_WAREHOUSE}
-      LAKE_BUCKET: ${LAKE_BUCKET}
-      S3_REGION: ${S3_REGION}
-      S3_ACCESS_KEY: lakekeeper
-      S3_SECRET_KEY: ${S3_LAKEKEEPER_SECRET:-}
-    volumes:
-      - ./platform/lakekeeper/bootstrap.sh:/bootstrap.sh:ro
-    entrypoint: ["/bin/sh", "/bootstrap.sh"]
-
   trino:
     image: trinodb/trino:484
+    # Without a limit Trino sizes its heap to most of the machine. jvm.config is the image's
+    # own with the heap at half the limit instead of 80%: the rest is needed outside the heap.
+    mem_limit: 2g
     environment:
       LAKE_WAREHOUSE: ${LAKE_WAREHOUSE}
       S3_REGION: ${S3_REGION}
+      OIDC_TRINO_SECRET: ${OIDC_TRINO_SECRET:-}
+      TRINO_SHARED_SECRET: ${TRINO_SHARED_SECRET:-}
     volumes:
       - ./platform/trino/catalog/lake.properties:/etc/trino/catalog/lake.properties:ro
+      - ./platform/trino/config.properties:/etc/trino/config.properties:ro
+      - ./platform/trino/jvm.config:/etc/trino/jvm.config:ro
+      - ./platform/trino/access-control.properties:/etc/trino/access-control.properties:ro
+      - tls-private:/etc/trino/tls:ro
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8080/v1/info"]
       interval: 5s
       retries: 30
     depends_on:
-      lakekeeper-init: {condition: service_completed_successfully}
+      lakekeeper: {condition: service_healthy}
+      tls-init: {condition: service_completed_successfully}
+      opa: {condition: service_started}
     ports:
-      - "${TRINO_PORT:-8081}:8080"
+      - "${TRINO_PORT:-8081}:8443"
+
+  # A local certificate authority and Trino's certificate, made once.
+  tls-init:
+    image: os-airflow-dbt-openmetadata/airflow:local
+    user: "0:0"
+    entrypoint: ["python", "/opt/platform/tls/init.py"]
+    volumes:
+      - ./platform/tls:/opt/platform/tls:ro
+      - tls-private:/tls/private
+      - tls-public:/tls/public
+
+  # Decides what a Trino user may do. Holds no data of its own: the access sync loads
+  # who is in which group and what the contracts classify.
+  opa:
+    image: openpolicyagent/opa:1.10.1
+    command:
+      - run
+      - --server
+      - --addr=0.0.0.0:8181
+      - --authentication=token
+      - --authorization=basic
+      # Picks up a changed rule file without a restart, which would empty the loaded data.
+      - --watch
+      - /policies
+    environment:
+      OPA_ADMIN_TOKEN: ${OPA_ADMIN_TOKEN:-}
+    volumes:
+      - ./platform/opa:/policies:ro
 
   airflow-init:
     <<: *airflow-common
@@ -163,6 +277,41 @@ services:
       _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER}
       _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
     command: version
+
+  # Reads the domains from the identity provider and turns them into namespaces, grants
+  # and one Airflow connection per domain. The only place that holds the admin identity.
+  access-sync:
+    <<: *airflow-common
+    environment:
+      <<: *airflow-env
+      OIDC_PLATFORM_ADMIN_SECRET: ${OIDC_PLATFORM_ADMIN_SECRET:-}
+      LAKE_BUCKET: ${LAKE_BUCKET}
+      S3_LAKEKEEPER_SECRET: ${S3_LAKEKEEPER_SECRET:-}
+      OPA_URL: http://opa:8181
+      OPA_ADMIN_TOKEN: ${OPA_ADMIN_TOKEN:-}
+    entrypoint: ["python", "/opt/platform/access/sync.py"]
+    depends_on:
+      opa: {condition: service_started}
+      airflow-init: {condition: service_completed_successfully}
+      lakekeeper: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+
+  # Repeats the sync, so a withdrawn membership or a changed contract takes effect
+  # without a restart.
+  access-watch:
+    <<: *airflow-common
+    environment:
+      <<: *airflow-env
+      OIDC_PLATFORM_ADMIN_SECRET: ${OIDC_PLATFORM_ADMIN_SECRET:-}
+      LAKE_BUCKET: ${LAKE_BUCKET}
+      S3_LAKEKEEPER_SECRET: ${S3_LAKEKEEPER_SECRET:-}
+      OPA_URL: http://opa:8181
+      OPA_ADMIN_TOKEN: ${OPA_ADMIN_TOKEN:-}
+      PYTHONUNBUFFERED: "1"
+    entrypoint: ["python", "/opt/platform/access/sync.py", "--every", "${ACCESS_SYNC_SECONDS:-120}"]
+    restart: unless-stopped
+    depends_on:
+      access-sync: {condition: service_completed_successfully}
 
   airflow-connections-init:
     <<: *airflow-common
@@ -197,6 +346,9 @@ services:
       <<: *airflow-depends-on
       airflow-init: {condition: service_completed_successfully}
       airflow-connections-init: {condition: service_completed_successfully}
+      access-sync: {condition: service_completed_successfully}
+      # Only present with the catalog profile; it stores the token catalog_sync uses.
+      catalog-init: {condition: service_completed_successfully, required: false}
 
   airflow-dag-processor:
     <<: *airflow-common
@@ -255,6 +407,23 @@ services:
       # Ingestion runs from this platform's own Airflow, not from one OpenMetadata manages.
       PIPELINE_SERVICE_CLIENT_ENABLED: "false"
       OPENMETADATA_HEAP_OPTS: -Xmx1G -Xms1G
+      # People log in through the identity provider. The browser reaches it on localhost,
+      # the server fetches its signing keys inside the network.
+      AUTHENTICATION_PROVIDER: custom-oidc
+      CUSTOM_OIDC_AUTHENTICATION_PROVIDER_NAME: Keycloak
+      AUTHENTICATION_CLIENT_TYPE: public
+      AUTHENTICATION_RESPONSE_TYPE: code
+      AUTHENTICATION_AUTHORITY: http://localhost:${KEYCLOAK_PORT:-8082}/realms/platform
+      AUTHENTICATION_CLIENT_ID: openmetadata-ui
+      AUTHENTICATION_CALLBACK_URL: http://localhost:${OPENMETADATA_PORT:-8585}/callback
+      AUTHENTICATION_PUBLIC_KEYS: "[http://keycloak:8080/realms/platform/protocol/openid-connect/certs,http://localhost:8585/api/v1/system/config/jwks]"
+      AUTHENTICATION_EMAIL_CLAIM: email
+      AUTHENTICATION_DISPLAY_NAME_CLAIM: name
+      AUTHENTICATION_ENABLE_SELF_SIGNUP: "true"
+      # dave is the example administrator; the other is the bootstrap's service identity.
+      AUTHORIZER_ADMIN_EMAILS: "[dave@example.com,catalog-bootstrap@example.com]"
+      AUTHORIZER_ADMIN_PRINCIPALS: "[dave,catalog-bootstrap]"
+      AUTHORIZER_PRINCIPAL_DOMAIN: example.com
     depends_on:
       openmetadata-db-init: {condition: service_completed_successfully}
       elasticsearch: {condition: service_healthy}
@@ -278,14 +447,15 @@ services:
     profiles: [catalog]
     environment:
       <<: *airflow-env
-      OPENMETADATA_ADMIN_EMAIL: ${OPENMETADATA_ADMIN_EMAIL:-admin@open-metadata.org}
-      OPENMETADATA_ADMIN_PASSWORD: ${OPENMETADATA_ADMIN_PASSWORD:-}
+      OIDC_OPENMETADATA_ADMIN_SECRET: ${OIDC_OPENMETADATA_ADMIN_SECRET:-}
     entrypoint: ["python", "/opt/platform/catalog/bootstrap.py"]
     depends_on:
       airflow-init: {condition: service_completed_successfully}
       openmetadata-server: {condition: service_healthy}
 
 volumes:
+  tls-private:
+  tls-public:
   elasticsearch-data:
   postgres-data:
   s3-data:

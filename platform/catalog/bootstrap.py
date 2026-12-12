@@ -1,19 +1,20 @@
 """Prepare OpenMetadata for the platform and hand Airflow one narrow token.
 
-Runs once per start of the catalog profile, as the OpenMetadata admin:
-1. replaces the admin's well-known default password with the generated one from .env;
-2. creates a bot that may only maintain the entities the catalog sync writes;
-3. stores that bot's token as an encrypted Airflow connection.
+Runs once per start of the catalog profile. It signs in with its own client at the
+identity provider, which OpenMetadata accepts as an administrator, and then:
+1. creates a bot that may only maintain the entities the catalog sync writes;
+2. stores that bot's token as an encrypted Airflow connection.
 
-The admin password never reaches the Airflow services.
+OpenMetadata has no local accounts: people log in through the identity provider too.
+The bootstrap's secret never reaches the Airflow services.
 """
 
-import base64
 import json
 import os
 import subprocess
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from typing import Any
 API = os.environ["OPENMETADATA_URL"].rstrip("/") + "/api/v1"
 CONNECTION = "openmetadata"
 BOT = "platform-sync"
-DEFAULT_PASSWORD = "admin"
+ADMIN_CLIENT = "openmetadata-admin"
 TOKEN_DAYS = "30"
 # What sync.py creates and updates. Nothing on users, roles, policies or bots.
 SYNC_RESOURCES = [
@@ -41,6 +42,10 @@ SYNC_RESOURCES = [
     "domain",
     "dataProduct",
     "dataContract",
+    "pipelineService",
+    "pipeline",
+    "storageService",
+    "container",
 ]
 SYNC_OPERATIONS = ["Create", "EditAll", "ViewAll", "BulkCreate", "BulkUpdate"]
 # The ingestion removes what no longer exists in the lake, so it may delete these and only these.
@@ -61,44 +66,20 @@ def call(
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors="replace")[:300]
         raise RuntimeError(f"{method or 'GET'} {path}: {error.code} {detail}") from error
-    try:
-        return json.loads(content)
-    except json.JSONDecodeError:
-        # Some endpoints, such as the password change, answer with plain text.
-        return {}
-
-
-def login(email: str, password: str) -> str | None:
-    encoded = base64.b64encode(password.encode()).decode()
-    try:
-        return call("/users/login", body={"email": email, "password": encoded})["accessToken"]
-    except RuntimeError:
-        return None
+    return json.loads(content) if content else {}
 
 
 def admin_token() -> str:
-    email = os.environ["OPENMETADATA_ADMIN_EMAIL"]
-    password = os.environ["OPENMETADATA_ADMIN_PASSWORD"]
-    token = login(email, password)
-    if token:
-        return token
-    token = login(email, DEFAULT_PASSWORD)
-    if not token:
-        raise RuntimeError("cannot sign in to OpenMetadata with the password from .env")
-    call(
-        "/users/changePassword",
-        token,
+    form = urllib.parse.urlencode(
         {
-            "username": email.split("@")[0],
-            "oldPassword": DEFAULT_PASSWORD,
-            "newPassword": password,
-            "confirmPassword": password,
-            "requestType": "SELF",
-        },
-        method="PUT",
-    )
-    print("Replaced the default admin password with the one from .env.")
-    return login(email, password) or token
+            "grant_type": "client_credentials",
+            "client_id": ADMIN_CLIENT,
+            "client_secret": os.environ["OIDC_OPENMETADATA_ADMIN_SECRET"],
+        }
+    ).encode()
+    request = urllib.request.Request(os.environ["LAKE_TOKEN_URI"], data=form)
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)["access_token"]
 
 
 def sync_bot_token(admin: str) -> str:

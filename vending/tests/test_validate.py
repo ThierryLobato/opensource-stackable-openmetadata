@@ -86,3 +86,27 @@ def test_python_gold_model_satisfies_contract_table(repo: Path, product_dir: Pat
     gold = repo / "dbt" / "models" / "sales" / "orders" / "gold"
     (gold / "orders__fct_orders.sql").rename(gold / "orders__fct_orders.py")
     assert issues(repo, product_dir) == []
+
+
+def test_column_without_classification_reported(repo: Path, product_dir: Path) -> None:
+    def drop(contract: dict) -> None:
+        del contract["schema"][0]["properties"][0]["classification"]
+
+    edit_yaml(product_dir / "contract.odcs.yaml", drop)
+    assert any("needs a classification" in issue for issue in issues(repo, product_dir))
+
+
+def test_unknown_classification_reported(repo: Path, product_dir: Path) -> None:
+    def change(contract: dict) -> None:
+        contract["schema"][0]["properties"][0]["classification"] = "secret"
+
+    edit_yaml(product_dir / "contract.odcs.yaml", change)
+    assert any("needs a classification" in issue for issue in issues(repo, product_dir))
+
+
+def test_domain_unknown_to_identity_provider_reported(repo: Path, product_dir: Path) -> None:
+    domain = product_dir.parent.name
+    known = validate_product(product_dir, repo / "dbt", lint=False, domains={domain})
+    unknown = validate_product(product_dir, repo / "dbt", lint=False, domains={"other"})
+    assert known == []
+    assert any("does not exist in the identity provider" in issue for issue in unknown)

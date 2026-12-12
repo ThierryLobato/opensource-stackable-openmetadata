@@ -35,6 +35,12 @@ if ENABLED:
         BashOperator(
             task_id="sync_openmetadata",
             bash_command="/opt/catalog-venv/bin/python /opt/platform/catalog/sync.py",
-            env={"OPENMETADATA_TOKEN": "{{ conn.openmetadata.password }}"},
+            env={
+                "OPENMETADATA_TOKEN": "{{ conn.openmetadata.password }}",
+                "LAKE_CLIENT_ID": "{{ conn.trino_openmetadata.login }}",
+                "LAKE_CLIENT_SECRET": "{{ conn.trino_openmetadata.password }}",
+                "IDP_CLIENT_ID": "{{ conn.idp_reader.login }}",
+                "IDP_CLIENT_SECRET": "{{ conn.idp_reader.password }}",
+            },
             append_env=True,
         )

@@ -16,7 +16,7 @@ servers:
   - server: trino
     type: trino
     host: trino
-    port: 8080
+    port: 8443
     catalog: lake
     schema: sales__gold
 schema:
@@ -26,6 +26,7 @@ schema:
     description: Order facts.
     properties:
       - name: order_id
+        classification: internal
         description: Identifier of the order.
         logicalType: string
         physicalType: varchar
@@ -33,36 +34,43 @@ schema:
         required: true
         unique: true
       - name: customer_id
+        classification: internal
         description: Identifier of the customer who placed the order.
         logicalType: string
         physicalType: varchar
         required: true
       - name: store_id
+        classification: internal
         description: Identifier of the store that took the order.
         logicalType: string
         physicalType: varchar
         required: true
       - name: ordered_at
+        classification: internal
         description: Moment the order was placed.
         logicalType: date
         physicalType: timestamp(6)
         required: true
       - name: order_date
+        classification: internal
         description: Calendar date the order was placed.
         logicalType: date
         physicalType: date
         required: true
       - name: subtotal
+        classification: internal
         description: Amount before tax.
         logicalType: number
         physicalType: decimal(18,2)
         required: true
       - name: tax_paid
+        classification: internal
         description: Tax charged on the order.
         logicalType: number
         physicalType: decimal(18,2)
         required: true
       - name: order_total
+        classification: internal
         description: Amount charged including tax.
         logicalType: number
         physicalType: decimal(18,2)

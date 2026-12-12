@@ -1,13 +1,14 @@
 """vend: order, check and list data products."""
 
 import json
+import os
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from pydantic import ValidationError
 
-from vend import dependencies, scaffold
+from vend import codeowners, dependencies, idp, scaffold
 from vend.product import (
     Engine,
     Product,
@@ -63,12 +64,28 @@ def new(
 def validate(
     root: Root = Path("."),
     lint: Annotated[bool, typer.Option(help="Also run datacontract lint.")] = True,
+    check_idp: Annotated[
+        bool,
+        typer.Option(
+            "--idp/--no-idp",
+            help="Also check that each domain exists in the identity provider. Reads "
+            "VEND_IDP_URL, VEND_IDP_REALM, VEND_IDP_CLIENT and OIDC_DOMAIN_READER_SECRET.",
+        ),
+    ] = False,
 ) -> None:
     """Check every product; exits non-zero when any product has a problem."""
     directories = product_directories(root / "products")
+    domains = None
+    if check_idp:
+        domains = idp.known_domains(
+            os.environ.get("VEND_IDP_URL", "http://localhost:8082"),
+            os.environ.get("VEND_IDP_REALM", "platform"),
+            os.environ.get("VEND_IDP_CLIENT", "domain-reader"),
+            os.environ["OIDC_DOMAIN_READER_SECRET"],
+        )
     failed = 0
     for directory in directories:
-        issues = validate_product(directory, root / "dbt", lint=lint)
+        issues = validate_product(directory, root / "dbt", lint=lint, domains=domains)
         label = f"{directory.parent.name}/{directory.name}"
         typer.echo(f"{'FAIL' if issues else 'ok  '}  {label}")
         for issue in issues:
@@ -76,6 +93,27 @@ def validate(
         failed += bool(issues)
     typer.echo(f"{len(directories) - failed} of {len(directories)} products valid")
     raise typer.Exit(1 if failed else 0)
+
+
+@app.command(name="codeowners")
+def write_codeowners(
+    organisation: Annotated[
+        str, typer.Option("--org", help="GitHub organisation that has a team per owner group.")
+    ],
+    root: Root = Path("."),
+    write: Annotated[
+        bool, typer.Option(help="Write .github/CODEOWNERS; default is to print.")
+    ] = False,
+) -> None:
+    """Make the owner group of each domain the reviewer of that domain's products."""
+    content = codeowners.render(root / "products", organisation)
+    if not write:
+        typer.echo(content, nl=False)
+        return
+    target = root / ".github" / "CODEOWNERS"
+    target.parent.mkdir(exist_ok=True)
+    target.write_text(content)
+    typer.echo(f"wrote {target}")
 
 
 def _runs(product: Product, products: list[Product], dbt_dir: Path) -> str:

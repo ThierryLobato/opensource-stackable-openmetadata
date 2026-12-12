@@ -11,8 +11,15 @@ lakehouse:
           type: iceberg
           options:
             endpoint: "{{ env_var('LAKE_CATALOG_URI') }}"
-            token: ""
+            secret: lake_identity
       secrets:
+        # The identity of the product's domain; the catalog decides what it may touch.
+        - type: iceberg
+          name: lake_identity
+          client_id: "{{ env_var('LAKE_CLIENT_ID', '') }}"
+          client_secret: "{{ env_var('LAKE_CLIENT_SECRET', '') }}"
+          oauth2_server_uri: "{{ env_var('LAKE_TOKEN_URI') }}"
+          oauth2_scope: lakekeeper
         - type: s3
           name: landing
           scope: "s3://{{ env_var('LANDING_BUCKET') }}"
@@ -28,8 +35,10 @@ lakehouse:
       threads: 1
     trino:
       type: trino
-      method: none
-      user: dbt
+      method: jwt
+      jwt_token: "{{ env_var('TRINO_TOKEN', '') }}"
+      http_scheme: https
+      cert: "{{ env_var('TRINO_CA', '') }}"
       host: "{{ env_var('TRINO_HOST') }}"
       port: "{{ env_var('TRINO_PORT') | int }}"
       database: lake
@@ -47,5 +56,8 @@ lakehouse:
         spark.sql.catalog.lake.type: rest
         spark.sql.catalog.lake.uri: "{{ env_var('LAKE_CATALOG_URI') }}"
         spark.sql.catalog.lake.warehouse: "{{ env_var('LAKE_WAREHOUSE') }}"
+        spark.sql.catalog.lake.credential: "{{ env_var('LAKE_CLIENT_ID', '') }}:{{ env_var('LAKE_CLIENT_SECRET', '') }}"
+        spark.sql.catalog.lake.oauth2-server-uri: "{{ env_var('LAKE_TOKEN_URI') }}"
+        spark.sql.catalog.lake.scope: lakekeeper
         spark.sql.catalog.lake.io-impl: org.apache.iceberg.aws.s3.S3FileIO
         spark.sql.defaultCatalog: lake

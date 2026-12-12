@@ -64,8 +64,30 @@ def dbt_command(product: Product, target: str, layers: tuple[str, ...]) -> str:
     )
 
 
+# Trino takes a ready-made token, so the task fetches one for its identity first.
+def with_trino_token(variable: str, command: str) -> str:
+    return (
+        f"{variable}=$(python {PLATFORM}/access/access_token.py) && export {variable} && {command}"
+    )
+
+
 def contract_command(product: Product) -> str:
-    return shlex.join(["datacontract", "test", str(product.contract_path), "--server", "trino"])
+    # The outcome is kept next to the dbt artifacts, where the catalog sync picks it up.
+    result = PLATFORM / "dbt" / "target" / product.dag_id / "contract_test.json"
+    test = shlex.join(
+        [
+            "datacontract",
+            "test",
+            str(product.contract_path),
+            "--server",
+            "trino",
+            "--output",
+            str(result),
+            "--output-format",
+            "json",
+        ]
+    )
+    return with_trino_token("DATACONTRACT_TRINO_JWT_TOKEN", test)
 
 
 def asset(product: Product) -> Asset:
@@ -79,6 +101,14 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
         start_date=datetime(2026, 1, 1),
         catchup=False,
         max_active_runs=1,
+        # People see and start only the DAGs of their own domain.
+        access_control={
+            f"domain-{product.domain}-owner": {
+                "DAGs": {"can_read", "can_edit"},
+                "DAG Runs": {"can_create"},
+            },
+            f"domain-{product.domain}-consumer": {"DAGs": {"can_read"}},
+        },
         tags=[
             f"domain:{product.domain}",
             f"product:{product.name}",
@@ -99,10 +129,17 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
         )
         # Bronze reads the Parquet landing zone, which only DuckDB does well without a
         # cluster, so it is the same for every product; the product's engine starts at silver.
+        # dbt runs as the product's domain, so the catalog refuses writes outside it.
+        domain = f"conn.domain_{product.domain}"
+        identity = {
+            "LAKE_CLIENT_ID": f"{{{{ {domain}.login }}}}",
+            "LAKE_CLIENT_SECRET": f"{{{{ {domain}.password }}}}",
+        }
         dbt_bronze = BashOperator(
             task_id="dbt_bronze",
             bash_command=dbt_command(product, Engine.DUCKDB.value, ("bronze",)),
             env={
+                **identity,
                 "LANDING_READ_KEY": "{{ conn.landing_reader.login }}",
                 "LANDING_READ_SECRET": "{{ conn.landing_reader.password }}",
             },
@@ -110,12 +147,24 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
         )
         dbt_build = BashOperator(
             task_id="dbt_build",
-            bash_command=dbt_command(product, product.spec.engine.value, ("silver", "gold")),
+            bash_command=with_trino_token(
+                "TRINO_TOKEN", dbt_command(product, product.spec.engine.value, ("silver", "gold"))
+            )
+            if product.spec.engine is Engine.TRINO
+            else dbt_command(product, product.spec.engine.value, ("silver", "gold")),
+            env=identity,
+            append_env=True,
         )
         contract_test = BashOperator(
             task_id="contract_test",
             bash_command=contract_command(product),
-            env={"DATACONTRACT_TRINO_USERNAME": "airflow", "DATACONTRACT_TRINO_PASSWORD": ""},
+            # A read-only identity of its own: it sees gold and can change nothing.
+            env={
+                "LAKE_CLIENT_ID": "{{ conn.trino_contract_test.login }}",
+                "LAKE_CLIENT_SECRET": "{{ conn.trino_contract_test.password }}",
+                "DATACONTRACT_TRINO_AUTHENTICATION": "jwt",
+                "REQUESTS_CA_BUNDLE": os.environ.get("TRINO_CA", ""),
+            },
             append_env=True,
             outlets=[asset(product)],
         )

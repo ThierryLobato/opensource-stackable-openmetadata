@@ -8,7 +8,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from vend import dependencies, naming
-from vend.contract import SUPPORTED_API_VERSION
+from vend.contract import CLASSIFICATIONS, SUPPORTED_API_VERSION
 from vend.product import Product, load_product, load_valid_products
 
 CATALOG = "lake"
@@ -47,6 +47,13 @@ def _contract_issues(product: Product) -> list[str]:
         issues.append(f"contract name '{contract.name}' does not match directory '{product.name}'")
     if not contract.objects:
         issues.append("contract has no schema objects")
+    for obj in contract.objects:
+        for column in obj.properties:
+            if column.classification not in CLASSIFICATIONS:
+                issues.append(
+                    f"column {obj.table}.{column.name} needs a classification, one of "
+                    f"{', '.join(CLASSIFICATIONS)}"
+                )
 
     server = contract.server(CONTRACT_SERVER)
     gold = product.schema("gold")
@@ -133,8 +140,14 @@ def _lint_issues(product: Product) -> list[str]:
     return [f"datacontract lint failed:\n{(result.stdout + result.stderr).strip()}"]
 
 
-def validate_product(directory: Path, dbt_dir: Path, lint: bool = True) -> list[str]:
-    """Return every problem found; an empty list means the product is valid."""
+def validate_product(
+    directory: Path, dbt_dir: Path, lint: bool = True, domains: set[str] | None = None
+) -> list[str]:
+    """Return every problem found; an empty list means the product is valid.
+
+    With `domains`, the set the identity provider knows, a product in any other
+    domain is a problem.
+    """
     try:
         product = load_product(directory)
     except FileNotFoundError as error:
@@ -148,6 +161,11 @@ def validate_product(directory: Path, dbt_dir: Path, lint: bool = True) -> list[
         + _model_issues(product, dbt_dir)
         + _dependency_issues(product, dbt_dir)
     )
+    if domains is not None and product.domain not in domains:
+        issues.append(
+            f"domain '{product.domain}' does not exist in the identity provider; "
+            f"it needs a group domain-{product.domain}-owner"
+        )
     if lint:
         issues += _lint_issues(product)
     return issues

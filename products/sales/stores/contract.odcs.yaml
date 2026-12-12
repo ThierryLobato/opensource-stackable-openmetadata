@@ -7,13 +7,15 @@ status: draft
 domain: sales
 description:
   purpose: Every store with its opening date and local tax rate.
+  usage: Grouping orders by store and checking the tax that was charged.
+  limitations: The tax rate is the current one; earlier rates are not kept.
 team:
   name: sales
 servers:
 - server: trino
   type: trino
   host: trino
-  port: 8080
+  port: 8443
   catalog: lake
   schema: sales__gold
 schema:
@@ -22,6 +24,7 @@ schema:
   physicalType: table
   properties:
   - name: store_id
+    classification: internal
     logicalType: string
     physicalType: varchar
     description: Identifier of the store.
@@ -29,16 +32,19 @@ schema:
     required: true
     unique: true
   - name: store_name
+    classification: internal
     logicalType: string
     physicalType: varchar
     description: Name of the store.
     required: true
   - name: opened_date
+    classification: internal
     logicalType: date
     physicalType: date
     description: Day the store opened.
     required: true
   - name: tax_rate
+    classification: internal
     logicalType: number
     physicalType: decimal(5,4)
     description: Sales tax rate as a fraction.

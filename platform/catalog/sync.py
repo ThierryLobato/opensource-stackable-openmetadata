@@ -8,18 +8,21 @@ Three steps, all safe to repeat:
 Runs with the ingestion bot's token and reads Trino as the user `openmetadata`.
 """
 
+import json
 import logging
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import requests
 from metadata.workflow.metadata import MetadataWorkflow
 
-from vend import naming
+from vend import idp, naming
+from vend.contract import CLASSIFICATIONS
 from vend.dependencies import foreign_refs
-from vend.product import Product, load_product, product_directories
+from vend.product import Engine, Product, load_product, product_directories
 
 PLATFORM = Path(os.environ.get("PLATFORM_DIR", "/opt/platform"))
 SERVER = os.environ["OPENMETADATA_URL"].rstrip("/")
@@ -55,6 +58,20 @@ def run_workflow(source: dict[str, Any]) -> None:
     workflow.stop()
 
 
+def trino_token() -> str:
+    response = requests.post(
+        os.environ["LAKE_TOKEN_URI"],
+        data={
+            "grant_type": "client_credentials",
+            "client_id": os.environ["LAKE_CLIENT_ID"],
+            "client_secret": os.environ["LAKE_CLIENT_SECRET"],
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    return response.json()["access_token"]
+
+
 def ingest_tables() -> None:
     run_workflow(
         {
@@ -64,7 +81,10 @@ def ingest_tables() -> None:
                 "config": {
                     "type": "Trino",
                     "hostPort": f"{os.environ['TRINO_HOST']}:{os.environ['TRINO_PORT']}",
-                    "username": "openmetadata",
+                    # Must be the name in the token; any other name is impersonation.
+                    "username": f"service-account-{os.environ['LAKE_CLIENT_ID']}",
+                    "authType": {"jwt": trino_token()},
+                    "verify": os.environ["TRINO_CA"],
                     "catalog": CATALOG,
                 }
             },
@@ -153,6 +173,206 @@ def reference(entity: dict[str, Any], kind: str) -> dict[str, str]:
     return {"id": entity["id"], "type": kind}
 
 
+CLASSIFICATION = "DataClassification"
+ENGINE = "Engine"
+ORCHESTRATOR = "airflow"
+LANDING = "landing"
+LANDING_BUCKET = os.environ.get("LANDING_BUCKET", "landing")
+# Where a person opens Airflow; the sync itself never calls it.
+AIRFLOW_BROWSER_URL = os.environ.get("AIRFLOW_BROWSER_URL", "http://localhost:8080")
+# The tasks the DAG factory gives every product, in order.
+PRODUCT_TASKS = ("ingest", "dbt_bronze", "dbt_build", "contract_test")
+
+
+def team_name(domain: str, role: str) -> str:
+    return f"domain-{domain}-{role}"
+
+
+def mirror_identity_provider(api: Api) -> set[str]:
+    """Make every domain of the identity provider a domain with teams; returns the domains."""
+    groups = idp.group_members(
+        os.environ.get("KEYCLOAK_URL", "http://keycloak:8080"),
+        os.environ.get("KEYCLOAK_REALM", "platform"),
+        os.environ["IDP_CLIENT_ID"],
+        os.environ["IDP_CLIENT_SECRET"],
+    )
+    domains = idp.domains_in(list(groups))
+    # A person exists in OpenMetadata from the first login on; until then the team
+    # cannot hold them, and the next sync after that login adds them.
+    known = {
+        user["name"]: user["id"]
+        for user in api.call("GET", "/users", params={"limit": 1000})["data"]
+    }
+    for domain in sorted(domains):
+        teams = {
+            role: api.put(
+                "/teams",
+                {
+                    "name": team_name(domain, role),
+                    "teamType": "Group",
+                    "description": "Mirrors the identity provider group of the same name.",
+                    "users": [
+                        known[member]
+                        for member in groups[team_name(domain, role)]
+                        if member in known
+                    ],
+                },
+            )
+            for role in ("owner", "consumer")
+            if team_name(domain, role) in groups
+        }
+        api.put(
+            "/domains",
+            {
+                "name": domain,
+                "domainType": "Source-aligned",
+                "description": f"Domain {domain}.",
+                "owners": [reference(teams["owner"], "team")],
+            },
+        )
+    return domains
+
+
+def ensure_tags(api: Api, classification: str, description: str, tags: dict[str, str]) -> None:
+    api.put(
+        "/classifications",
+        {"name": classification, "description": description, "mutuallyExclusive": True},
+    )
+    for name, meaning in tags.items():
+        api.put("/tags", {"classification": classification, "name": name, "description": meaning})
+
+
+def ensure_classification_tags(api: Api) -> None:
+    ensure_tags(
+        api,
+        CLASSIFICATION,
+        "How sensitive a column is, as its data contract states.",
+        {level: f"Classified {level} in the data contract." for level in CLASSIFICATIONS},
+    )
+    ensure_tags(
+        api,
+        ENGINE,
+        "The engine that builds a table, as its product states.",
+        {engine.value: f"Built by dbt on {engine.value}." for engine in Engine},
+    )
+
+
+def label(classification: str, name: str) -> dict[str, str]:
+    return {
+        "tagFQN": f"{classification}.{name}",
+        "source": "Classification",
+        "labelType": "Automated",
+        "state": "Confirmed",
+    }
+
+
+def without(tags: list[dict[str, Any]], classification: str) -> list[dict[str, Any]]:
+    return [tag for tag in tags if not tag["tagFQN"].startswith(f"{classification}.")]
+
+
+def tag_columns(api: Api, table: dict[str, Any], classified: dict[str, str]) -> None:
+    """Put the contract's classification on each column, replacing an earlier one."""
+    columns = api.call("GET", f"/tables/{table['id']}", params={"fields": "columns,tags"})
+    patch = []
+    for index, column in enumerate(columns["columns"]):
+        level = classified.get(column["name"])
+        if level is None:
+            continue
+        kept = without(column.get("tags", []), CLASSIFICATION)
+        tags = [*kept, label(CLASSIFICATION, level)]
+        patch.append({"op": "add", "path": f"/columns/{index}/tags", "value": tags})
+    if patch:
+        api.call(
+            "PATCH",
+            f"/tables/{table['id']}",
+            json=patch,
+            content_type="application/json-patch+json",
+        )
+
+
+def attribute_lineage(api: Api, table: dict[str, Any], pipeline: dict[str, Any]) -> None:
+    """Name the DAG on every edge into the table, keeping what dbt recorded on it."""
+    lineage = api.call(
+        "GET", f"/lineage/table/{table['id']}", params={"upstreamDepth": 1, "downstreamDepth": 0}
+    )
+    kinds = {node["id"]: node["type"] for node in lineage.get("nodes", [])}
+    for edge in lineage.get("upstreamEdges", []):
+        if edge["toEntity"] != table["id"] or kinds.get(edge["fromEntity"]) != "table":
+            continue
+        details = {
+            key: value
+            for key, value in edge.get("lineageDetails", {}).items()
+            if key in ("sqlQuery", "columnsLineage", "source", "description")
+        }
+        api.put(
+            "/lineage",
+            {
+                "edge": {
+                    "fromEntity": {"id": edge["fromEntity"], "type": "table"},
+                    "toEntity": {"id": table["id"], "type": "table"},
+                    "lineageDetails": {**details, "pipeline": reference(pipeline, "pipeline")},
+                }
+            },
+        )
+
+
+def tally(checks: list[dict[str, Any]]) -> dict[str, int]:
+    passed = sum(check["result"] == "passed" for check in checks)
+    return {"passed": passed, "failed": len(checks) - passed, "total": len(checks)}
+
+
+def contract_outcome(product: Product) -> dict[str, Any] | None:
+    """What the product's last contract test found; OpenMetadata cannot run it itself."""
+    file = PLATFORM / "dbt" / "target" / product.dag_id / "contract_test.json"
+    if not file.exists():
+        return None
+    run = json.loads(file.read_text())
+    checks = run["checks"]
+    failed = [check["name"] for check in checks if check["result"] != "passed"]
+    ended = datetime.fromisoformat(run["timestampEnd"])
+    return {
+        "timestamp": int(ended.timestamp() * 1000),
+        "contractExecutionStatus": "Success" if run["result"] == "passed" else "Failed",
+        "result": (
+            f"datacontract test in DAG {product.dag_id}: "
+            + ("; ".join(failed) if failed else f"all {len(checks)} checks passed")
+        ),
+        "schemaValidation": tally([c for c in checks if c["category"] == "schema"]),
+        "qualityValidation": tally([c for c in checks if c["category"] != "schema"]),
+    }
+
+
+def landing_containers(
+    api: Api, product: Product, owners: list[dict[str, str]]
+) -> dict[str, dict[str, Any]]:
+    """The folders the ingest task fills, one per resource, under one for the product."""
+    source = product.spec.source
+    common = {"service": LANDING, "domains": [product.domain], "owners": owners}
+    folder = api.put(
+        "/containers",
+        {
+            **common,
+            "name": product.name,
+            "description": f"What the ingest task of {product.dag_id} fetched.",
+            "fullPath": f"s3://{LANDING_BUCKET}/{product.name}",
+        },
+    )
+    return {
+        resource: api.put(
+            "/containers",
+            {
+                **common,
+                "name": resource,
+                "parent": reference(folder, "container"),
+                "description": f"Parquet files of {source.base_url}/{resource}, one per run.",
+                "fullPath": f"s3://{LANDING_BUCKET}/{product.name}/{resource}",
+                "fileFormats": ["parquet"],
+            },
+        )
+        for resource in source.resources
+    }
+
+
 def govern(api: Api, product: Product) -> int:
     """Set owner, domain, data product and contract; returns the number of tables found."""
     prefix = naming.model_name(product.name, "")
@@ -164,25 +384,25 @@ def govern(api: Api, product: Product) -> int:
     }
     if not tables:
         return 0
-    team_name = product.contract.model_extra.get("team", {}).get("name", product.domain)
-    team = api.put("/teams", {"name": team_name, "teamType": "Group"})
+    # The owner is the owner group of the domain, as the identity provider has it.
+    team = api.call("GET", f"/teams/name/{team_name(product.domain, 'owner')}")
     owners = [reference(team, "team")]
-    api.put(
-        "/domains",
-        {
-            "name": product.domain,
-            "domainType": "Source-aligned",
-            "description": f"Domain {product.domain}.",
-            "owners": owners,
-        },
-    )
     assets = [reference(table, "table") for table in tables.values()]
     api.put(f"/domains/{product.domain}/assets/add", {"assets": assets})
+    engine = label(ENGINE, product.spec.engine.value)
     for table in tables.values():
+        current = api.call("GET", f"/tables/{table['id']}", params={"fields": "tags"})
         api.call(
             "PATCH",
             f"/tables/{table['id']}",
-            json=[{"op": "add", "path": "/owners", "value": owners}],
+            json=[
+                {"op": "add", "path": "/owners", "value": owners},
+                {
+                    "op": "add",
+                    "path": "/tags",
+                    "value": [*without(current.get("tags", []), ENGINE), engine],
+                },
+            ],
             content_type="application/json-patch+json",
         )
 
@@ -200,13 +420,51 @@ def govern(api: Api, product: Product) -> int:
     name = data_product["fullyQualifiedName"]
     # Output ports must already be assets of the product, and creation ignores `assets`.
     api.put(f"/dataProducts/{name}/assets/add", {"assets": assets})
+    pipeline = api.put(
+        "/pipelines",
+        {
+            "name": product.dag_id,
+            "displayName": product.dag_id,
+            "description": f"Builds data product {product.name} on {product.spec.engine.value}.",
+            "service": ORCHESTRATOR,
+            "sourceUrl": f"{AIRFLOW_BROWSER_URL}/dags/{product.dag_id}",
+            "tasks": [
+                {"name": task, "downstreamTasks": list(PRODUCT_TASKS[index + 1 : index + 2])}
+                for index, task in enumerate(PRODUCT_TASKS)
+            ],
+            "domains": [product.domain],
+            "owners": owners,
+        },
+    )
+    api.put(f"/dataProducts/{name}/assets/add", {"assets": [reference(pipeline, "pipeline")]})
+    for table in tables.values():
+        attribute_lineage(api, table, pipeline)
+    for resource, container in landing_containers(api, product, owners).items():
+        bronze = tables.get(naming.model_name(product.name, f"raw_{resource}"))
+        if bronze:
+            api.put(
+                "/lineage",
+                {
+                    "edge": {
+                        "fromEntity": reference(container, "container"),
+                        "toEntity": reference(bronze, "table"),
+                        "lineageDetails": {
+                            "pipeline": reference(pipeline, "pipeline"),
+                            "source": "PipelineLineage",
+                        },
+                    }
+                },
+            )
     contract_tables = [tables[o.table] for o in product.contract.objects if o.table in tables]
     api.put(
         f"/dataProducts/{name}/outputPorts/add",
         {"assets": [reference(table, "table") for table in contract_tables]},
     )
+    outcome = contract_outcome(product)
+    levels = [c.classification for o in product.contract.objects for c in o.properties]
+    strictest = max(filter(None, levels), key=CLASSIFICATIONS.index, default=None)
     for table in contract_tables:
-        api.call(
+        contract = api.call(
             "PUT",
             "/dataContracts/odcs/yaml",
             params={
@@ -218,6 +476,27 @@ def govern(api: Api, product: Product) -> int:
             data=product.contract_path.read_bytes(),
             content_type="application/yaml",
         )
+        patch: list[dict[str, Any]] = [{"op": "add", "path": "/owners", "value": owners}]
+        if strictest:
+            patch.append(
+                {"op": "add", "path": "/security", "value": {"dataClassification": strictest}}
+            )
+        api.call(
+            "PATCH",
+            f"/dataContracts/{contract['id']}",
+            json=patch,
+            content_type="application/json-patch+json",
+        )
+        recorded = api.call("GET", f"/dataContracts/{contract['id']}").get("latestResult", {})
+        if outcome and recorded.get("timestamp") != outcome["timestamp"]:
+            api.put(
+                f"/dataContracts/{contract['id']}/results",
+                {"dataContractFQN": contract["fullyQualifiedName"], **outcome},
+            )
+    for obj in product.contract.objects:
+        if obj.table in tables:
+            classified = {c.name: c.classification for c in obj.properties if c.classification}
+            tag_columns(api, tables[obj.table], classified)
     return len(tables)
 
 
@@ -233,9 +512,30 @@ def main() -> int:
     ingest_tables()
     print("cataloged tables from Trino")
     api = Api()
+    domains = mirror_identity_provider(api)
+    ensure_classification_tags(api)
+    api.put(
+        "/services/pipelineServices",
+        {
+            "name": ORCHESTRATOR,
+            "serviceType": "Airflow",
+            "description": "Runs every data product; one DAG per product.",
+        },
+    )
+    api.put(
+        "/services/storageServices",
+        {
+            "name": LANDING,
+            "serviceType": "S3",
+            "description": "The landing zone: raw files as the ingest tasks fetched them.",
+        },
+    )
+    print(f"mirrored domains {', '.join(sorted(domains))} from the identity provider")
     failed = False
     for product in products:
         try:
+            if product.domain not in domains:
+                raise RuntimeError(f"domain {product.domain} is not in the identity provider")
             has_dbt = ingest_dbt(product)
             count = govern(api, product)
         except Exception:

@@ -1,0 +1,45 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: spike-duck-orders
+name: duck_orders
+version: 1.0.0
+status: active
+domain: sales
+description:
+  purpose: Spike contract for the DuckDB-written orders table.
+team:
+  name: team-sales
+tags: ["tier:gold"]
+servers:
+  - server: trino
+    type: trino
+    host: trino
+    port: 8080
+    catalog: lake
+    schema: spike_duck
+schema:
+  - name: duck_orders
+    physicalName: duck_orders
+    physicalType: table
+    properties:
+      - name: order_id
+        logicalType: integer
+        physicalType: bigint
+        required: true
+        unique: true
+      - name: written_by
+        logicalType: string
+        physicalType: varchar
+        required: true
+      - name: order_total
+        logicalType: number
+        physicalType: decimal(22,1)
+        quality:
+          - type: sql
+            description: order_total is never negative
+            query: SELECT count(*) FROM duck_orders WHERE order_total < 0
+            mustBe: 0
+    quality:
+      - type: library
+        metric: rowCount
+        mustBeGreaterThan: 0

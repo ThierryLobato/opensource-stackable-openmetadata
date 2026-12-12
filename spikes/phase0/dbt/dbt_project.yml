@@ -1,0 +1,16 @@
+name: spike
+version: "0.1.0"
+profile: spike
+model-paths: ["models"]
+macro-paths: ["macros"]
+models:
+  spike:
+    +materialized: table
+    duck:
+      +schema: spike_duck
+      +materialized: iceberg_table
+    trino:
+      +schema: spike_trino
+    spark:
+      +schema: spike_spark
+      +file_format: iceberg

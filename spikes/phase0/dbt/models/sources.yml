@@ -1,0 +1,17 @@
+version: 2
+sources:
+  - name: spike_duck
+    database: "{{ none if target.type == 'spark' else 'lake' }}"
+    schema: spike_duck
+    tables:
+      - name: duck_orders
+  - name: spike_trino
+    database: "{{ none if target.type == 'spark' else 'lake' }}"
+    schema: spike_trino
+    tables:
+      - name: trino_orders
+  - name: spike_spark
+    database: "{{ none if target.type == 'spark' else 'lake' }}"
+    schema: spike_spark
+    tables:
+      - name: spark_orders

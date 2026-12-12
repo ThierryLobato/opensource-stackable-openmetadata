@@ -1,0 +1,41 @@
+spike:
+  target: duckdb
+  outputs:
+    duckdb:
+      type: duckdb
+      path: ":memory:"
+      extensions: [httpfs, iceberg]
+      attach:
+        - path: lake
+          alias: lake
+          type: iceberg
+          options:
+            endpoint: http://lakekeeper:8181/catalog
+            token: ""
+      database: lake
+      schema: spike_duck
+      threads: 1
+    trino:
+      type: trino
+      method: none
+      user: dbt
+      host: trino
+      port: 8080
+      database: lake
+      schema: spike_trino
+      threads: 1
+    spark:
+      type: spark
+      method: session
+      host: NA
+      schema: spike_spark
+      threads: 1
+      server_side_parameters:
+        spark.jars.packages: org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0,org.apache.iceberg:iceberg-aws-bundle:1.12.0
+        spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+        spark.sql.catalog.lake: org.apache.iceberg.spark.SparkCatalog
+        spark.sql.catalog.lake.type: rest
+        spark.sql.catalog.lake.uri: http://lakekeeper:8181/catalog
+        spark.sql.catalog.lake.warehouse: lake
+        spark.sql.catalog.lake.io-impl: org.apache.iceberg.aws.s3.S3FileIO
+        spark.sql.defaultCatalog: lake

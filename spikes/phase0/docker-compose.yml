@@ -1,0 +1,111 @@
+name: spike0
+
+x-lakekeeper-env: &lakekeeper-env
+  LAKEKEEPER__PG_ENCRYPTION_KEY: spike-only-not-secure
+  LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://postgres:postgres@db:5432/postgres
+  LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://postgres:postgres@db:5432/postgres
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      retries: 15
+
+  s3:
+    image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: spike-root-user
+      MINIO_ROOT_PASSWORD: spike-root-password
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      retries: 15
+    ports: ["9000:9000", "9001:9001"]
+
+  create-bucket:
+    image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
+    depends_on:
+      s3: {condition: service_healthy}
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        mc alias set local http://s3:9000 spike-root-user spike-root-password &&
+        mc mb --ignore-existing local/lake &&
+        mc mb --ignore-existing local/landing
+
+  migrate:
+    image: quay.io/lakekeeper/catalog:v0.15.3
+    environment: *lakekeeper-env
+    command: ["migrate"]
+    depends_on:
+      db: {condition: service_healthy}
+
+  lakekeeper:
+    image: quay.io/lakekeeper/catalog:v0.15.3
+    environment: *lakekeeper-env
+    command: ["serve"]
+    healthcheck:
+      test: ["CMD", "/home/nonroot/lakekeeper", "healthcheck"]
+      interval: 2s
+      retries: 15
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      create-bucket: {condition: service_completed_successfully}
+    ports: ["8181:8181"]
+
+  bootstrap:
+    image: curlimages/curl
+    depends_on:
+      lakekeeper: {condition: service_healthy}
+    volumes:
+      - ./warehouse.json:/warehouse.json:ro
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        curl -s -o /dev/null -w "bootstrap %{http_code}\n" -X POST http://lakekeeper:8181/management/v1/bootstrap -H "Content-Type: application/json" --data '{"accept-terms-of-use": true}'
+        curl -s -w "\nwarehouse %{http_code}\n" -X POST http://lakekeeper:8181/management/v1/warehouse -H "Content-Type: application/json" --data @/warehouse.json
+
+  trino:
+    image: trinodb/trino:484
+    volumes:
+      - ./trino/lake.properties:/etc/trino/catalog/lake.properties:ro
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/v1/info"]
+      interval: 5s
+      retries: 30
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+    ports: ["8080:8080"]
+
+  runner:
+    build: ./runner
+    working_dir: /work
+    volumes:
+      - .:/work
+    environment:
+      DBT_PROFILES_DIR: /work/dbt
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+    command: ["sleep", "infinity"]
+
+  spark-runner:
+    build: ./spark-runner
+    working_dir: /work
+    volumes:
+      - .:/work
+      - ivy-cache:/root/.ivy2.5.2
+    environment:
+      DBT_PROFILES_DIR: /work/dbt
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+    command: ["sleep", "infinity"]
+
+volumes:
+  ivy-cache:

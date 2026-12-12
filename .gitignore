@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+.pytest_cache/
+*.egg-info/
+dist/
+
+# dbt
+target/
+target_*/
+dbt_packages/
+logs/
+.user.yml
+
+# Local environment
+.env
+*.duckdb
+.DS_Store
+
+# Claude Code
+.claude/settings.local.json

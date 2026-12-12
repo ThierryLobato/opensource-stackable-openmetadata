@@ -1,0 +1,9 @@
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ANN", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/models/**/*.py" = ["ANN"]

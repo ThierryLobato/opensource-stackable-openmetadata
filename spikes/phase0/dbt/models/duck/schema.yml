@@ -1,0 +1,10 @@
+version: 2
+models:
+  - name: duck_orders
+    description: Orders written by dbt-duckdb into the shared Iceberg catalog.
+    columns:
+      - name: order_id
+        description: Primary key of the order.
+        data_tests: [not_null, unique]
+  - name: duck_polars_summary
+    description: Polars aggregation over the Spark-written orders.

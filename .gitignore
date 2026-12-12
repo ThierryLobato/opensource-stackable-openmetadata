@@ -21,3 +21,6 @@ logs/
 
 # Claude Code
 .claude/settings.local.json
+
+# Local planning notes
+tasks/

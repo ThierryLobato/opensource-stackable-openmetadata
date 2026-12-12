@@ -7,8 +7,15 @@ from typing import Annotated
 import typer
 from pydantic import ValidationError
 
-from vend import scaffold
-from vend.product import Engine, ProductSpec, load_product, product_directories
+from vend import dependencies, scaffold
+from vend.product import (
+    Engine,
+    Product,
+    ProductSpec,
+    load_product,
+    load_valid_products,
+    product_directories,
+)
 from vend.validate import validate_product
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__)
@@ -71,10 +78,18 @@ def validate(
     raise typer.Exit(1 if failed else 0)
 
 
+def _runs(product: Product, products: list[Product], dbt_dir: Path) -> str:
+    upstream = dependencies.upstream_products(product, products, dbt_dir)
+    if upstream:
+        return "after " + ", ".join(f"{p.domain}/{p.name}" for p in upstream)
+    return product.spec.schedule or "manual"
+
+
 @app.command(name="list")
 def list_products(root: Root = Path(".")) -> None:
-    """List products with their engine, schedule and contract tables."""
-    rows = [("PRODUCT", "ENGINE", "SCHEDULE", "TABLES")]
+    """List products with their engine, what starts them and their contract tables."""
+    valid = load_valid_products(root / "products")
+    rows = [("PRODUCT", "ENGINE", "RUNS", "TABLES")]
     for directory in product_directories(root / "products"):
         label = f"{directory.parent.name}/{directory.name}"
         try:
@@ -86,7 +101,7 @@ def list_products(root: Root = Path(".")) -> None:
             (
                 label,
                 product.spec.engine.value,
-                product.spec.schedule or "manual",
+                _runs(product, valid, root / "dbt"),
                 ", ".join(obj.table for obj in product.contract.objects),
             )
         )

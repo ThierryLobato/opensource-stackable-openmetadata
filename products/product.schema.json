@@ -72,7 +72,7 @@
         }
       ],
       "default": null,
-      "description": "Cron expression or @preset; leave out for manual runs only.",
+      "description": "Cron expression or @preset; leave out for manual runs only. Not allowed on a product that reads other products: it runs when those have finished.",
       "title": "Schedule"
     },
     "source": {

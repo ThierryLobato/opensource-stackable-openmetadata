@@ -3,6 +3,9 @@
 Each DAG has the same four tasks: land the source data, load it into bronze with
 DuckDB, build silver and gold with dbt on the product's engine, and check the
 result against its contract.
+
+A product that reads another product's tables has no schedule of its own: it starts
+once every product it reads has finished a run that passed its contract test.
 """
 
 import logging
@@ -12,8 +15,9 @@ from datetime import datetime
 from pathlib import Path
 
 from airflow.providers.standard.operators.bash import BashOperator
-from airflow.sdk import DAG
+from airflow.sdk import DAG, Asset
 
+from vend.dependencies import upstream_products
 from vend.product import Engine, Product, load_product, product_directories
 
 PLATFORM = Path(os.environ.get("PLATFORM_DIR", "/opt/platform"))
@@ -63,10 +67,14 @@ def contract_command(product: Product) -> str:
     return shlex.join(["datacontract", "test", str(product.contract_path), "--server", "trino"])
 
 
-def build_dag(product: Product) -> DAG:
+def asset(product: Product) -> Asset:
+    return Asset(f"product/{product.domain}/{product.name}")
+
+
+def build_dag(product: Product, upstream: list[Product]) -> DAG:
     with DAG(
         dag_id=product.dag_id,
-        schedule=product.spec.schedule,
+        schedule=[asset(p) for p in upstream] or product.spec.schedule,
         start_date=datetime(2026, 1, 1),
         catchup=False,
         max_active_runs=1,
@@ -92,17 +100,25 @@ def build_dag(product: Product) -> DAG:
             bash_command=contract_command(product),
             env={"DATACONTRACT_TRINO_USERNAME": "airflow", "DATACONTRACT_TRINO_PASSWORD": ""},
             append_env=True,
+            outlets=[asset(product)],
         )
         ingest >> dbt_bronze >> dbt_build >> contract_test
     return dag
 
 
-for directory in product_directories(PLATFORM / "products"):
-    try:
-        product = load_product(directory)
-    except Exception:
-        # One broken definition must not take every other product's DAG down with it;
-        # `vend validate` in CI is what keeps broken definitions out of main.
-        log.exception("Skipping product in %s", directory)
-        continue
-    globals()[product.dag_id] = build_dag(product)
+def load_products() -> list[Product]:
+    products = []
+    for directory in product_directories(PLATFORM / "products"):
+        try:
+            products.append(load_product(directory))
+        except Exception:
+            # One broken definition must not take every other product's DAG down with it;
+            # `vend validate` in CI is what keeps broken definitions out of main.
+            log.exception("Skipping product in %s", directory)
+    return products
+
+
+products = load_products()
+for product in products:
+    upstream = upstream_products(product, products, PLATFORM / "dbt")
+    globals()[product.dag_id] = build_dag(product, upstream)

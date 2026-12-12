@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from vend import naming
 from vend.contract import Contract, load_contract
@@ -52,7 +52,10 @@ class ProductSpec(BaseModel):
     )
     schedule: str | None = Field(
         default=None,
-        description="Cron expression or @preset; leave out for manual runs only.",
+        description=(
+            "Cron expression or @preset; leave out for manual runs only. Not allowed on a "
+            "product that reads other products: it runs when those have finished."
+        ),
     )
     source: RestApiSource
 
@@ -102,3 +105,14 @@ def load_product(directory: Path) -> Product:
 
 def product_directories(products_root: Path) -> list[Path]:
     return sorted(path.parent for path in products_root.glob(f"*/*/{PRODUCT_FILE}"))
+
+
+def load_valid_products(products_root: Path) -> list[Product]:
+    """Every product that loads; broken definitions are left out."""
+    products = []
+    for directory in product_directories(products_root):
+        try:
+            products.append(load_product(directory))
+        except (ValidationError, FileNotFoundError):
+            continue
+    return products

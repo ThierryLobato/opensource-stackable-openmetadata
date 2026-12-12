@@ -101,8 +101,18 @@ marks each file with its lint dialect (`-- sqlfluff:dialect:trino`).
 | `sales/menu` | spark | silver and gold built by Spark |
 | `sales/order_items` | duckdb + polars | a Polars model that joins its own data to the Spark-built menu |
 
-`sales/order_items` reads `sales/menu`, but nothing orders the two DAGs yet: run `sales__menu`
-first.
+### Order between products
+
+A product that reads another product's tables with `ref()` runs after it. Nothing is
+declared: the order follows from the refs in the dbt models, and `uv run vend list` shows it.
+
+- The last task of every DAG marks the product as updated, only when its contract test passed.
+- A product that reads other products has no `schedule`. It starts when all products it
+  reads have been updated since its previous run; `vend validate` rejects a schedule on it.
+- `vend validate` also rejects products that read each other in a circle, refs to models
+  that belong to no product, and two products with the same name.
+
+`sales/order_items` reads `sales/menu`, so a run of `sales__menu` starts `sales__order_items`.
 
 ## Development
 

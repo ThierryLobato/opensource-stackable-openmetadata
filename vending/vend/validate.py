@@ -7,9 +7,9 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from vend import naming
+from vend import dependencies, naming
 from vend.contract import SUPPORTED_API_VERSION
-from vend.product import Product, load_product
+from vend.product import Product, load_product, load_valid_products
 
 CATALOG = "lake"
 CONTRACT_SERVER = "trino"
@@ -89,6 +89,35 @@ def _model_issues(product: Product, dbt_dir: Path) -> list[str]:
     return issues
 
 
+def _dependency_issues(product: Product, dbt_dir: Path) -> list[str]:
+    products = load_valid_products(product.directory.parent.parent)
+    issues = []
+    same_name = [
+        p.domain for p in products if p.name == product.name and p.domain != product.domain
+    ]
+    if same_name:
+        issues.append(
+            f"product name '{product.name}' is also used in domain {same_name[0]}; "
+            "names must be unique because dbt model names are"
+        )
+    known = {p.name for p in products}
+    foreign = dependencies.foreign_refs(product, dbt_dir)
+    for model, owner in sorted(foreign.items()):
+        if owner not in known:
+            issues.append(f"ref('{model}') does not belong to any product")
+    upstream = dependencies.upstream_products(product, products, dbt_dir)
+    if upstream and product.spec.schedule:
+        names = ", ".join(p.name for p in upstream)
+        issues.append(
+            f"schedule is set, but this product reads {names} and runs when those finish; "
+            "remove the schedule"
+        )
+    cycle = dependencies.find_cycle(product, products, dbt_dir)
+    if cycle:
+        issues.append(f"products read each other in a circle: {' -> '.join(cycle)}")
+    return issues
+
+
 def _lint_issues(product: Product) -> list[str]:
     executable = shutil.which("datacontract")
     if executable is None:
@@ -113,7 +142,12 @@ def validate_product(directory: Path, dbt_dir: Path, lint: bool = True) -> list[
     except ValidationError as error:
         return _format(error)
 
-    issues = _name_issues(product) + _contract_issues(product) + _model_issues(product, dbt_dir)
+    issues = (
+        _name_issues(product)
+        + _contract_issues(product)
+        + _model_issues(product, dbt_dir)
+        + _dependency_issues(product, dbt_dir)
+    )
     if lint:
         issues += _lint_issues(product)
     return issues

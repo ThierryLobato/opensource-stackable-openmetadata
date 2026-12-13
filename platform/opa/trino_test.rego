@@ -106,3 +106,12 @@ test_batched_filter_keeps_only_allowed_resources if {
 	found := trino.batch with input as request with data.platform as platform
 	found == {1}
 }
+
+test_batched_column_filter_answers_per_column if {
+	request := {
+		"context": {"identity": {"user": "anna"}},
+		"action": {"operation": "FilterColumns", "filterResources": [{"table": {"catalogName": "lake", "schemaName": "sales__gold", "tableName": "customers", "columns": ["id", "name", "other"]}}]},
+	}
+	found := trino.batch with input as request with data.platform as platform
+	found == {0, 1, 2}
+}

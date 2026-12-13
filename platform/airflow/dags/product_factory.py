@@ -78,7 +78,6 @@ def contract_command(product: Product) -> str:
         [
             "datacontract",
             "test",
-            str(product.contract_path),
             "--server",
             "trino",
             "--output",
@@ -87,7 +86,14 @@ def contract_command(product: Product) -> str:
             "json",
         ]
     )
-    return with_trino_token("DATACONTRACT_TRINO_JWT_TOKEN", test)
+    # The contract names Trino as the compose stack knows it; where Trino is reached
+    # differs per environment, so the test runs on a copy with this environment's address.
+    here = (
+        'contract=$(mktemp --suffix .yaml) && sed -E "s/^( +host: ).*/\\1$TRINO_HOST/;'
+        f' s/^( +port: ).*/\\1$TRINO_PORT/" {shlex.quote(str(product.contract_path))}'
+        ' > "$contract"'
+    )
+    return with_trino_token("DATACONTRACT_TRINO_JWT_TOKEN", f'{here} && {test} "$contract"')
 
 
 def asset(product: Product) -> Asset:

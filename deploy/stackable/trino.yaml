@@ -61,6 +61,12 @@ spec:
         http-server.authentication.jwt.principal-field: preferred_username
         # A local cluster has no room for a separate worker; the coordinator runs the queries.
         node-scheduler.include-coordinator: "true"
+    # The operator's init container asks for 4Gi, which counts as the pod's claim.
+    podOverrides:
+      spec:
+        initContainers:
+          - name: prepare
+            resources: {requests: {memory: 256Mi, cpu: 100m}, limits: {memory: 512Mi}}
     roleGroups:
       default: {replicas: 1}
   workers:

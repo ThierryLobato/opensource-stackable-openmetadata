@@ -46,7 +46,9 @@ spec:
           image: postgres:17
           command: [sh, /init.sh]
           env:
-            - {name: DATABASES, value: lakekeeper keycloak openfga}
+            - {name: DATABASES, value: lakekeeper keycloak openfga airflow openmetadata}
+            - {name: OPENMETADATA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENMETADATA_DB_PASSWORD}}}
+            - {name: AIRFLOW_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: AIRFLOW_DB_PASSWORD}}}
             - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: POSTGRES_PASSWORD}}}
             - {name: LAKEKEEPER_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: LAKEKEEPER_DB_PASSWORD}}}
             - {name: KEYCLOAK_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: KEYCLOAK_DB_PASSWORD}}}

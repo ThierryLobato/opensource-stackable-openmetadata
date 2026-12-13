@@ -45,8 +45,7 @@ ADMIN_CLIENT = "platform-admin"
 TRINO_CLIENT = "trino"
 OPA = os.environ.get("OPA_URL")
 # Set on Kubernetes. There the policy engine reads its data from a ConfigMap and the
-# identities go to Secrets, because neither OPA's data API nor Airflow's database is
-# where they belong on a cluster.
+# identities also go to Secrets, for what runs outside Airflow.
 NAMESPACE = os.environ.get("KUBERNETES_NAMESPACE")
 KUBERNETES = "https://kubernetes.default.svc"
 SERVICE_ACCOUNT_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
@@ -303,13 +302,7 @@ def set_members(catalog: Api, role_id: str, user_ids: set[str]) -> int:
 
 
 def stored_connections() -> set[str]:
-    listed = subprocess.run(
-        ["airflow", "connections", "list", "-o", "json"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return {connection["conn_id"] for connection in json.loads(listed.stdout)}
+    return {connection["conn_id"] for connection in airflow_json("connections", "list")}
 
 
 AIRFLOW_MEMBER_ROLE = "domain-member"
@@ -321,6 +314,12 @@ def airflow(*arguments: str) -> str:
     return result.stdout
 
 
+def airflow_json(*arguments: str) -> list[dict[str, Any]]:
+    # Some Airflow builds print log lines to the same stream; the list is the last line.
+    lines = airflow(*arguments, "-o", "json").splitlines()
+    return json.loads(next(line for line in reversed(lines) if line.startswith("[")))
+
+
 def ensure_airflow_roles(domain_names: list[str]) -> None:
     """One Airflow role per domain group, and one for what all domain members share.
 
@@ -328,8 +327,8 @@ def ensure_airflow_roles(domain_names: list[str]) -> None:
     names a role Airflow does not have fails to load, so both roles of every domain
     exist even when the identity provider has only one of the groups.
     """
-    permissions = json.loads(airflow("roles", "list", "-p", "-o", "json"))
-    existing = {entry["name"] for entry in json.loads(airflow("roles", "list", "-o", "json"))}
+    permissions = airflow_json("roles", "list", "-p")
+    existing = {entry["name"] for entry in airflow_json("roles", "list")}
     wanted = {AIRFLOW_MEMBER_ROLE} | {
         f"domain-{domain}-{role}" for domain in domain_names for role in GRANTS
     }
@@ -445,7 +444,6 @@ def main() -> None:
     if NAMESPACE:
         store_secrets(identities)
         print(f"kubernetes: stored identities {', '.join(sorted(identities)) or '(none)'}")
-        return
     ensure_airflow_roles(sorted(domains(groups)))
     store_connections(identities)
     for name in stored_connections() - set(identities):

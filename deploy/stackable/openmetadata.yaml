@@ -1,0 +1,130 @@
+# OpenMetadata, the shell around the platform: same image, login and settings as compose.
+# Stackable has no operator for it. Reach it with:
+#   kubectl -n platform port-forward svc/openmetadata-server 8585
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: elasticsearch, namespace: platform}
+spec:
+  selector: {matchLabels: {app: elasticsearch}}
+  strategy: {type: Recreate}
+  template:
+    metadata: {labels: {app: elasticsearch}}
+    spec:
+      containers:
+        - name: elasticsearch
+          image: docker.elastic.co/elasticsearch/elasticsearch:9.3.0
+          env:
+            - {name: discovery.type, value: single-node}
+            - {name: xpack.security.enabled, value: "false"}
+            - {name: ES_JAVA_OPTS, value: "-Xms512m -Xmx512m"}
+            # A local disk is shared with everything else and usually fairly full; without
+            # this, the search engine stops placing indexes at 90 percent.
+            - {name: cluster.routing.allocation.disk.threshold_enabled, value: "false"}
+          ports: [{containerPort: 9200}]
+          readinessProbe:
+            httpGet: {path: /_cluster/health, port: 9200}
+            periodSeconds: 10
+          resources: {requests: {memory: 768Mi}, limits: {memory: 1280Mi}}
+          volumeMounts: [{name: data, mountPath: /usr/share/elasticsearch/data}]
+      # The image runs as user 1000; the volume must be writable for it.
+      securityContext: {fsGroup: 1000}
+      volumes: [{name: data, persistentVolumeClaim: {claimName: elasticsearch-data}}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: elasticsearch-data, namespace: platform}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 2Gi}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: elasticsearch, namespace: platform}
+spec: {selector: {app: elasticsearch}, ports: [{port: 9200}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: openmetadata, namespace: platform}
+spec:
+  selector: {matchLabels: {app: openmetadata}}
+  strategy: {type: Recreate}
+  template:
+    metadata: {labels: {app: openmetadata}}
+    spec:
+      initContainers:
+        - name: migrate
+          image: docker.getcollate.io/openmetadata/server:2.1.1
+          command: [./bootstrap/openmetadata-ops.sh, migrate]
+          env: &openmetadata-env
+            - {name: DB_USER_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENMETADATA_DB_PASSWORD}}}
+            - {name: FERNET_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: OPENMETADATA_FERNET_KEY}}}
+            - {name: DB_DRIVER_CLASS, value: org.postgresql.Driver}
+            - {name: DB_SCHEME, value: postgresql}
+            - {name: DB_PARAMS, value: sslmode=disable}
+            - {name: DB_HOST, value: postgres}
+            - {name: DB_PORT, value: "5432"}
+            - {name: DB_USER, value: openmetadata}
+            - {name: OM_DATABASE, value: openmetadata}
+            - {name: SEARCH_TYPE, value: elasticsearch}
+            - {name: ELASTICSEARCH_HOST, value: elasticsearch}
+            - {name: ELASTICSEARCH_PORT, value: "9200"}
+            - {name: ELASTICSEARCH_SCHEME, value: http}
+            - {name: PIPELINE_SERVICE_CLIENT_ENABLED, value: "false"}
+            - {name: OPENMETADATA_HEAP_OPTS, value: "-Xmx1G -Xms1G"}
+            # People log in through the identity provider; the browser reaches it on the host.
+            - {name: AUTHENTICATION_PROVIDER, value: custom-oidc}
+            - {name: CUSTOM_OIDC_AUTHENTICATION_PROVIDER_NAME, value: Keycloak}
+            - {name: AUTHENTICATION_CLIENT_TYPE, value: public}
+            - {name: AUTHENTICATION_RESPONSE_TYPE, value: code}
+            - {name: AUTHENTICATION_AUTHORITY, value: "http://localhost:9082/realms/platform"}
+            - {name: AUTHENTICATION_CLIENT_ID, value: openmetadata-ui}
+            - {name: AUTHENTICATION_CALLBACK_URL, value: "http://localhost:8585/callback"}
+            - {name: AUTHENTICATION_PUBLIC_KEYS, value: "[http://keycloak:8080/realms/platform/protocol/openid-connect/certs,http://localhost:8585/api/v1/system/config/jwks]"}
+            - {name: AUTHENTICATION_EMAIL_CLAIM, value: email}
+            - {name: AUTHENTICATION_DISPLAY_NAME_CLAIM, value: name}
+            - {name: AUTHENTICATION_ENABLE_SELF_SIGNUP, value: "true"}
+            - {name: AUTHORIZER_ADMIN_EMAILS, value: "[dave@example.com,catalog-bootstrap@example.com]"}
+            - {name: AUTHORIZER_ADMIN_PRINCIPALS, value: "[dave,catalog-bootstrap]"}
+            - {name: AUTHORIZER_PRINCIPAL_DOMAIN, value: example.com}
+      containers:
+        - name: openmetadata
+          image: docker.getcollate.io/openmetadata/server:2.1.1
+          env: *openmetadata-env
+          ports: [{containerPort: 8585}, {containerPort: 8586}]
+          readinessProbe:
+            httpGet: {path: /healthcheck, port: 8586}
+            periodSeconds: 10
+            failureThreshold: 60
+          resources: {requests: {memory: 1Gi}, limits: {memory: 2Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: openmetadata-server, namespace: platform}
+spec: {selector: {app: openmetadata}, ports: [{port: 8585}]}
+---
+# Sets up the bot the catalog sync works as, with a narrow policy, and stores its token as
+# an Airflow connection. The only place that holds OpenMetadata's admin identity.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: catalog-init, namespace: platform}
+spec:
+  backoffLimit: 30
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init
+          image: opensource-stackable-openmetadata/airflow-stackable:local
+          imagePullPolicy: Never
+          command: [python, /opt/platform/catalog/bootstrap.py]
+          env:
+            - {name: OPENMETADATA_URL, value: "http://openmetadata-server:8585"}
+            - {name: LAKE_TOKEN_URI, value: "http://keycloak:8080/realms/platform/protocol/openid-connect/token"}
+            - {name: OIDC_OPENMETADATA_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_OPENMETADATA_ADMIN_SECRET}}}
+            - {name: AIRFLOW__CORE__AUTH_MANAGER, value: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager}
+            - {name: AIRFLOW__CORE__LOAD_EXAMPLES, value: "false"}
+            - {name: METADATA_DATABASE_USERNAME, valueFrom: {secretKeyRef: {name: airflow-db, key: username}}}
+            - {name: METADATA_DATABASE_PASSWORD, valueFrom: {secretKeyRef: {name: airflow-db, key: password}}}
+            - {name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN, value: "postgresql+psycopg2://$(METADATA_DATABASE_USERNAME):$(METADATA_DATABASE_PASSWORD)@postgres:5432/airflow"}
+            - {name: AIRFLOW__CORE__FERNET_KEY, valueFrom: {secretKeyRef: {name: airflow-fernet-key, key: FERNET_KEY}}}
+          resources: {requests: {memory: 256Mi}, limits: {memory: 2Gi}}
+          volumeMounts: [{name: catalog, mountPath: /opt/platform/catalog, readOnly: true}]
+      volumes: [{name: catalog, hostPath: {path: /repo/platform/catalog}}]

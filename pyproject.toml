@@ -1,5 +1,5 @@
 [project]
-name = "os-airflow-dbt-openmetadata"
+name = "opensource-stackable-openmetadata"
 version = "0.1.0"
 description = "Data product vending machine on Airflow, dbt, Iceberg and OpenMetadata."
 requires-python = ">=3.11"

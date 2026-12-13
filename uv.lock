@@ -4,7 +4,7 @@ requires-python = ">=3.11"
 
 [manifest]
 members = [
-    "os-airflow-dbt-openmetadata",
+    "opensource-stackable-openmetadata",
     "vend",
 ]
 
@@ -660,7 +660,7 @@ wheels = [
 ]
 
 [[package]]
-name = "os-airflow-dbt-openmetadata"
+name = "opensource-stackable-openmetadata"
 version = "0.1.0"
 source = { virtual = "." }
 

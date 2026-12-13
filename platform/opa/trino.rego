@@ -168,7 +168,17 @@ offered(column) if {
 # Trino may ask about many resources at once; Stackable configures it to. Each answer is
 # the rule above, applied per resource.
 batch contains index if {
+	operation != "FilterColumns"
 	some index, one in input.action.filterResources
+	allow with input.action.resource as one
+}
+
+# Columns come as one table with a list of names; the answer counts the names.
+batch contains index if {
+	operation == "FilterColumns"
+	table := input.action.filterResources[0].table
+	some index, name in table.columns
+	one := {"table": object.union(object.remove(table, ["columns"]), {"columnName": name})}
 	allow with input.action.resource as one
 }
 

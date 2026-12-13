@@ -1,4 +1,4 @@
-name: os-airflow-dbt-openmetadata
+name: opensource-stackable-openmetadata
 
 x-lakekeeper-env: &lakekeeper-env
   LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY:?run uv run poe env}
@@ -34,7 +34,7 @@ x-lake-env: &lake-env
 
 x-airflow-common: &airflow-common
   build: ./platform/airflow
-  image: os-airflow-dbt-openmetadata/airflow:local
+  image: opensource-stackable-openmetadata/airflow:local
   environment: &airflow-env
     <<: *lake-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -245,7 +245,7 @@ services:
 
   # A local certificate authority and Trino's certificate, made once.
   tls-init:
-    image: os-airflow-dbt-openmetadata/airflow:local
+    image: opensource-stackable-openmetadata/airflow:local
     user: "0:0"
     entrypoint: ["python", "/opt/platform/tls/init.py"]
     volumes:
@@ -365,7 +365,7 @@ services:
   dashboard:
     build:
       context: ./platform/streamlit
-    image: os-airflow-dbt-openmetadata/streamlit:local
+    image: opensource-stackable-openmetadata/streamlit:local
     mem_limit: 512m
     environment:
       OIDC_DASHBOARD_SECRET: ${OIDC_DASHBOARD_SECRET:-}

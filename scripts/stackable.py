@@ -56,10 +56,43 @@ def main() -> None:
         "--from-literal=clientId=trino",
         f"--from-literal=clientSecret={env['OIDC_TRINO_SECRET']}",
     )
+    apply_generated(
+        "secret",
+        "generic",
+        "airflow-db",
+        "--from-literal=username=airflow",
+        f"--from-literal=password={env['AIRFLOW_DB_PASSWORD']}",
+    )
+    apply_generated(
+        "secret",
+        "generic",
+        "airflow-admin",
+        f"--from-literal=adminUser.username={env['AIRFLOW_ADMIN_USER']}",
+        "--from-literal=adminUser.firstname=Platform",
+        "--from-literal=adminUser.lastname=Admin",
+        "--from-literal=adminUser.email=admin@example.com",
+        f"--from-literal=adminUser.password={env['AIRFLOW_ADMIN_PASSWORD']}",
+    )
     apply_generated("configmap", "trino-policy", f"--from-file={ROOT / 'platform/opa/trino.rego'}")
     kubectl("label", "--overwrite", "configmap", "trino-policy", "opa.stackable.tech/bundle=true")
     settings = {name: env[name] for name in SETTINGS}
-    for manifest in ("platform.yaml", "access-sync.yaml", "trino.yaml"):
+    # A finished Job cannot be changed in place, and the init scripts are safe to repeat.
+    kubectl(
+        "delete",
+        "job",
+        "postgres-init",
+        "s3-init",
+        "airflow-connections",
+        "catalog-init",
+        "--ignore-not-found",
+    )
+    for manifest in (
+        "platform.yaml",
+        "access-sync.yaml",
+        "trino.yaml",
+        "airflow.yaml",
+        "openmetadata.yaml",
+    ):
         text = Template((MANIFESTS / manifest).read_text()).safe_substitute(settings)
         print(kubectl("apply", "-f", "-", stdin=text).strip())
 

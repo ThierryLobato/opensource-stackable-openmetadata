@@ -1,5 +1,6 @@
 # The access sync, every two minutes: namespaces, roles and grants in the catalog, the
-# policy engine's data as a ConfigMap, and the service identities as Secrets.
+# policy engine's data as a ConfigMap, the service identities as Secrets and as Airflow
+# connections, and one Airflow role per domain group.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: access-sync, namespace: platform}
@@ -35,7 +36,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: sync
-              image: os-airflow-dbt-openmetadata/airflow:local
+              image: opensource-stackable-openmetadata/airflow-stackable:local
               imagePullPolicy: Never
               command: [python, /opt/platform/access/sync.py]
               env:
@@ -47,7 +48,14 @@ spec:
                 - {name: S3_ENDPOINT, value: "http://s3:9000"}
                 - {name: OIDC_PLATFORM_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_PLATFORM_ADMIN_SECRET}}}
                 - {name: S3_LAKEKEEPER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LAKEKEEPER_SECRET}}}
-              resources: {limits: {memory: 512Mi}}
+                - {name: AIRFLOW__CORE__AUTH_MANAGER, value: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager}
+                - {name: AIRFLOW__CORE__LOAD_EXAMPLES, value: "false"}
+                - {name: METADATA_DATABASE_USERNAME, valueFrom: {secretKeyRef: {name: airflow-db, key: username}}}
+                - {name: METADATA_DATABASE_PASSWORD, valueFrom: {secretKeyRef: {name: airflow-db, key: password}}}
+                - {name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN, value: "postgresql+psycopg2://$(METADATA_DATABASE_USERNAME):$(METADATA_DATABASE_PASSWORD)@postgres:5432/airflow"}
+                # Made by the Airflow operator; connections are encrypted with it.
+                - {name: AIRFLOW__CORE__FERNET_KEY, valueFrom: {secretKeyRef: {name: airflow-fernet-key, key: FERNET_KEY}}}
+              resources: {requests: {memory: 256Mi}, limits: {memory: 2Gi}}
               volumeMounts:
                 - {name: access, mountPath: /opt/platform/access, readOnly: true}
                 - {name: vend, mountPath: /opt/platform/vending/vend, readOnly: true}

@@ -1,5 +1,5 @@
-# The same check as on compose: what Trino lets each kind of user do. It first writes a
-# few sample rows as the sales pipeline, because no product has run on the cluster yet.
+# The same check as on compose: what Trino lets each kind of user do. Run the DAGs
+# sales__customers and sales__orders first; without their tables it checks only part.
 apiVersion: batch/v1
 kind: Job
 metadata: {name: access-check, namespace: platform}
@@ -8,11 +8,13 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      # The certificate volume is readable for this group only.
+      securityContext: {fsGroup: 1000}
       containers:
         - name: check
-          image: os-airflow-dbt-openmetadata/airflow:local
+          image: opensource-stackable-openmetadata/airflow-stackable:local
           imagePullPolicy: Never
-          command: [sh, -c, "$PY /probes/seed_sample.py && $PY /probes/trino_access.py && echo access check passed"]
+          command: [sh, -c, "$PY /probes/trino_access.py && echo access check finished"]
           env:
             - {name: PY, value: /opt/platform-venv/bin/python}
             - {name: TRINO_HOST, value: trino-coordinator.platform.svc.cluster.local}

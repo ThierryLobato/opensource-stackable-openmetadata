@@ -1,4 +1,4 @@
-# os-airflow-dbt-openmetadata
+# opensource-stackable-openmetadata
 
 A data product vending machine: an open source data platform where a team orders a data product by opening a pull request.
 The pull request contains a data contract and a product definition; the platform provides
@@ -374,41 +374,66 @@ to Trino's policies and to Airflow. People read through Trino only.
 
 ## On Kubernetes with Stackable
 
-The same platform can run on a local Kubernetes cluster, with the
-[Stackable](https://stackable.tech) operators running Trino and the policy engine. Compose
-stays the default; this is a first stage and has no Airflow or OpenMetadata yet.
+The same platform runs on a local Kubernetes cluster, with the
+[Stackable](https://stackable.tech) operators running Trino, the policy engine and Airflow.
+Compose stays the default. OpenMetadata is the shell here too: the same products, lineage,
+pipelines and contracts show up in it.
 
-It needs Docker with 16 GB of memory, `kind`, `kubectl` and `stackablectl`. Stop the compose
-stack first, and run from the repository root:
+It needs Docker with 16 GB of memory and some 20 GB of free disk, `kind`, `kubectl` and
+`stackablectl`. Stop the compose stack first, and run from the repository root:
 
 ```bash
 kind create cluster --config deploy/stackable/kind.yaml
 ```
 
 ```bash
-stackablectl operator install commons=26.11.0 secret=26.11.0 listener=26.11.0 opa=26.11.0 trino=26.11.0
+stackablectl operator install commons=26.11.0 secret=26.11.0 listener=26.11.0 opa=26.11.0 trino=26.11.0 airflow=26.11.0
+```
+
+```bash
+docker build -f platform/airflow/Dockerfile.stackable -t opensource-stackable-openmetadata/airflow-stackable:local platform/airflow
+```
+
+```bash
+kind load docker-image opensource-stackable-openmetadata/airflow-stackable:local --name platform
 ```
 
 ```bash
 uv run python scripts/stackable.py
 ```
 
+Keycloak is on <http://localhost:9082>. Airflow and OpenMetadata are reached through a
+port-forward, on the same addresses as with compose, and log in through Keycloak:
+
+```bash
+kubectl -n platform port-forward svc/airflow-webserver 8080
+```
+
+```bash
+kubectl -n platform port-forward svc/openmetadata-server 8585
+```
+
+Start the DAGs in Airflow as usual; every task runs in its own pod. After the DAGs
+`sales__customers` and `sales__orders` have run, the same access check as on compose runs
+with:
+
 ```bash
 kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs -f job/access-check
 ```
 
-The last command writes a few sample rows as the sales pipeline and then runs the same
-access check as on compose; it ends with `access check passed`.
-
 | What | Where | How |
 |---|---|---|
 | Trino 483, OPA 1.20 | `deploy/stackable/trino.yaml` | Stackable operators; TLS from the secret operator, tokens from Keycloak through a config override |
+| Airflow 3.3 | `deploy/stackable/airflow.yaml` | Stackable operator with the image from `platform/airflow/Dockerfile.stackable`; Kubernetes executor; the same DAG factory and login |
 | Postgres, object storage, Keycloak, OpenFGA, Lakekeeper | `deploy/stackable/platform.yaml` | plain manifests, same images and init scripts as compose |
-| Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data to a ConfigMap and the service identities to Secrets |
+| OpenMetadata, Elasticsearch | `deploy/stackable/openmetadata.yaml` | plain manifests, same login as compose |
+| Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data to a ConfigMap, the service identities to Secrets and Airflow connections, and the domain roles to Airflow |
 
 Secrets go from `.env` into a Kubernetes Secret and are never written into a manifest. The
 pods read files straight from the repository, which kind mounts into its node, so this
-setup is for a local cluster only.
+setup is for a local cluster only. The Spark product runs Spark inside its task pod, as in
+compose, not through the Stackable Spark operator; the Streamlit app does not run on the
+cluster yet, though the catalog shows it. The log of a task is gone with its pod.
 
 ## License
 

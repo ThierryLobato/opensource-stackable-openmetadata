@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, tests and product definitions (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Lint (ruff, sqlfluff, lockfiles)
+        run: uv run poe lint
+      - name: Unit tests
+        run: uv run poe test
+      - name: Product definitions
+        run: uv run poe validate
+      - name: .env can be generated, and again without changing it
+        shell: bash
+        run: |
+          uv run poe env
+          cp .env first.env
+          uv run poe env
+          cmp .env first.env
+
+  contracts:
+    name: Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Product definitions with contract lint
+        run: uv run poe validate-contracts
+
+  policy:
+    name: Access rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests of the Trino access rules
+        run: >
+          docker run --rm -v "$PWD/platform/opa:/policies:ro"
+          openpolicyagent/opa:1.10.1 test /policies

@@ -1,0 +1,64 @@
+name: New data product
+description: Ask for a data product. The order itself is a pull request; this form is for when you want help writing it.
+title: "New data product: <domain>/<product>"
+labels: [data-product]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A product is ordered with a pull request that holds a data contract and a product
+        definition; `uv run vend new` writes both. Fill this in if you want someone to
+        write that pull request with you.
+  - type: input
+    id: domain
+    attributes:
+      label: Domain
+      description: The domain that will own the product. It must exist as groups in the identity provider (`domain-<domain>-owner` and `domain-<domain>-consumer`).
+      placeholder: sales
+    validations:
+      required: true
+  - type: input
+    id: product
+    attributes:
+      label: Product name
+      description: Lowercase with underscores; unique across domains.
+      placeholder: customers
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Source
+      description: The REST API to read (base URL, resources, query parameters), or the gold tables of other products this one is built from.
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine
+      description: See "Choosing an engine" in the README. DuckDB is the default.
+      options: [duckdb, trino, spark]
+    validations:
+      required: true
+  - type: input
+    id: schedule
+    attributes:
+      label: Schedule
+      description: A cron expression. Leave empty for a product built from other products; it runs when they have.
+      placeholder: "0 6 * * *"
+  - type: textarea
+    id: columns
+    attributes:
+      label: Columns and their classification
+      description: What the gold table offers, and for each column public, internal, confidential or restricted. A column without a classification is not offered to consumers.
+    validations:
+      required: true
+  - type: input
+    id: row-filter
+    attributes:
+      label: Row filter
+      description: Optional. A column whose value decides which rows a consumer sees.
+  - type: textarea
+    id: consumers
+    attributes:
+      label: Who will use it, and for what

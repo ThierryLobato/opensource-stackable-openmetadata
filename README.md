@@ -6,9 +6,13 @@ ingestion, medallion layers, contract checks and metadata registration.
 
 **Status:** the vending machine works for products fed by a REST API, on DuckDB, Trino or
 Spark, with Polars for Python models: `vend new` scaffolds a product and Airflow runs it end
-to end, and OpenMetadata can be switched on as a catalog around it. Access control is not
-built yet: least privilege is a requirement of this project and the core stack does not meet
-it so far. See [`spikes/phase0/`](spikes/phase0/) for the proof of the architecture.
+to end. Domains come from the identity provider and are enforced in the catalog, in Trino
+(per domain, column and row) and in Airflow. OpenMetadata is the shell around it: tables,
+lineage, pipelines, contracts and apps. It runs with Docker Compose, and on a local
+Kubernetes cluster with [Stackable](#on-kubernetes-with-stackable). It is built for local
+development, not hardened for production; [Access and secrets](#access-and-secrets) and
+[SECURITY.md](SECURITY.md) say what does not hold yet. See [`spikes/phase0/`](spikes/phase0/)
+for the proof of the architecture.
 
 ## Quickstart
 
@@ -169,7 +173,10 @@ uv run poe setup
 installs the git hooks. They run ruff on Python and sqlfluff on the dbt models, with tool
 versions taken from `uv.lock`. SQL uses uppercase keywords and lowercase identifiers.
 `uv run poe test` runs the unit tests of the CLI, `uv run poe test-policy` those of the
-Trino access rules, and `uv run poe lint` runs every hook.
+Trino access rules, and `uv run poe lint` runs every hook. CI runs lint, the unit tests and
+`vend validate` on Linux and Windows, and the contract lint and the access rule tests on
+Linux; it does not start the stack, so a product run is checked locally with
+`uv run poe health`. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
 There are three lockfiles: `uv.lock` for the tooling in this repository and
 `platform/airflow/uv.lock` for what the Airflow tasks run, plus

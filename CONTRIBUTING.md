@@ -1,0 +1,68 @@
+# Contributing
+
+Thanks for looking. This project is a data platform that hands out data products the way a
+vending machine does: a team opens a pull request with a data contract and a product
+definition, and the platform does the rest.
+
+## Getting set up
+
+You need Docker with Compose v2 and [uv](https://docs.astral.sh/uv/). uv is the only thing
+that manages Python packages here.
+
+```bash
+uv sync
+```
+
+```bash
+uv run poe setup
+```
+
+```bash
+uv run poe up
+```
+
+`uv run poe` lists every task. The README's Quickstart has the details.
+
+## Ordering or changing a data product
+
+```bash
+uv run vend new <domain> <product> --base-url <url> --resource <name>
+```
+
+writes the contract, the product definition and the dbt models. Edit them, then:
+
+```bash
+uv run poe validate
+```
+
+Open a pull request with the result. The issue form "New data product" is there if you want
+help first.
+
+## Changing the platform
+
+- Keep a change small and say in the pull request what it is for.
+- Before you push: `uv run poe lint`, `uv run poe test`, and `uv run poe test-policy` if you
+  touched the access rules. CI runs the first two on Linux and Windows.
+- With the stack up, `uv run poe health` checks every service and what each identity can
+  reach.
+- After changing a `pyproject.toml`: `uv run poe lock`.
+
+## Rules of the house
+
+- **Least privilege.** A new component gets its own identity with the narrowest rights it
+  can work with, from the first commit. If something does not hold yet, say so in the pull
+  request and in the README; an unnamed gap is worse than a known one.
+- **Domains come from the identity provider.** Nothing else decides who belongs to a domain.
+- **No secrets in the repository.** `.env` is generated and ignored; manifests and compose
+  files only refer to it.
+- **Style.** Python is formatted and linted by ruff, with type hints on every function. SQL
+  has uppercase keywords and lowercase identifiers. Comments say why, not what.
+- **Tested claims.** Say what you ran and what you did not.
+
+## Reporting a problem
+
+Bugs and ideas go in an issue. For anything that touches security, follow
+[SECURITY.md](SECURITY.md) instead.
+
+By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). Contributions are
+licensed under the [Apache License 2.0](LICENSE).

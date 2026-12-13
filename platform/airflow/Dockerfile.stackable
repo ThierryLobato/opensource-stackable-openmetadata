@@ -1,31 +1,38 @@
 # The same runtime as Dockerfile, on the Airflow image the Stackable operator expects.
 # That base is Red Hat with its own Python, so the platform environment brings its own
 # interpreter instead of sharing Airflow's.
-FROM oci.stackable.tech/sdp/airflow:3.3.2-stackable26.11.0
+FROM oci.stackable.tech/sdp/airflow:3.3.2-stackable26.11.0@sha256:8d5f213d295468791ac42e1688e4d49269482a04ce0c29056867c97e99abf734
 
 ARG ICEBERG_VERSION=1.12.0
 ARG SPARK_SCALA=4.1_2.13
+# The checksums Maven Central publishes for these two jars; they change with the versions above.
+ARG ICEBERG_SPARK_SHA256=3123c3798af642dd537230923548e013ef41cc28b6626e5225808cf5670a0f82
+ARG ICEBERG_AWS_SHA256=dd7e49ffa4ac9b215bed846581991259e3aec9bb2fa08d6cec029c46cd66d957
 ENV PLATFORM_VENV=/opt/platform-venv UV_PYTHON_INSTALL_DIR=/opt/uv-python
+# The base image has an older uv of its own first on the path.
+ENV UV=/usr/local/bin/uv
 
 USER root
 RUN microdnf install -y java-21-openjdk-headless && microdnf clean all
-COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 /uv /usr/local/bin/uv
 
 COPY pyproject.toml uv.lock /opt/platform-runtime/
-RUN UV_PROJECT_ENVIRONMENT="$PLATFORM_VENV" uv sync --frozen --no-cache \
-        --project /opt/platform-runtime --python 3.13 \
+RUN UV_PROJECT_ENVIRONMENT="$PLATFORM_VENV" "$UV" sync --frozen --no-cache \
+        --project /opt/platform-runtime --python 3.13.18 \
     && jars="$("$PLATFORM_VENV/bin/python" -c 'import pyspark, pathlib; print(pathlib.Path(pyspark.__file__).parent / "jars")')" \
     && base=https://repo1.maven.org/maven2/org/apache/iceberg \
     && curl -fsSL -o "$jars/iceberg-spark-runtime-${SPARK_SCALA}-${ICEBERG_VERSION}.jar" \
         "$base/iceberg-spark-runtime-${SPARK_SCALA}/${ICEBERG_VERSION}/iceberg-spark-runtime-${SPARK_SCALA}-${ICEBERG_VERSION}.jar" \
     && curl -fsSL -o "$jars/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" \
         "$base/iceberg-aws-bundle/${ICEBERG_VERSION}/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" \
+    && echo "${ICEBERG_SPARK_SHA256}  $jars/iceberg-spark-runtime-${SPARK_SCALA}-${ICEBERG_VERSION}.jar" | sha256sum -c - \
+    && echo "${ICEBERG_AWS_SHA256}  $jars/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" | sha256sum -c - \
     && for tool in dbt datacontract dlt; do ln -s "$PLATFORM_VENV/bin/$tool" "/usr/local/bin/$tool"; done
 
 ENV CATALOG_VENV=/opt/catalog-venv
 COPY catalog/pyproject.toml catalog/uv.lock /opt/catalog-runtime/
-RUN UV_PROJECT_ENVIRONMENT="$CATALOG_VENV" uv sync --frozen --no-cache \
-        --project /opt/catalog-runtime --python 3.11
+RUN UV_PROJECT_ENVIRONMENT="$CATALOG_VENV" "$UV" sync --frozen --no-cache \
+        --project /opt/catalog-runtime --python 3.11.18
 
 # By number: Kubernetes cannot tell from a name that the user is not root.
 USER 1000

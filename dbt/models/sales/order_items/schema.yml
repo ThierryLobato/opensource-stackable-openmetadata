@@ -4,16 +4,25 @@ models:
   - name: order_items__raw_items
     description: "items exactly as landed, one row per record per load."
   - name: order_items__items
-    description: "One row per id, latest load wins."
+    description: "One row per order line the source has, typed, latest load."
     columns:
-      - name: id
+      - name: item_id
         data_tests: [not_null, unique]
   - name: order_items__fct_items
-    description: "Order lines with the menu item they refer to. A Polars model that joins this product's items to the menu product."
+    description: "One row per order line. A table of the data contract."
     columns:
       - name: item_id
         data_tests: [not_null, unique]
       - name: order_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('orders__fct_orders')
+                field: order_id
+      - name: store_id
+        data_tests: [not_null]
+      - name: order_date
         data_tests: [not_null]
       - name: sku
         data_tests:
@@ -21,13 +30,13 @@ models:
           # Every line sells something that is on the menu.
           - relationships:
               arguments:
-                to: ref('menu__fct_products')
+                to: ref('menu__dim_products')
                 field: sku
       - name: product_name
         data_tests: [not_null]
       - name: product_type
         data_tests: [not_null]
-      - name: price
+      - name: list_price
         data_tests: [not_null]
       - name: _loaded_at
         data_tests: [not_null]

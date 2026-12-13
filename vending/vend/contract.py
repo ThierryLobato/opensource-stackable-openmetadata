@@ -39,6 +39,7 @@ ROW_FILTER = "rowFilter"
 
 class ContractObject(_OdcsModel):
     name: str
+    description: str | None = None
     physical_name: str | None = Field(default=None, alias="physicalName")
     properties: list[ContractProperty] = []
     custom_properties: list[CustomProperty] = Field(default=[], alias="customProperties")
@@ -62,6 +63,15 @@ class ContractServer(_OdcsModel):
     schema_name: str | None = Field(default=None, alias="schema")
 
 
+class ContractDescription(_OdcsModel):
+    purpose: str | None = None
+    limitations: str | None = None
+
+
+# The contract's custom property that holds one query a consumer can start from.
+EXAMPLE_QUERY = "exampleQuery"
+
+
 class Contract(_OdcsModel):
     api_version: str = Field(alias="apiVersion")
     kind: str
@@ -69,8 +79,32 @@ class Contract(_OdcsModel):
     name: str
     status: str | None = None
     domain: str | None = None
+    description: ContractDescription | None = None
+    support: list[dict] = []
+    custom_properties: list[CustomProperty] = Field(default=[], alias="customProperties")
     objects: list[ContractObject] = Field(default=[], alias="schema")
     servers: list[ContractServer] = []
+
+    @property
+    def is_draft(self) -> bool:
+        return self.status == "draft"
+
+    @property
+    def missing_for_consumers(self) -> list[str]:
+        """What a consumer needs to use the product and the contract does not say."""
+        described = self.description or ContractDescription()
+        wanted = {
+            "description.purpose": described.purpose,
+            "description.limitations": described.limitations,
+            "support": self.support,
+            f"customProperties.{EXAMPLE_QUERY}": any(
+                c.property == EXAMPLE_QUERY and c.value for c in self.custom_properties
+            ),
+        }
+        wanted |= {
+            f"a description of {o.table} with its grain": o.description for o in self.objects
+        }
+        return [name for name, present in wanted.items() if not present]
 
     def server(self, name: str) -> ContractServer | None:
         return next((s for s in self.servers if s.server == name), None)

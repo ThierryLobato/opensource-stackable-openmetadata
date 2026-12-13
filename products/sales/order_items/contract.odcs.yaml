@@ -2,15 +2,22 @@ apiVersion: v3.1.0
 kind: DataContract
 id: sales-order_items
 name: order_items
-version: 0.1.0
-status: draft
+version: 1.0.0
+status: active
 domain: sales
 description:
-  purpose: Order lines enriched with the menu item that was sold.
-  usage: Reporting what was sold, per item and per kind of item.
-  limitations: The price is the current menu price, not the price at the time of the order.
+  purpose: Order lines with the menu item that was sold.
+  usage: Reporting what was sold, per item, per kind of item, per store and per day.
+  limitations: Holds the lines of the orders in the orders product, not every line the source has. list_price is the current menu price, not the price at the time of the order. A consumer sees the rows of the stores they hold a group for. The example loads the orders of the first week of 2017, which all belong to one store.
 team:
   name: sales
+support:
+- channel: sales-data
+  tool: email
+  url: mailto:sales-data@example.com
+customProperties:
+- property: exampleQuery
+  value: SELECT product_type, count(*) AS lines FROM lake.sales__gold.order_items__fct_items GROUP BY product_type
 servers:
 - server: trino
   type: trino
@@ -22,51 +29,76 @@ schema:
 - name: order_items__fct_items
   physicalName: order_items__fct_items
   physicalType: table
+  description: One row per order line.
+  customProperties:
+  - property: rowFilter
+    value: store_id
   properties:
   - name: item_id
     classification: internal
+    description: Identifier of the order line.
     logicalType: string
     physicalType: varchar
-    description: Identifier of the order line.
     primaryKey: true
     required: true
     unique: true
   - name: order_id
     classification: internal
+    description: Order the line belongs to.
     logicalType: string
     physicalType: varchar
-    description: Order the line belongs to.
+    required: true
+  - name: store_id
+    classification: internal
+    description: Store that took the order.
+    logicalType: string
+    physicalType: varchar
+    required: true
+  - name: order_date
+    classification: internal
+    description: Calendar date the order was placed, in UTC.
+    logicalType: date
+    physicalType: date
     required: true
   - name: sku
     classification: internal
+    description: Stock keeping unit that was sold.
     logicalType: string
     physicalType: varchar
-    description: Stock keeping unit that was sold.
     required: true
   - name: product_name
     classification: internal
+    description: Name of the item, from the menu product.
     logicalType: string
     physicalType: varchar
-    description: Name of the item, from the menu product.
     required: true
   - name: product_type
     classification: internal
+    description: Kind of item, from the menu product.
     logicalType: string
     physicalType: varchar
-    description: Kind of item, from the menu product.
     required: true
-  - name: price
+  - name: list_price
     classification: internal
+    description: Current menu price in dollars, from the menu product.
     logicalType: number
     physicalType: decimal(18,2)
-    description: Price in dollars, from the menu product.
     required: true
   - name: _loaded_at
     classification: internal
     description: Moment the load this row came with started, in UTC.
     logicalType: timestamp
+    physicalType: timestamp(6)
     required: true
   quality:
   - type: library
     metric: rowCount
     mustBeGreaterThan: 0
+  - type: sql
+    description: The newest load is less than two days old
+    query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM order_items__fct_items
+    mustBeLessThan: 48
+  - type: sql
+    description: The lines of an order add up to its subtotal
+    query: SELECT count(*) FROM (SELECT o.order_id FROM orders__fct_orders AS o INNER JOIN order_items__fct_items AS i ON i.order_id = o.order_id GROUP BY o.order_id, o.subtotal HAVING sum(i.list_price) <> o.subtotal)
+    mustBe: 0

@@ -4,8 +4,8 @@ import identity
 import streamlit as st
 import trino
 
-ORDERS = "lake.sales__gold.orders__fct_orders"
-CUSTOMERS = "lake.sales__gold.customers__fct_customers"
+REVENUE = "lake.sales__gold.orders__fct_revenue_per_day"
+CUSTOMERS = "lake.sales__gold.customers__dim_customers"
 
 st.set_page_config(page_title="Sales overview")
 token = identity.access_token()
@@ -16,33 +16,51 @@ st.caption(f"Signed in as {person}. Every figure is what Trino lets {person} rea
 st.button("Log out", on_click=identity.logout)
 
 try:
+    # Revenue is defined in the orders contract; this only adds up the stores the person sees.
     per_day = identity.query(
         token,
         f"""
-        SELECT order_date, count(*) AS orders, CAST(sum(order_total) AS double) AS revenue
-        FROM {ORDERS}
+        SELECT
+            order_date,
+            sum(order_count) AS orders,
+            CAST(sum(net_revenue) AS double) AS net_revenue,
+            CAST(sum(gross_revenue) AS double) AS gross_revenue
+        FROM {REVENUE}
         GROUP BY order_date
         ORDER BY order_date
         """,
     )
+    covered = identity.query(
+        token,
+        f"""
+        SELECT count(DISTINCT store_id) AS stores, min(order_date) AS first, max(order_date) AS last
+        FROM {REVENUE}
+        """,
+    ).iloc[0]
     customers = identity.query(
-        token, f"SELECT count(*) AS customers, count(name) AS named FROM {CUSTOMERS}"
+        token, f"SELECT count(*) AS customers, count(customer_name) AS named FROM {CUSTOMERS}"
     ).iloc[0]
 except trino.exceptions.TrinoUserError as error:
     st.error(f"Trino refused the query for {person}: {error.message}")
     st.stop()
 
-orders, revenue = int(per_day["orders"].sum()), float(per_day["revenue"].sum())
-left, middle, right = st.columns(3)
-left.metric("Orders", f"{orders:,}")
-middle.metric("Revenue", f"${revenue:,.2f}")
-right.metric("Customers", f"{int(customers['customers']):,}")
+orders, net, gross, customers_seen = st.columns(4)
+orders.metric("Orders", f"{int(per_day['orders'].sum()):,}")
+net.metric("Net revenue", f"${float(per_day['net_revenue'].sum()):,.2f}")
+gross.metric("Gross revenue", f"${float(per_day['gross_revenue'].sum()):,.2f}")
+customers_seen.metric("Customers", f"{int(customers['customers']):,}")
 
 if per_day.empty:
     st.info("No orders are visible to you: you hold no group for any store.")
 else:
-    st.subheader("Revenue per day")
-    st.line_chart(per_day, x="order_date", y="revenue", x_label="Order date", y_label="Revenue")
+    st.caption(
+        f"Covers {int(covered['stores'])} store(s), {covered['first']} to {covered['last']}. "
+        "Net revenue is before tax, gross revenue is what was charged."
+    )
+    st.subheader("Gross revenue per day")
+    st.line_chart(
+        per_day, x="order_date", y="gross_revenue", x_label="Order date", y_label="Gross revenue"
+    )
 
 if customers["named"] == 0 and customers["customers"] > 0:
     st.info("Customer names are masked for you: the contract classifies them as confidential.")

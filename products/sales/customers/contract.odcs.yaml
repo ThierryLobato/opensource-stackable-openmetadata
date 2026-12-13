@@ -2,44 +2,60 @@ apiVersion: v3.1.0
 kind: DataContract
 id: sales-customers
 name: customers
-version: 0.1.0
-status: draft
+version: 1.0.0
+status: active
 domain: sales
 description:
-  purpose: Every customer of the webshop, one row per customer.
+  purpose: Every customer of the webshop.
   usage: Joining orders to the customer who placed them.
-  limitations: Holds a personal name; consumers outside the group domain-sales-confidential see it masked.
+  limitations: Holds a personal name, classified confidential. A column classified confidential or restricted reads as NULL for a consumer who is not in the group for that classification. The example loads the source's sample data.
 team:
   name: sales
+support:
+- channel: sales-data
+  tool: email
+  url: mailto:sales-data@example.com
+customProperties:
+- property: exampleQuery
+  value: SELECT customer_id, customer_name FROM lake.sales__gold.customers__dim_customers
 servers:
-  - server: trino
-    type: trino
-    host: trino
-    port: 8443
-    catalog: lake
-    schema: sales__gold
+- server: trino
+  type: trino
+  host: trino
+  port: 8443
+  catalog: lake
+  schema: sales__gold
 schema:
-  - name: customers__fct_customers
-    physicalName: customers__fct_customers
-    physicalType: table
-    properties:
-      - name: id
-        classification: internal
-        description: Identifier of the customer.
-        logicalType: string
-        primaryKey: true
-        required: true
-        unique: true
-      - name: name
-        classification: confidential
-        logicalType: string
-        description: Full name of the customer. Masked for consumers outside the group domain-sales-confidential.
-      - name: _loaded_at
-        classification: internal
-        description: Moment the load this row came with started, in UTC.
-        logicalType: timestamp
-        required: true
-    quality:
-      - type: library
-        metric: rowCount
-        mustBeGreaterThan: 0
+- name: customers__dim_customers
+  physicalName: customers__dim_customers
+  physicalType: table
+  description: One row per customer.
+  properties:
+  - name: customer_id
+    classification: internal
+    description: Identifier of the customer.
+    logicalType: string
+    physicalType: varchar
+    primaryKey: true
+    required: true
+    unique: true
+  - name: customer_name
+    classification: confidential
+    description: Full name of the customer.
+    logicalType: string
+    physicalType: varchar
+    required: true
+  - name: _loaded_at
+    classification: internal
+    description: Moment the load this row came with started, in UTC.
+    logicalType: timestamp
+    physicalType: timestamp(6)
+    required: true
+  quality:
+  - type: library
+    metric: rowCount
+    mustBeGreaterThan: 0
+  - type: sql
+    description: The newest load is less than two days old
+    query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM customers__dim_customers
+    mustBeLessThan: 48

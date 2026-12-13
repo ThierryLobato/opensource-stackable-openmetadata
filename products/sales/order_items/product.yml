@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=../../product.schema.json
+apiVersion: v1
 contract: contract.odcs.yaml
 engine: duckdb
 source:
@@ -7,6 +8,4 @@ source:
   resources:
     - items
   params:
-    start_date: "2017-01-01"
-    end_date: "2017-01-08"
     page_size: "100"

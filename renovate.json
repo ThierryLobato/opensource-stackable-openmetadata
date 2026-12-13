@@ -1,0 +1,32 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", "docker:pinDigests"],
+  "schedule": ["before 6am on monday"],
+  "lockFileMaintenance": {"enabled": true},
+  "kubernetes": {"managerFilePatterns": ["/^deploy/stackable/.+\\.yaml$/"]},
+  "packageRules": [
+    {
+      "description": "Only the images this repository builds are pinned on digest; the rest follow their tag.",
+      "matchManagers": ["docker-compose", "kubernetes"],
+      "pinDigests": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Stackable release the cluster script installs.",
+      "managerFilePatterns": ["/^scripts/stackable\\.py$/"],
+      "matchStrings": ["STACKABLE = \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "stackabletech/airflow-operator",
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "The uv that CI installs; the images take theirs from the uv image.",
+      "managerFilePatterns": ["/^\\.github/workflows/.+\\.yml$/"],
+      "matchStrings": ["version: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"\\n\\s+enable-cache"],
+      "depNameTemplate": "astral-sh/uv",
+      "datasourceTemplate": "github-releases"
+    }
+  ]
+}

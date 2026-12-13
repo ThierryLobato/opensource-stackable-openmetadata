@@ -10,7 +10,7 @@ SOURCE = {"type": "rest_api", "base_url": "https://example.test", "resources": [
 
 
 def test_defaults() -> None:
-    spec = ProductSpec.model_validate({"source": SOURCE})
+    spec = ProductSpec.model_validate({"apiVersion": "v1", "source": SOURCE})
     assert spec.engine is Engine.DUCKDB
     assert spec.schedule is None
     assert spec.contract == "contract.odcs.yaml"
@@ -21,7 +21,8 @@ def test_defaults() -> None:
     ["0 6 * * *", "@daily", "*/15 8-18 * * mon-fri", "0 0 1,15 jan-jun 0", "5 4 * * 7"],
 )
 def test_schedule_accepted(schedule: str) -> None:
-    assert ProductSpec.model_validate({"source": SOURCE, "schedule": schedule}).schedule == schedule
+    spec = ProductSpec.model_validate({"apiVersion": "v1", "source": SOURCE, "schedule": schedule})
+    assert spec.schedule == schedule
 
 
 @pytest.mark.parametrize(
@@ -55,7 +56,7 @@ def test_schedule_accepted(schedule: str) -> None:
 )
 def test_invalid_spec_rejected(override: dict) -> None:
     with pytest.raises(ValidationError):
-        ProductSpec.model_validate({"source": SOURCE, **override})
+        ProductSpec.model_validate({"apiVersion": "v1", "source": SOURCE, **override})
 
 
 def test_load_product_derives_identity_from_path(product_dir: Path) -> None:
@@ -74,3 +75,10 @@ def test_product_directories_finds_only_products(repo: Path, product_dir: Path) 
 def test_committed_json_schema_is_current() -> None:
     committed = Path(__file__).parents[2] / "products" / "product.schema.json"
     assert yaml.safe_load(committed.read_text()) == ProductSpec.model_json_schema()
+
+
+def test_product_file_states_its_format_version() -> None:
+    with pytest.raises(ValidationError):
+        ProductSpec.model_validate({"source": SOURCE})
+    with pytest.raises(ValidationError):
+        ProductSpec.model_validate({"apiVersion": "v2", "source": SOURCE})

@@ -4,26 +4,34 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Nothing here changes for weeks at a time, while the images and packages it pulls do.
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a pull request replaces the run; every commit on main is checked.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
     name: Lint, tests and product definitions (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.14"
           enable-cache: true
       - run: uv sync --frozen
       - name: Lint (ruff, sqlfluff, lockfiles)
@@ -43,10 +51,14 @@ jobs:
   contracts:
     name: Contracts
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.14"
           enable-cache: true
       - run: uv sync --frozen
       - name: Product definitions with contract lint
@@ -55,9 +67,55 @@ jobs:
   policy:
     name: Access rules
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Tests of the Trino access rules
         run: >
           docker run --rm -v "$PWD/platform/opa:/policies:ro"
           openpolicyagent/opa:1.20.2 test /policies
+
+  images:
+    name: Images, dbt project and DAGs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.14"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: The compose file is valid with a generated .env
+        run: |
+          uv run poe env
+          docker compose --profile '*' config --quiet
+      - name: Build the images
+        run: |
+          docker compose --profile '*' build
+          docker build -f platform/airflow/Dockerfile.stackable -t airflow-stackable:ci platform/airflow
+      - name: dbt parses the project on every engine
+        run: |
+          for target in duckdb trino spark; do
+            docker compose run --rm --no-deps -T airflow-dag-processor \
+              bash -c "dbt parse --target $target --target-path /tmp/parse-$target"
+          done
+      - name: Every product becomes a DAG
+        run: |
+          docker compose run --rm --no-deps -T airflow-dag-processor python - <<'PY'
+          from pathlib import Path
+
+          from airflow.dag_processing.dagbag import DagBag
+
+          bag = DagBag()
+          assert not bag.import_errors, bag.import_errors
+          products = {
+            f"{path.parent.parent.name}__{path.parent.name}"
+            for path in Path("/opt/platform/products").glob("*/*/product.yml")
+          }
+          assert products and products <= set(bag.dags), products - set(bag.dags)
+          PY

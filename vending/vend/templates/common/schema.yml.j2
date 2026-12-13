@@ -9,7 +9,7 @@ models:
     columns:
       - name: [[ keys[resource] ]]
         data_tests: [not_null, unique]
-  - name: [[ product ]]__fct_[[ resource ]]
+  - name: [[ product ]]__[[ kind ]]_[[ resource ]]
     description: "The table the data contract describes."
     columns:
       - name: [[ keys[resource] ]]

@@ -118,6 +118,10 @@ class RestApiSource(BaseModel):
 class ProductSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    api_version: Literal["v1"] = Field(
+        alias="apiVersion",
+        description="Version of this file's format, so a later format can be told apart.",
+    )
     contract: str = Field(
         default="contract.odcs.yaml",
         description="Path of the ODCS data contract, relative to this file.",

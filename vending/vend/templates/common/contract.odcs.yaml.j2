@@ -18,9 +18,10 @@ servers:
     schema: [[ gold_schema ]]
 schema:
 [%- for resource in resources %]
-  - name: [[ product ]]__fct_[[ resource ]]
-    physicalName: [[ product ]]__fct_[[ resource ]]
+  - name: [[ product ]]__[[ kind ]]_[[ resource ]]
+    physicalName: [[ product ]]__[[ kind ]]_[[ resource ]]
     physicalType: table
+    description: One row per [[ keys[resource] ]].
     properties:
       - name: [[ keys[resource] ]]
         classification: internal
@@ -39,6 +40,6 @@ schema:
         mustBeGreaterThan: 0
       - type: sql
         description: The newest load is less than two days old
-        query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM [[ product ]]__fct_[[ resource ]]
+        query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM [[ product ]]__[[ kind ]]_[[ resource ]]
         mustBeLessThan: 48
 [%- endfor %]

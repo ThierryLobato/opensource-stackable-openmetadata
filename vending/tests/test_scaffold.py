@@ -121,3 +121,13 @@ def test_key_for_unknown_resource_rejected(
 ) -> None:
     with pytest.raises(ValueError, match="not loaded"):
         scaffold.plan(replace(request_orders, keys={"menu": "sku"}), tmp_path)
+
+
+def test_kind_names_the_gold_table(
+    tmp_path: Path, request_orders: scaffold.ScaffoldRequest
+) -> None:
+    request = replace(request_orders, kind=scaffold.Kind.DIM)
+    files = {path.name: text for path, text in scaffold.plan(request, tmp_path).items()}
+    assert "orders__dim_orders.sql" in files
+    assert "physicalName: orders__dim_orders" in files["contract.odcs.yaml"]
+    assert "- name: orders__dim_orders" in files["schema.yml"]

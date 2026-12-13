@@ -1,6 +1,7 @@
 """Generate the files of a new data product."""
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 
 from jinja2 import ChoiceLoader, Environment, PackageLoader, StrictUndefined
@@ -12,6 +13,13 @@ from vend.product import PRODUCT_FILE, Engine
 # Trino and Spark share templates written in the SQL both accept; only the lint dialect differs.
 TEMPLATE_DIR = {Engine.DUCKDB: "duckdb", Engine.TRINO: "ansi", Engine.SPARK: "ansi"}
 SQLFLUFF_DIALECT = {Engine.DUCKDB: "duckdb", Engine.TRINO: "trino", Engine.SPARK: "sparksql"}
+
+
+class Kind(StrEnum):
+    """What a gold table holds: things that happened, or the things they happened to."""
+
+    FCT = "fct"
+    DIM = "dim"
 
 
 @dataclass(frozen=True)
@@ -26,6 +34,7 @@ class ScaffoldRequest:
     polars: bool = False
     # Resources whose identifying column is not `key`.
     keys: dict[str, str] = field(default_factory=dict)
+    kind: Kind = Kind.FCT
 
 
 def _environment(engine: Engine) -> Environment:
@@ -65,6 +74,7 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
         "base_url": request.base_url,
         "resources": request.resources,
         "keys": keys,
+        "kind": request.kind.value,
         "engine": request.engine.value,
         "params": request.params,
         "dialect": SQLFLUFF_DIALECT[request.engine],
@@ -88,7 +98,7 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
         names = {
             "bronze": naming.model_name(request.product, f"raw_{resource}"),
             "silver": naming.model_name(request.product, resource),
-            "gold": naming.model_name(request.product, f"fct_{resource}"),
+            "gold": naming.model_name(request.product, f"{request.kind.value}_{resource}"),
         }
         for layer, model in names.items():
             suffix = "py" if request.polars and layer == "gold" else "sql"

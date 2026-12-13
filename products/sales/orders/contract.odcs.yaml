@@ -2,101 +2,170 @@ apiVersion: v3.1.0
 kind: DataContract
 id: sales-orders
 name: orders
-version: 1.0.0
+version: 1.1.0
 status: active
 domain: sales
 description:
-  purpose: Order facts from the webshop, one row per order.
-  usage: Revenue and order volume reporting.
-  limitations: Amounts are in the shop currency; refunds are not included. Consumers see the orders of the stores they hold a group for.
+  purpose: The orders of the webshop and the revenue they add up to.
+  usage: 'Revenue and order volume reporting. Revenue is defined here: net is before tax, gross is what was charged.'
+  limitations: Amounts are in dollars; refunds are not included. A consumer sees the rows of the stores they hold a group for. The example loads the orders of the first week of 2017, which all belong to one store.
 team:
   name: sales
-tags: ["tier:gold"]
+support:
+- channel: sales-data
+  tool: email
+  url: mailto:sales-data@example.com
+tags:
+- tier:gold
+customProperties:
+- property: exampleQuery
+  value: SELECT order_date, sum(gross_revenue) AS gross_revenue FROM lake.sales__gold.orders__fct_revenue_per_day GROUP BY order_date
 servers:
-  - server: trino
-    type: trino
-    host: trino
-    port: 8443
-    catalog: lake
-    schema: sales__gold
+- server: trino
+  type: trino
+  host: trino
+  port: 8443
+  catalog: lake
+  schema: sales__gold
 schema:
-  - name: orders__fct_orders
-    physicalName: orders__fct_orders
-    physicalType: table
-    description: Order facts.
-    customProperties:
-      - property: rowFilter
-        value: store_id
-    properties:
-      - name: order_id
-        classification: internal
-        description: Identifier of the order.
-        logicalType: string
-        physicalType: varchar
-        primaryKey: true
-        required: true
-        unique: true
-      - name: customer_id
-        classification: internal
-        description: Identifier of the customer who placed the order.
-        logicalType: string
-        physicalType: varchar
-        required: true
-      - name: store_id
-        classification: internal
-        description: Identifier of the store that took the order.
-        logicalType: string
-        physicalType: varchar
-        required: true
-      - name: ordered_at
-        classification: internal
-        description: Moment the order was placed, in UTC.
-        logicalType: timestamp
-        physicalType: timestamp(6)
-        required: true
-      - name: order_date
-        classification: internal
-        description: Calendar date the order was placed.
-        logicalType: date
-        physicalType: date
-        required: true
-      - name: subtotal
-        classification: internal
-        description: Amount before tax.
-        logicalType: number
-        physicalType: decimal(18,2)
-        required: true
-      - name: tax_paid
-        classification: internal
-        description: Tax charged on the order.
-        logicalType: number
-        physicalType: decimal(18,2)
-        required: true
-      - name: order_total
-        classification: internal
-        description: Amount charged including tax.
-        logicalType: number
-        physicalType: decimal(18,2)
-        required: true
-        quality:
-          - type: sql
-            description: order_total equals subtotal plus tax_paid
-            query: SELECT count(*) FROM orders__fct_orders WHERE order_total <> subtotal + tax_paid
-            mustBe: 0
-          - type: sql
-            description: order_total is never negative
-            query: SELECT count(*) FROM orders__fct_orders WHERE order_total < 0
-            mustBe: 0
-      - name: _loaded_at
-        classification: internal
-        description: Moment the load this row came with started, in UTC.
-        logicalType: timestamp
-        required: true
+- name: orders__fct_orders
+  physicalName: orders__fct_orders
+  physicalType: table
+  description: One row per order.
+  customProperties:
+  - property: rowFilter
+    value: store_id
+  properties:
+  - name: order_id
+    classification: internal
+    description: Identifier of the order.
+    logicalType: string
+    physicalType: varchar
+    primaryKey: true
+    required: true
+    unique: true
+  - name: customer_id
+    classification: internal
+    description: Identifier of the customer who placed the order.
+    logicalType: string
+    physicalType: varchar
+    required: true
+  - name: store_id
+    classification: internal
+    description: Identifier of the store that took the order.
+    logicalType: string
+    physicalType: varchar
+    required: true
+  - name: ordered_at
+    classification: internal
+    description: Moment the order was placed, in UTC.
+    logicalType: timestamp
+    physicalType: timestamp(6)
+    required: true
+  - name: order_date
+    classification: internal
+    description: Calendar date the order was placed, in UTC.
+    logicalType: date
+    physicalType: date
+    required: true
+  - name: subtotal
+    classification: internal
+    description: Amount before tax.
+    logicalType: number
+    physicalType: decimal(18,2)
+    required: true
+  - name: tax_paid
+    classification: internal
+    description: Tax charged on the order.
+    logicalType: number
+    physicalType: decimal(18,2)
+    required: true
+  - name: order_total
+    classification: internal
+    description: Amount charged including tax.
+    logicalType: number
+    physicalType: decimal(18,2)
+    required: true
     quality:
-      - type: library
-        metric: rowCount
-        mustBeGreaterThan: 0
-      - type: sql
-        description: The newest load is less than two days old
-        query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM orders__fct_orders
-        mustBeLessThan: 48
+    - type: sql
+      description: order_total equals subtotal plus tax_paid
+      query: SELECT count(*) FROM orders__fct_orders WHERE order_total <> subtotal + tax_paid
+      mustBe: 0
+    - type: sql
+      description: order_total is never negative
+      query: SELECT count(*) FROM orders__fct_orders WHERE order_total < 0
+      mustBe: 0
+  - name: _loaded_at
+    classification: internal
+    description: Moment the load this row came with started, in UTC.
+    logicalType: timestamp
+    physicalType: timestamp(6)
+    required: true
+  quality:
+  - type: library
+    metric: rowCount
+    mustBeGreaterThan: 0
+  - type: sql
+    description: The newest load is less than two days old
+    query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM orders__fct_orders
+    mustBeLessThan: 48
+- name: orders__fct_revenue_per_day
+  physicalName: orders__fct_revenue_per_day
+  physicalType: table
+  description: One row per store per day on which it took an order.
+  customProperties:
+  - property: rowFilter
+    value: store_id
+  properties:
+  - name: order_date
+    classification: internal
+    description: Calendar date, in UTC.
+    logicalType: date
+    physicalType: date
+    required: true
+  - name: store_id
+    classification: internal
+    description: Identifier of the store.
+    logicalType: string
+    physicalType: varchar
+    required: true
+  - name: order_count
+    classification: internal
+    description: Number of orders the store took that day.
+    logicalType: integer
+    physicalType: bigint
+    required: true
+  - name: net_revenue
+    classification: internal
+    description: 'Sum of the orders'' subtotal: revenue before tax.'
+    logicalType: number
+    physicalType: decimal(18,2)
+    required: true
+  - name: gross_revenue
+    classification: internal
+    description: 'Sum of the orders'' order_total: revenue including tax.'
+    logicalType: number
+    physicalType: decimal(18,2)
+    required: true
+  - name: _loaded_at
+    classification: internal
+    description: Moment the load this row came with started, in UTC.
+    logicalType: timestamp
+    physicalType: timestamp(6)
+    required: true
+  quality:
+  - type: library
+    metric: rowCount
+    mustBeGreaterThan: 0
+  - type: sql
+    description: The newest load is less than two days old
+    query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM orders__fct_revenue_per_day
+    mustBeLessThan: 48
+  - type: sql
+    description: One row per store per day
+    query: SELECT count(*) FROM (SELECT order_date, store_id FROM orders__fct_revenue_per_day GROUP BY order_date, store_id HAVING count(*) > 1)
+    mustBe: 0
+  - type: sql
+    description: Gross revenue adds up to the orders
+    query: SELECT (SELECT sum(gross_revenue) FROM orders__fct_revenue_per_day) - (SELECT sum(order_total) FROM orders__fct_orders)
+    mustBe: 0

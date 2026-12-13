@@ -8,8 +8,8 @@ models:
     columns:
       - name: sku
         data_tests: [not_null, unique]
-  - name: menu__fct_products
-    description: "The table the data contract describes."
+  - name: menu__dim_products
+    description: "One row per stock keeping unit. A table of the data contract."
     columns:
       - name: sku
         data_tests: [not_null, unique]

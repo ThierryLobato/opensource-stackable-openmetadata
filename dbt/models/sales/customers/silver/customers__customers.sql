@@ -1,5 +1,8 @@
--- Replace the star with typed, renamed columns once the source shape is known.
-SELECT * EXCLUDE (_source_file)  -- noqa: AM04
+SELECT
+    CAST(id AS VARCHAR) AS customer_id,
+    CAST(name AS VARCHAR) AS customer_name,
+    _dlt_load_id AS load_id,
+    _loaded_at
 FROM {{ ref('customers__raw_customers') }}
 -- The landing zone keeps every load; silver is the latest one, so a record that is gone
 -- at the source is gone here too.

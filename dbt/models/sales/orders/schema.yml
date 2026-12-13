@@ -9,7 +9,7 @@ models:
       - name: order_id
         data_tests: [not_null, unique]
   - name: orders__fct_orders
-    description: Order facts; the table the data contract describes.
+    description: "One row per order. A table of the data contract."
     columns:
       - name: order_id
         data_tests: [not_null, unique]
@@ -26,6 +26,21 @@ models:
       - name: tax_paid
         data_tests: [not_null]
       - name: order_total
+        data_tests: [not_null]
+      - name: _loaded_at
+        data_tests: [not_null]
+  - name: orders__fct_revenue_per_day
+    description: "One row per store per day on which it took an order. A table of the data contract."
+    columns:
+      - name: order_date
+        data_tests: [not_null]
+      - name: store_id
+        data_tests: [not_null]
+      - name: order_count
+        data_tests: [not_null]
+      - name: net_revenue
+        data_tests: [not_null]
+      - name: gross_revenue
         data_tests: [not_null]
       - name: _loaded_at
         data_tests: [not_null]

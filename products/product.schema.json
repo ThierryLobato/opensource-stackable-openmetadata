@@ -51,6 +51,12 @@
   },
   "additionalProperties": false,
   "properties": {
+    "apiVersion": {
+      "const": "v1",
+      "description": "Version of this file's format, so a later format can be told apart.",
+      "title": "Apiversion",
+      "type": "string"
+    },
     "contract": {
       "default": "contract.odcs.yaml",
       "description": "Path of the ODCS data contract, relative to this file.",
@@ -80,6 +86,7 @@
     }
   },
   "required": [
+    "apiVersion",
     "source"
   ],
   "title": "ProductSpec",

@@ -17,7 +17,7 @@ from vend.product import (
     load_valid_products,
     product_directories,
 )
-from vend.validate import validate_product
+from vend.validate import validate_apps, validate_product
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__)
 
@@ -46,6 +46,10 @@ def new(
     polars: Annotated[
         bool, typer.Option("--polars", help="Make gold a Polars Python model (duckdb only).")
     ] = False,
+    kind: Annotated[
+        scaffold.Kind,
+        typer.Option(help="What gold holds: fct for what happened, dim for what it happened to."),
+    ] = scaffold.Kind.FCT,
     root: Root = Path("."),
 ) -> None:
     """Create the contract, product definition and dbt models of a new product."""
@@ -71,6 +75,7 @@ def new(
         params,
         polars,
         keys,
+        kind,
     )
     try:
         created = scaffold.create(request, root)
@@ -113,6 +118,11 @@ def validate(
             typer.echo(f"      {issue}")
         failed += bool(issues)
     typer.echo(f"{len(directories) - failed} of {len(directories)} products valid")
+    for name, issues in validate_apps(root).items():
+        typer.echo(f"{'FAIL' if issues else 'ok  '}  app {name}")
+        for issue in issues:
+            typer.echo(f"      {issue}")
+        failed += bool(issues)
     raise typer.Exit(1 if failed else 0)
 
 

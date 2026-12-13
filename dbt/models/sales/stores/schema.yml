@@ -8,8 +8,8 @@ models:
     columns:
       - name: id
         data_tests: [not_null, unique]
-  - name: stores__fct_stores
-    description: "The table the data contract describes."
+  - name: stores__dim_stores
+    description: "One row per store. A table of the data contract."
     columns:
       - name: store_id
         data_tests: [not_null, unique]

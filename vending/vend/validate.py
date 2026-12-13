@@ -17,6 +17,10 @@ CONTRACT_SERVER = "trino"
 _LAYER_SCHEMA = re.compile(rf"\b[a-z][a-z0-9_]*{naming.SEPARATOR}(?:{'|'.join(naming.LAYERS)})\b")
 _LANDING_BUCKET = "{{ env_var('LANDING_BUCKET') }}"
 _LANDING_LOCATION = re.compile(r"s3a?://[^'\")\s]+")
+# A YAML anchor or alias as a whole value, as in `- *id001` or `key: &id001`.
+_YAML_REFERENCE = re.compile(r"(?m)(?::|-)\s+[&*][A-Za-z0-9_]+\s*$")
+# A star that stands for columns, as in `SELECT *` or `, landed.*`; not the one in COUNT(*).
+_SELECT_STAR = re.compile(r"(?:\bSELECT\s+(?:DISTINCT\s+)?|,\s*)(?:\w+\.)?\*", re.IGNORECASE)
 
 
 def _format(error: ValidationError) -> list[str]:
@@ -51,6 +55,8 @@ def _contract_issues(product: Product) -> list[str]:
         issues.append(f"contract name '{contract.name}' does not match directory '{product.name}'")
     if not contract.objects:
         issues.append("contract has no schema objects")
+    if not contract.is_draft and contract.missing_for_consumers:
+        issues.append(f"a contract past draft needs {', '.join(contract.missing_for_consumers)}")
     for obj in contract.objects:
         if obj.row_filter and obj.row_filter not in {column.name for column in obj.properties}:
             issues.append(
@@ -74,7 +80,13 @@ def _contract_issues(product: Product) -> list[str]:
         )
     # The contract's quality rules are SQL the platform runs; they stay inside the product's
     # own gold schema. The policy engine refuses anything else, this says so before a run.
-    foreign = sorted(set(_LAYER_SCHEMA.findall(product.contract_path.read_text())) - {gold})
+    text = product.contract_path.read_text()
+    if _YAML_REFERENCE.search(text):
+        issues.append(
+            "contract uses a YAML anchor or alias; OpenMetadata cannot import those, "
+            "write the value out"
+        )
+    foreign = sorted(set(_LAYER_SCHEMA.findall(text)) - {gold})
     if foreign:
         issues.append(
             f"contract mentions {', '.join(foreign)}; it may only refer to its own schema {gold}"
@@ -133,8 +145,8 @@ def _model_issues(product: Product, dbt_dir: Path) -> list[str]:
             issues.append(f"contract table '{obj.table}' has no gold model {obj.table}.sql or .py")
             continue
         sql = model.read_text()
-        if "*" in sql:
-            if product.contract.status != "draft":
+        if _SELECT_STAR.search(sql):
+            if not product.contract.is_draft:
                 issues.append(
                     f"gold model {obj.table}.sql selects *; name the contract's columns, or "
                     "keep the contract's status at draft"
@@ -216,6 +228,24 @@ def _lint_issues(product: Product) -> list[str]:
     if result.returncode == 0:
         return []
     return [f"datacontract lint failed:\n{(result.stdout + result.stderr).strip()}"]
+
+
+def validate_apps(root: Path) -> dict[str, list[str]]:
+    """App to what is wrong with it: an app reads products whose contract is active."""
+    products = {f"{p.domain}/{p.name}": p for p in load_valid_products(root / "products")}
+    found = {}
+    for definition in sorted((root / "apps").glob("*/app.yml")):
+        issues = []
+        for read in (yaml.safe_load(definition.read_text()) or {}).get("reads") or []:
+            if read not in products:
+                issues.append(f"reads {read}, which is not a valid product")
+            elif products[read].contract.status != "active":
+                issues.append(
+                    f"reads {read}, whose contract has status "
+                    f"{products[read].contract.status}; an app builds on active contracts"
+                )
+        found[definition.parent.name] = issues
+    return found
 
 
 def validate_product(

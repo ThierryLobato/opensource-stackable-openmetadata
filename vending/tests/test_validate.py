@@ -7,7 +7,7 @@ import yaml
 
 from vend import scaffold
 from vend.product import Engine
-from vend.validate import validate_product
+from vend.validate import validate_apps, validate_product
 
 
 def issues(repo: Path, product_dir: Path) -> list[str]:
@@ -189,3 +189,40 @@ def test_reading_another_domain_needs_trino(repo: Path) -> None:
     assert any("only a product on Trino" in issue for issue in issues(repo, reader))
     reader = reader_of_orders(repo, "budget", "finance", Engine.TRINO, "orders__fct_orders")
     assert issues(repo, reader) == []
+
+
+def test_count_star_is_not_a_star_select(repo: Path, product_dir: Path) -> None:
+    edit_yaml(product_dir / "contract.odcs.yaml", lambda c: c.update(status="active"))
+    gold = repo / "dbt" / "models" / "sales" / "orders" / "gold" / "orders__fct_orders.sql"
+    gold.write_text(
+        "SELECT id, COUNT(*) AS _loaded_at FROM {{ ref('orders__orders') }} GROUP BY id\n"
+    )
+    assert not any("selects *" in issue for issue in issues(repo, product_dir))
+
+
+def test_contract_past_draft_tells_consumers_what_they_need(repo: Path, product_dir: Path) -> None:
+    edit_yaml(product_dir / "contract.odcs.yaml", lambda c: c.update(status="active"))
+    found = [issue for issue in issues(repo, product_dir) if "past draft needs" in issue]
+    assert len(found) == 1
+    for wanted in ("description.limitations", "support", "customProperties.exampleQuery"):
+        assert wanted in found[0]
+
+
+def test_app_reads_only_active_contracts(repo: Path, product_dir: Path) -> None:
+    app = repo / "apps" / "overview"
+    app.mkdir(parents=True)
+    (app / "app.yml").write_text("reads:\n  - sales/orders\n  - sales/ghosts\n")
+    found = validate_apps(repo)["overview"]
+    assert any("status draft" in issue for issue in found)
+    assert any("sales/ghosts, which is not a valid product" in issue for issue in found)
+    edit_yaml(product_dir / "contract.odcs.yaml", lambda c: c.update(status="active"))
+    assert not any("sales/orders" in issue for issue in validate_apps(repo)["overview"])
+
+
+def test_yaml_alias_in_contract_reported(repo: Path, product_dir: Path) -> None:
+    def repeat_a_column(contract: dict) -> None:
+        columns = contract["schema"][0]["properties"]
+        columns.append(columns[0])
+
+    edit_yaml(product_dir / "contract.odcs.yaml", repeat_a_column)
+    assert any("anchor or alias" in issue for issue in issues(repo, product_dir))

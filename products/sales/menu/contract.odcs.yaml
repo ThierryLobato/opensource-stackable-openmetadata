@@ -2,15 +2,22 @@ apiVersion: v3.1.0
 kind: DataContract
 id: sales-menu
 name: menu
-version: 0.1.0
-status: draft
+version: 1.0.0
+status: active
 domain: sales
 description:
   purpose: Every item on the menu with its price.
   usage: Looking up what a stock keeping unit is and what it costs.
-  limitations: Prices are the current ones, in dollars; price history is not kept.
+  limitations: Prices are the current ones, in dollars; price history is not kept. The example loads the source's sample data.
 team:
   name: sales
+support:
+- channel: sales-data
+  tool: email
+  url: mailto:sales-data@example.com
+customProperties:
+- property: exampleQuery
+  value: SELECT sku, product_name, price FROM lake.sales__gold.menu__dim_products
 servers:
 - server: trino
   type: trino
@@ -19,47 +26,53 @@ servers:
   catalog: lake
   schema: sales__gold
 schema:
-- name: menu__fct_products
-  physicalName: menu__fct_products
+- name: menu__dim_products
+  physicalName: menu__dim_products
   physicalType: table
+  description: One row per stock keeping unit.
   properties:
   - name: sku
     classification: internal
+    description: Stock keeping unit of the menu item.
     logicalType: string
     physicalType: varchar
-    description: Stock keeping unit of the menu item.
     primaryKey: true
     required: true
     unique: true
   - name: product_name
     classification: internal
+    description: Name of the item.
     logicalType: string
     physicalType: varchar
-    description: Name of the item.
     required: true
   - name: product_type
     classification: internal
+    description: Kind of item, such as jaffle or beverage.
     logicalType: string
     physicalType: varchar
-    description: Kind of item, such as jaffle or beverage.
     required: true
   - name: description
     classification: internal
+    description: What the item is.
     logicalType: string
     physicalType: varchar
-    description: What the item is.
   - name: price
     classification: internal
+    description: Price in dollars.
     logicalType: number
     physicalType: decimal(18,2)
-    description: Price in dollars.
     required: true
   - name: _loaded_at
     classification: internal
     description: Moment the load this row came with started, in UTC.
     logicalType: timestamp
+    physicalType: timestamp(6)
     required: true
   quality:
   - type: library
     metric: rowCount
     mustBeGreaterThan: 0
+  - type: sql
+    description: The newest load is less than two days old
+    query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM menu__dim_products
+    mustBeLessThan: 48

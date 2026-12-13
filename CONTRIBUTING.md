@@ -44,10 +44,16 @@ help first.
 - Before you push: `uv run poe lint`, `uv run poe test`, and `uv run poe test-policy` if you
   touched the access rules; it needs Docker but not a running stack. For a product, also
   `uv run poe validate-contracts`, which lints the contract as CI does. CI runs lint and
-  tests on Linux and Windows, and the tests of the access rules.
+  tests on Linux and Windows, the tests of the access rules, and builds the images to parse
+  the dbt project and import the DAGs in them.
 - With the stack up, `uv run poe health` checks every service and what each identity can
   reach.
 - After changing a `pyproject.toml`: `uv run poe lock`.
+- Add a line to `CHANGELOG.md` for anything someone who runs the platform will notice, and
+  start it with **Fresh start** when a running stack needs `uv run poe clean` after it.
+- Versions are kept current by Renovate (`renovate.json`): lockfiles, images, actions and
+  the Stackable release. The checksums of the Iceberg jars in the two Airflow Dockerfiles
+  are not; change them by hand together with `ICEBERG_VERSION`.
 
 ## Rules of the house
 

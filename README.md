@@ -73,8 +73,9 @@ That creates two things:
 
 Options: `--engine trino|spark` builds silver and gold on that engine, `--polars` makes gold
 a Polars Python model, `--key` names the identifying column (`--key products=sku` for one
-resource) and `--param key=value` adds a
-query parameter for the source API.
+resource), `--kind dim` names the gold table `<product>__dim_<resource>` instead of
+`<product>__fct_<resource>` (a fact is something that happened, a dimension is what it
+happened to) and `--param key=value` adds a query parameter for the source API.
 
 The domain and product name come from the directory path and are not repeated in the files.
 Models live under `dbt/models/<domain>/<product>/<layer>/`; there is no folder per engine,
@@ -88,7 +89,8 @@ uv run poe validate
 checks every product: the definition, the contract, the naming rules and that each contract
 table has a gold model. It also holds a product to what its contract says: every column the
 contract calls required or unique has that dbt test on the gold model, and once the
-contract's status is past `draft` the gold model names its columns instead of selecting `*`. Open a pull request; once merged, Airflow shows a DAG named
+contract's status is past `draft` the gold model names its columns instead of selecting `*`.
+An app under `apps/` may read only products whose contract is `active`. Open a pull request; once merged, Airflow shows a DAG named
 `<domain>__<product>` with four tasks:
 
 1. `ingest`: dlt writes Parquet to the landing zone.
@@ -170,11 +172,15 @@ only a product on Trino read another domain. Within a domain there is no differe
 
 | Product | Engine | Shows |
 |---|---|---|
-| `sales/orders` | duckdb | typed models and a full contract |
-| `sales/customers` | duckdb | the unmodified scaffold |
-| `sales/stores` | trino | silver and gold built by Trino |
-| `sales/menu` | spark | silver and gold built by Spark |
-| `sales/order_items` | duckdb + polars | a Polars model that joins its own data to the Spark-built menu |
+| `sales/orders` | duckdb | a fact table with a row filter, and revenue per day defined once, in gold |
+| `sales/customers` | duckdb | a dimension with a confidential column |
+| `sales/stores` | trino | a dimension, silver and gold built by Trino |
+| `sales/menu` | spark | a dimension, silver and gold built by Spark |
+| `sales/order_items` | duckdb + polars | a Polars model that joins its own lines to the orders and to the Spark-built menu |
+
+All five contracts are `active`. A new product starts as `draft`; before its status moves
+on, `vend validate` wants the contract to say what a consumer needs: purpose, limitations,
+the grain of each table, a support channel and one example query.
 
 ### Order between products
 

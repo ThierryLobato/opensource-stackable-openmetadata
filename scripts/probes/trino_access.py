@@ -19,7 +19,7 @@ import requests
 import trino
 
 HOST, PORT, CA = os.environ["TRINO_HOST"], int(os.environ["TRINO_PORT"]), os.environ["TRINO_CA"]
-CUSTOMERS = "lake.sales__gold.customers__fct_customers"
+CUSTOMERS = "lake.sales__gold.customers__dim_customers"
 SILVER = "lake.sales__silver.customers__customers"
 ORDERS = "lake.sales__gold.orders__fct_orders"
 PHILADELPHIA = "4b6c2304-2b9e-41e4-942a-cf11a1819378"
@@ -133,12 +133,12 @@ def main() -> int:
     )
     expect(refused(carol, f"SELECT count(*) FROM {CUSTOMERS}"), "a finance consumer reads sales")
 
-    if not run(sales, "SHOW TABLES FROM lake.sales__gold LIKE 'customers__fct_customers'"):
+    if not run(sales, "SHOW TABLES FROM lake.sales__gold LIKE 'customers__dim_customers'"):
         print("partly checked: run the DAG sales__customers once to check reading and masking")
         print("\n".join(failures))
         return 1 if failures else 0
 
-    counts = "SELECT count(*), count(id), count(name) FROM " + CUSTOMERS
+    counts = "SELECT count(*), count(customer_id), count(customer_name) FROM " + CUSTOMERS
     rows, ids, names = run(sales, counts)[0]
     expect(rows > 0 and names == rows, "the owner does not see the confidential column")
     rows, ids, names = run(anna, counts)[0]
@@ -146,10 +146,6 @@ def main() -> int:
     expect(names == 0, "a consumer without the group sees the confidential column")
     rows, ids, names = run(bob, counts)[0]
     expect(names == rows, "a consumer with the group does not see the confidential column")
-    expect(
-        run(anna, f"SELECT count(_dlt_id) FROM {CUSTOMERS}")[0][0] == 0,
-        "a consumer sees a column that is not in the contract",
-    )
     expect(refused(anna, f"SELECT count(*) FROM {SILVER}"), "a consumer reads silver")
     expect(refused(anna, f"DELETE FROM {CUSTOMERS}"), "a consumer can delete rows")
 
@@ -160,7 +156,7 @@ def main() -> int:
     expect(denied(anna, f"SELECT count(*) FROM {snapshots}"), "a consumer reads a metadata table")
     schema, table = CUSTOMERS.split(".")[1:]
     changes = (
-        "SELECT count(name) FROM "
+        "SELECT count(customer_name) FROM "
         f"TABLE(lake.system.table_changes('{schema}', '{table}', {snapshot}, {snapshot}))"
     )
     expect(denied(anna, changes), "a consumer reads a table's changes, which are not masked")

@@ -269,9 +269,21 @@ Least privilege is a requirement of this project. What holds today, and is check
 - A consumer sees a column only if the contract offers it. Columns the contract classifies
   `confidential` or `restricted` are masked unless the identity provider puts the consumer
   in the group for that classification; columns that are not in the contract are masked too.
+- The two ways around a mask or a row filter are closed. Iceberg's metadata tables, such as
+  `"orders$files"`, are for the owner of the schema only. The functions of the lake
+  catalog are closed to everyone, because `table_changes` returns a table's rows without
+  its masks and filters. A schema counts as a domain's only if its name is exactly
+  `<domain>__<layer>`.
+- A product definition is data, not a template: `vend validate` and the DAG factory refuse
+  template markers in the source address and its parameters, a source address inside the
+  platform's own network, and a contract outside the product's directory. The address is
+  judged by its name, so a public name that resolves to an internal address still passes.
 
 - People log in to Airflow through the identity provider and see and start only the DAGs
   of their own domain.
+- Only an administrator of the identity provider changes a person's e-mail address.
+  OpenMetadata knows people by it, so a person who could change their own could pick
+  someone else's name.
 - A sync repeats every two minutes, so leaving a group in the identity provider ends the
   access in Trino and the catalog without a restart.
 
@@ -291,6 +303,8 @@ What does not hold yet, and why this stack is for local development only:
 - The access sync can read the secret of every client in the realm, is the catalog's
   administrator, and holds the two landing zone identities.
 - Everyone who can log in to OpenMetadata sees the metadata of every domain.
+- On Kubernetes the policy engine answers any pod in the cluster: none can change the
+  rules or the groups, but each can read who is in which group.
 - A row filter or a column mask does not carry over to the products built from a table.
 - Product names are unique across domains, because dbt model names are.
 - Keycloak runs in development mode over plain HTTP. All published ports listen on this

@@ -65,7 +65,7 @@ READERS = {
 }
 WAREHOUSE = os.environ["LAKE_WAREHOUSE"]
 LAYERS = ("bronze", "silver", "gold")
-GROUP = re.compile(r"^domain-(?P<domain>[a-z][a-z0-9_]*)-(?P<role>owner|consumer)$")
+GROUP = re.compile(rf"^domain-(?P<domain>{naming.NAME})-(?P<role>owner|consumer)$")
 # What a role may do in which layer of its own domain.
 GRANTS = {
     "owner": {layer: ("describe", "select", "create", "modify") for layer in LAYERS},

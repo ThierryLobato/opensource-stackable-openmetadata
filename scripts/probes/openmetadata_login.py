@@ -34,12 +34,20 @@ class LocalhostPolicy(http.cookiejar.DefaultCookiePolicy):
         return True
 
 
-def id_token(username: str, password: str) -> str:
-    verifier = secrets.token_urlsafe(48)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=")
-    browser = urllib.request.build_opener(
+def new_browser() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(LocalhostPolicy()))
     )
+
+
+def sign_in(
+    browser: urllib.request.OpenerDirector,
+    username: str,
+    password: str,
+    challenge: str,
+    **extra: str,
+) -> tuple[str, str]:
+    """Log in at the identity provider; return the address and the page that follow."""
     query = urllib.parse.urlencode(
         {
             "client_id": CLIENT,
@@ -47,19 +55,31 @@ def id_token(username: str, password: str) -> str:
             "response_type": "code",
             # The scopes the OpenMetadata page asks for.
             "scope": "openid email profile",
-            "code_challenge": challenge.decode(),
+            "code_challenge": challenge,
             "code_challenge_method": "S256",
+            **extra,
         }
     )
     with browser.open(f"{REALM}/protocol/openid-connect/auth?{query}", timeout=30) as page:
         action = html.unescape(FORM_ACTION.search(page.read().decode())[1])
     form = urllib.parse.urlencode({"username": username, "password": password}).encode()
+    return submit(browser, action, form)
+
+
+def submit(browser: urllib.request.OpenerDirector, action: str, form: bytes) -> tuple[str, str]:
     try:
         with browser.open(action, data=form, timeout=60) as landed:
-            address = landed.geturl()
+            return landed.geturl(), landed.read().decode()
     except urllib.error.HTTPError as error:
         # OpenMetadata serves its page for the callback address with status 404.
-        address = error.geturl()
+        return error.geturl(), ""
+
+
+def id_token(username: str, password: str) -> str:
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=")
+    browser = new_browser()
+    address, _ = sign_in(browser, username, password, challenge.decode())
     code = urllib.parse.parse_qs(urllib.parse.urlparse(address).query).get("code")
     if not code:
         raise RuntimeError(f"{username} was not sent back to OpenMetadata with a code")
@@ -98,6 +118,7 @@ def profile(username: str, password: str) -> dict:
     return {
         "user": username,
         "status": status,
+        "seen_as": user.get("name"),
         "admin": user.get("isAdmin", False),
         "teams": sorted(team["name"] for team in user.get("teams", [])),
     }

@@ -6,6 +6,7 @@ Needs kind, kubectl and stackablectl, and a cluster made with deploy/stackable/k
 Secrets go from .env into Kubernetes Secrets; they are never written into a manifest.
 """
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -45,33 +46,34 @@ def apply_generated(*create: str) -> None:
     kubectl("apply", "-f", "-", stdin=kubectl("create", *create, "--dry-run=client", "-o", "yaml"))
 
 
+def apply_secret(name: str, values: dict[str, str]) -> None:
+    """Create or update a Secret through standard input, so no value is on a command line."""
+    secret = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": name, "namespace": NAMESPACE},
+        "stringData": values,
+    }
+    kubectl("apply", "-f", "-", stdin=json.dumps(secret))
+
+
 def main() -> None:
     env = env_file()
     subprocess.run(["kubectl", "create", "namespace", NAMESPACE], capture_output=True, check=False)
-    apply_generated("secret", "generic", "platform-env", f"--from-env-file={ROOT / '.env'}")
-    apply_generated(
-        "secret",
-        "generic",
-        "trino-catalog-client",
-        "--from-literal=clientId=trino",
-        f"--from-literal=clientSecret={env['OIDC_TRINO_SECRET']}",
+    apply_secret("platform-env", env)
+    apply_secret(
+        "trino-catalog-client", {"clientId": "trino", "clientSecret": env["OIDC_TRINO_SECRET"]}
     )
-    apply_generated(
-        "secret",
-        "generic",
-        "airflow-db",
-        "--from-literal=username=airflow",
-        f"--from-literal=password={env['AIRFLOW_DB_PASSWORD']}",
-    )
-    apply_generated(
-        "secret",
-        "generic",
+    apply_secret("airflow-db", {"username": "airflow", "password": env["AIRFLOW_DB_PASSWORD"]})
+    apply_secret(
         "airflow-admin",
-        f"--from-literal=adminUser.username={env['AIRFLOW_ADMIN_USER']}",
-        "--from-literal=adminUser.firstname=Platform",
-        "--from-literal=adminUser.lastname=Admin",
-        "--from-literal=adminUser.email=admin@example.com",
-        f"--from-literal=adminUser.password={env['AIRFLOW_ADMIN_PASSWORD']}",
+        {
+            "adminUser.username": env["AIRFLOW_ADMIN_USER"],
+            "adminUser.firstname": "Platform",
+            "adminUser.lastname": "Admin",
+            "adminUser.email": "admin@example.com",
+            "adminUser.password": env["AIRFLOW_ADMIN_PASSWORD"],
+        },
     )
     apply_generated("configmap", "trino-policy", f"--from-file={ROOT / 'platform/opa/trino.rego'}")
     kubectl("label", "--overwrite", "configmap", "trino-policy", "opa.stackable.tech/bundle=true")

@@ -198,15 +198,10 @@ def airflow_follows_domains(env: dict[str, str]) -> bool:
     )
 
 
-def catalog_login_follows_idp(env: dict[str, str]) -> bool:
-    """Log in to OpenMetadata as the example people; only the administrator may manage."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts" / "probes" / "openmetadata_login.py"),
-            "dave",
-            "anna",
-        ],
+def as_a_browser(env: dict[str, str], script: str, *people: str) -> subprocess.CompletedProcess:
+    """Run a probe that logs in the way a browser on this machine does."""
+    return subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "probes" / script), *people],
         capture_output=True,
         text=True,
         check=False,
@@ -219,6 +214,19 @@ def catalog_login_follows_idp(env: dict[str, str]) -> bool:
             ),
         },
     )
+
+
+def nobody_picks_their_own_name(env: dict[str, str]) -> bool:
+    """A person cannot change the address OpenMetadata may know them by."""
+    result = as_a_browser(env, "openmetadata_takeover.py", "anna")
+    if result.returncode != 0:
+        print((result.stdout.strip() or result.stderr.strip())[-300:])
+    return result.returncode == 0
+
+
+def catalog_login_follows_idp(env: dict[str, str]) -> bool:
+    """Log in to OpenMetadata as the example people; only the administrator may manage."""
+    result = as_a_browser(env, "openmetadata_login.py", "dave", "anna")
     if result.returncode != 0:
         print(result.stderr.strip()[-300:])
         return False
@@ -286,6 +294,12 @@ def main() -> int:
             (
                 "least privilege: openmetadata logs people in through the identity provider",
                 lambda: catalog_login_follows_idp(env),
+            )
+        )
+        checks.append(
+            (
+                "least privilege: nobody becomes someone else in openmetadata",
+                lambda: nobody_picks_their_own_name(env),
             )
         )
 

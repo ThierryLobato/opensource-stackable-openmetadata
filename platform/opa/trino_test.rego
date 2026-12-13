@@ -99,7 +99,6 @@ test_tester_reads_no_other_layer_or_domain if {
 
 test_tester_cannot_write if not allowed(table("service-account-svc-sales-test", "InsertIntoTable", "sales__gold"))
 
-
 customer_column(name) := {"column": {"catalogName": "lake", "schemaName": "sales__gold", "tableName": "customers", "columnName": name}}
 
 test_batched_masks_match_single_masks if {
@@ -129,4 +128,84 @@ test_batched_column_filter_answers_per_column if {
 	}
 	found := trino.batch with input as request with data.platform as platform
 	found == {0, 1, 2}
+}
+
+function(user, catalog_name, name) := {
+	"context": {"identity": {"user": user}},
+	"action": {"operation": "ExecuteFunction", "resource": {"function": {"catalogName": catalog_name, "schemaName": "system", "functionName": name}}},
+}
+
+test_built_in_functions_are_open if {
+	allowed(function("anna", "system", "lower"))
+	allowed({"context": {"identity": {"user": "anna"}}, "action": {"operation": "ExecuteFunction", "resource": {"function": {"functionName": "lower"}}}})
+}
+
+test_functions_of_the_lake_are_closed_to_everyone if {
+	not allowed(function("anna", "lake", "table_changes"))
+	not allowed(function("service-account-svc-sales", "lake", "table_changes"))
+}
+
+named(user, operation, schema, name) := object.union(table(user, operation, schema), {"action": {"resource": {"table": {"tableName": name}}}})
+
+test_metadata_tables_are_for_the_owner_only if {
+	allowed(named("service-account-svc-sales", "SelectFromColumns", "sales__gold", "orders$files"))
+	not allowed(named("anna", "SelectFromColumns", "sales__gold", "orders$files"))
+	not allowed(named("bob", "SelectFromColumns", "sales__gold", "orders$partitions"))
+	not allowed(named("service-account-svc-sales-test", "SelectFromColumns", "sales__gold", "orders$snapshots"))
+}
+
+test_schema_must_be_exactly_domain_and_layer if {
+	not allowed(table("anna", "SelectFromColumns", "sales__gold__extra"))
+	not allowed(table("service-account-svc-sales", "CreateTable", "sales__gold__extra"))
+	not allowed(table("service-account-svc-sales", "CreateTable", "sales__platinum"))
+	not allowed(table("service-account-svc-sales", "CreateTable", "sales"))
+	masked(object.union(column("service-account-svc-sales", "name"), {"action": {"resource": {"column": {"schemaName": "sales__gold__extra"}}}}))
+}
+
+test_information_schema_is_readable_but_lists_only_what_one_may_describe if {
+	allowed(table("carol", "SelectFromColumns", "information_schema"))
+	not allowed(table("carol", "FilterTables", "sales__gold"))
+	allowed(table("anna", "FilterTables", "sales__gold"))
+	not allowed(table("anna", "FilterTables", "sales__silver"))
+}
+
+system_table(user, operation, schema) := object.union(table(user, operation, schema), {"action": {"resource": {"table": {"catalogName": "system"}}}})
+
+test_system_catalog_opens_only_its_descriptive_schemas if {
+	allowed(system_table("anna", "SelectFromColumns", "metadata"))
+	allowed(system_table("anna", "SelectFromColumns", "jdbc"))
+	not allowed(system_table("anna", "SelectFromColumns", "runtime"))
+	not allowed(system_table("mallory", "SelectFromColumns", "metadata"))
+}
+
+test_view_needs_ownership_of_its_schema if {
+	allowed(table("service-account-svc-sales", "CreateViewWithSelectFromColumns", "sales__gold"))
+	not allowed(table("service-account-svc-sales", "CreateViewWithSelectFromColumns", "finance__gold"))
+	not allowed(table("anna", "CreateView", "sales__gold"))
+}
+
+renamed(user, target) := object.union(table(user, "RenameTable", "sales__gold"), {"action": {"targetResource": {"table": {"catalogName": "lake", "schemaName": target, "tableName": "customers"}}}})
+
+test_table_cannot_be_renamed_into_another_domain if {
+	allowed(renamed("service-account-svc-sales", "sales__silver"))
+	not allowed(renamed("service-account-svc-sales", "finance__gold"))
+}
+
+test_user_without_a_domain_group_reads_nothing if {
+	nobody := {"groups": {"gina": ["some-other-group"]}}
+	not trino.allow with input as table("gina", "SelectFromColumns", "sales__gold") with data.platform as object.union(platform, nobody)
+	not trino.allow with input as table("gina", "FilterTables", "sales__gold") with data.platform as object.union(platform, nobody)
+}
+
+unnamed_operations := {"CreateSchema", "DropSchema", "ImpersonateUser", "ExecuteProcedure", "CreateCatalog", "SetSchemaAuthorization", "GrantTablePrivilege", "WriteSystemInformation", "ReadSystemInformation", "KillQueryOwnedBy"}
+
+by_owner(operation) := {
+	"context": {"identity": {"user": "service-account-svc-sales"}},
+	"action": {"operation": operation, "resource": {"schema": {"catalogName": "lake", "schemaName": "sales__gold"}, "catalog": {"name": "lake"}, "user": {"user": "anna"}}},
+}
+
+test_operations_nobody_named_are_refused if {
+	every operation in unnamed_operations {
+		not allowed(by_owner(operation))
+	}
 }

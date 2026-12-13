@@ -1,8 +1,10 @@
 """product.yml: how the platform builds a data product."""
 
+import ipaddress
+import urllib.parse
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 import yaml
@@ -12,6 +14,22 @@ from vend import naming
 from vend.contract import Contract, load_contract
 
 PRODUCT_FILE = "product.yml"
+# Names that only mean something inside the platform's own network.
+_INTERNAL_SUFFIXES = (".localhost", ".local", ".internal", ".svc", ".cluster.local")
+
+
+def _no_template(value: str) -> str:
+    """Airflow renders task commands as templates; a definition must not be one."""
+    if any(mark in value for mark in ("{{", "{%", "{#")):
+        raise ValueError("must not contain template markers such as '{{'")
+    return value
+
+
+def _is_internal(host: str) -> bool:
+    try:
+        return not ipaddress.ip_address(host.strip("[]")).is_global
+    except ValueError:
+        return "." not in host or host == "localhost" or host.endswith(_INTERNAL_SUFFIXES)
 
 
 class Engine(StrEnum):
@@ -29,6 +47,24 @@ class RestApiSource(BaseModel):
     base_url: str = Field(pattern=r"^https?://")
     resources: list[str] = Field(min_length=1)
     params: dict[str, str] = {}
+
+    @field_validator("base_url")
+    @classmethod
+    def _public_address(cls, base_url: str) -> str:
+        host = urllib.parse.urlsplit(_no_template(base_url)).hostname or ""
+        if _is_internal(host.lower()):
+            raise ValueError(
+                f"'{host}' is an address inside the platform's own network; a source is "
+                "an address on the internet"
+            )
+        return base_url
+
+    @field_validator("params")
+    @classmethod
+    def _plain_params(cls, params: dict[str, str]) -> dict[str, str]:
+        for text in (*params, *params.values()):
+            _no_template(text)
+        return params
 
     @field_validator("resources")
     @classmethod
@@ -58,6 +94,14 @@ class ProductSpec(BaseModel):
         ),
     )
     source: RestApiSource
+
+    @field_validator("contract")
+    @classmethod
+    def _contract_beside_the_product(cls, contract: str) -> str:
+        path = PurePosixPath(contract.replace("\\", "/"))
+        if path.is_absolute() or ".." in path.parts or ":" in contract:
+            raise ValueError("the contract is a file inside the product's own directory")
+        return contract
 
     @field_validator("schedule")
     @classmethod

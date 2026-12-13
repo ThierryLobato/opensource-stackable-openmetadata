@@ -8,7 +8,8 @@ import re
 
 LAYERS = ("bronze", "silver", "gold")
 SEPARATOR = "__"
-_NAME = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
+NAME = r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"
+_NAME = re.compile(rf"^{NAME}$")
 
 
 def is_valid_name(name: str) -> bool:

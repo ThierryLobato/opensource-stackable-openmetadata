@@ -25,9 +25,18 @@ masked_classifications := {"confidential", "restricted"}
 
 # ---- who is what -----------------------------------------------------------------
 
-domain_of(schema) := split(schema, "__")[0]
+# A schema belongs to a domain only if it is exactly <domain>__<layer>.
+layers := {"bronze", "silver", "gold"}
 
-layer_of(schema) := split(schema, "__")[1]
+parts(schema) := found if {
+	found := split(schema, "__")
+	count(found) == 2
+	found[1] in layers
+}
+
+domain_of(schema) := parts(schema)[0]
+
+layer_of(schema) := parts(schema)[1]
 
 owns(schema) if sprintf("domain-%s-owner", [domain_of(schema)]) in groups
 
@@ -63,7 +72,16 @@ can_describe(schema) if {
 
 allow if {
 	count(groups) > 0
-	operation in {"ExecuteQuery", "FilterCatalogs", "ExecuteFunction", "FilterFunctions", "SetSystemSessionProperty"}
+	operation in {"ExecuteQuery", "FilterCatalogs", "SetSystemSessionProperty"}
+}
+
+# Functions of the lake catalog read tables on their own: table_changes returns a table's
+# rows without its column masks and row filters. Nobody needs them, so only functions
+# from elsewhere, the built-in ones, are open.
+allow if {
+	count(groups) > 0
+	operation in {"ExecuteFunction", "FilterFunctions"}
+	object.get(resource, ["function", "catalogName"], "") != catalog
 }
 
 allow if {
@@ -88,7 +106,18 @@ allow if {
 	operation == "SelectFromColumns"
 	resource.table.catalogName == catalog
 	can_read(resource.table.schemaName)
+	not describes_storage(resource.table)
 }
+
+# Iceberg's metadata tables, such as "orders$files" and "orders$partitions", tell how many
+# rows a table holds and between which values, whatever the reader may see of the table.
+allow if {
+	operation == "SelectFromColumns"
+	resource.table.catalogName == catalog
+	owns(resource.table.schemaName)
+}
+
+describes_storage(table) if contains(table.tableName, "$")
 
 # Clients such as dbt look up comments and properties in the system catalog. Only its
 # descriptive schemas are open, and only to identities that are in some group.

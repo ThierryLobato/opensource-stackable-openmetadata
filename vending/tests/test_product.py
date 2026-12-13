@@ -31,6 +31,17 @@ def test_schedule_accepted(schedule: str) -> None:
         {"source": {**SOURCE, "resources": ["Order-Lines"]}},
         {"source": {**SOURCE, "base_url": "ftp://example.test"}},
         {"source": {**SOURCE, "type": "sql_database"}},
+        {"source": {**SOURCE, "base_url": "https://example.test/{{ var.value.secret }}"}},
+        {"source": {**SOURCE, "base_url": "http://keycloak:8080/admin"}},
+        {"source": {**SOURCE, "base_url": "http://localhost:9000"}},
+        {"source": {**SOURCE, "base_url": "http://169.254.169.254/latest"}},
+        {"source": {**SOURCE, "base_url": "http://10.0.0.5/api"}},
+        {"source": {**SOURCE, "base_url": "http://[::1]/api"}},
+        {"source": {**SOURCE, "base_url": "http://trino.default.svc.cluster.local:8443"}},
+        {"source": {**SOURCE, "params": {"since": "{{ conn.domain_finance.password }}"}}},
+        {"source": {**SOURCE, "params": {"{% raw %}": "x"}}},
+        {"contract": "../../finance/ledger/contract.odcs.yaml"},
+        {"contract": "/etc/passwd"},
     ],
 )
 def test_invalid_spec_rejected(override: dict) -> None:

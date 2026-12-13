@@ -86,6 +86,15 @@ def refused(access_token: str, sql: str) -> bool:
     return False
 
 
+def denied(access_token: str, sql: str) -> bool:
+    """Refused by the access rules, not for any other reason."""
+    try:
+        run(access_token, sql)
+    except trino.exceptions.TrinoUserError as error:
+        return "Access Denied" in error.message
+    return False
+
+
 def main() -> int:
     failures: list[str] = []
 
@@ -143,6 +152,19 @@ def main() -> int:
     )
     expect(refused(anna, f"SELECT count(*) FROM {SILVER}"), "a consumer reads silver")
     expect(refused(anna, f"DELETE FROM {CUSTOMERS}"), "a consumer can delete rows")
+
+    # Two ways around the masks: a table's metadata tables and the function that reads
+    # its changes. The function is closed to everyone, the owner included.
+    snapshots = f'{CUSTOMERS.rsplit(".", 1)[0]}."{CUSTOMERS.rsplit(".", 1)[1]}$snapshots"'
+    snapshot = run(sales, f"SELECT max(snapshot_id) FROM {snapshots}")[0][0]
+    expect(denied(anna, f"SELECT count(*) FROM {snapshots}"), "a consumer reads a metadata table")
+    schema, table = CUSTOMERS.split(".")[1:]
+    changes = (
+        "SELECT count(name) FROM "
+        f"TABLE(lake.system.table_changes('{schema}', '{table}', {snapshot}, {snapshot}))"
+    )
+    expect(denied(anna, changes), "a consumer reads a table's changes, which are not masked")
+    expect(denied(sales, changes), "the function that reads a table's changes is open")
 
     if not run(sales, "SHOW TABLES FROM lake.sales__gold LIKE 'orders__fct_orders'"):
         print("partly checked: run the DAG sales__orders once to check row filters")

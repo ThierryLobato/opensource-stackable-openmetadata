@@ -14,4 +14,5 @@ def model(dbt, session):
         "product_name",
         "product_type",
         "price",
+        "_loaded_at",
     )

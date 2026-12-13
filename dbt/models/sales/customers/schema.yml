@@ -13,3 +13,5 @@ models:
     columns:
       - name: id
         data_tests: [not_null, unique]
+      - name: _loaded_at
+        data_tests: [not_null]

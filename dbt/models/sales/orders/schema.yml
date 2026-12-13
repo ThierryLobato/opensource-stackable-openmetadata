@@ -12,8 +12,20 @@ models:
     description: Order facts; the table the data contract describes.
     columns:
       - name: order_id
-        description: Identifier of the order.
         data_tests: [not_null, unique]
+      - name: customer_id
+        data_tests: [not_null]
+      - name: store_id
+        data_tests: [not_null]
+      - name: ordered_at
+        data_tests: [not_null]
+      - name: order_date
+        data_tests: [not_null]
+      - name: subtotal
+        data_tests: [not_null]
+      - name: tax_paid
+        data_tests: [not_null]
       - name: order_total
-        description: Amount charged including tax.
+        data_tests: [not_null]
+      - name: _loaded_at
         data_tests: [not_null]

@@ -72,7 +72,8 @@ That creates two things:
 - `dbt/models/sales/customers/`: a bronze, silver and gold model per resource.
 
 Options: `--engine trino|spark` builds silver and gold on that engine, `--polars` makes gold
-a Polars Python model, `--key` names the identifying column and `--param key=value` adds a
+a Polars Python model, `--key` names the identifying column (`--key products=sku` for one
+resource) and `--param key=value` adds a
 query parameter for the source API.
 
 The domain and product name come from the directory path and are not repeated in the files.
@@ -85,7 +86,9 @@ uv run poe validate
 ```
 
 checks every product: the definition, the contract, the naming rules and that each contract
-table has a gold model. Open a pull request; once merged, Airflow shows a DAG named
+table has a gold model. It also holds a product to what its contract says: every column the
+contract calls required or unique has that dbt test on the gold model, and once the
+contract's status is past `draft` the gold model names its columns instead of selecting `*`. Open a pull request; once merged, Airflow shows a DAG named
 `<domain>__<product>` with four tasks:
 
 1. `ingest`: dlt writes Parquet to the landing zone.
@@ -93,6 +96,22 @@ table has a gold model. Open a pull request; once merged, Airflow shows a DAG na
 3. `dbt_build`: the product's engine builds `lake.<domain>__silver` and `lake.<domain>__gold`
    and runs the tests.
 4. `contract_test`: the gold tables are checked against the contract through Trino.
+
+How the data moves, the same for every product:
+
+- The landing zone keeps every load. Bronze reads all of it, matching columns by name, so a
+  field the source adds or drops does not break the load.
+- Silver is the latest load only: a record that is gone at the source is gone from silver
+  and gold after the next run. Ingestion fails when the source answers with no rows, so an
+  empty answer does not empty the product.
+- Every gold table has `_loaded_at`, the moment its load started, and the scaffolded
+  contract has a rule that the newest load is less than two days old.
+- All three engines work in UTC.
+- Gold is replaced before the contract test runs, so for the length of that task consumers
+  can read a table that then fails its contract. What the contract calls required or unique
+  already fails the build one step earlier.
+- A product reads another product only through a table of that product's contract, and
+  another domain only when it runs on Trino, where that domain's masks and row filters apply.
 
 ### Choose your engine
 
@@ -132,7 +151,7 @@ data to a table Spark built, read by consumers through Trino.
 
 | Engine | Use it when | Limits here |
 |---|---|---|
-| `duckdb` (default) | The data fits on one machine. Fastest start, no cluster. | Every run rebuilds the table: drop, then create, so readers can briefly miss it. No incremental models. |
+| `duckdb` (default) | The data fits on one machine. Fastest start, no cluster. | Every run rebuilds the table: drop, then create. Readers can briefly miss it, and a build that fails after the drop leaves no table until the next run that succeeds. No incremental models. |
 | `duckdb` with `--polars` | The logic is easier in DataFrame code than in SQL. | Same as DuckDB. The model loads its inputs into memory. Column checks happen only in the contract test. |
 | `trino` | Queries are large or join many products; you want the engine consumers also query with. | No Python models. Shares the one Trino node with the contract tests. |
 | `spark` | You need Spark SQL or already have Spark logic. | Runs as a local session inside the Airflow worker: slow to start and no cluster behind it. |
@@ -142,10 +161,10 @@ and the product's engine starts at silver. SQL differs per engine. The scaffold 
 Trino and Spark models in SQL both accept and marks each file with its lint dialect
 (`-- sqlfluff:dialect:trino`).
 
-One thing does depend on the engine today. A product on Trino reads another domain's gold
+One thing does depend on the engine. A product on Trino reads another domain's gold
 through the policy engine, so it gets that table masked and filtered; a product on DuckDB
-or Spark reads through the catalog and gets it whole. Within a domain there is no
-difference.
+or Spark would read through the catalog and get it whole. `vend validate` therefore lets
+only a product on Trino read another domain. Within a domain there is no difference.
 
 ### Example products
 

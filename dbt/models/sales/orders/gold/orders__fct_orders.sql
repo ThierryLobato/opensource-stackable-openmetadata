@@ -6,5 +6,6 @@ SELECT
     CAST(ordered_at AS DATE) AS order_date,
     CAST(subtotal AS DECIMAL(18, 2)) AS subtotal,
     CAST(tax_paid AS DECIMAL(18, 2)) AS tax_paid,
-    CAST(order_total AS DECIMAL(18, 2)) AS order_total
+    CAST(order_total AS DECIMAL(18, 2)) AS order_total,
+    _loaded_at
 FROM {{ ref('orders__orders') }}

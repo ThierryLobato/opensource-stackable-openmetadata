@@ -106,3 +106,18 @@ def test_params_end_up_in_product_file(
     files = scaffold.plan(replace(request_orders, params={"page_size": "100"}), tmp_path)
     product = yaml.safe_load(files[tmp_path / "products/sales/orders/product.yml"])
     assert product["source"]["params"] == {"page_size": "100"}
+
+
+def test_key_per_resource(tmp_path: Path, request_orders: scaffold.ScaffoldRequest) -> None:
+    request = replace(request_orders, resources=["orders", "products"], keys={"products": "sku"})
+    files = {path.name: text for path, text in scaffold.plan(request, tmp_path).items()}
+    assert "PARTITION BY sku" in files["orders__products.sql"]
+    assert "PARTITION BY id" in files["orders__orders.sql"]
+    assert "- name: sku" in files["contract.odcs.yaml"]
+
+
+def test_key_for_unknown_resource_rejected(
+    tmp_path: Path, request_orders: scaffold.ScaffoldRequest
+) -> None:
+    with pytest.raises(ValueError, match="not loaded"):
+        scaffold.plan(replace(request_orders, keys={"menu": "sku"}), tmp_path)

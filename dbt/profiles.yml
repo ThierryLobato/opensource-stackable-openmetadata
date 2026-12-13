@@ -4,6 +4,9 @@ lakehouse:
     duckdb:
       type: duckdb
       path: ":memory:"
+      # Every engine works in UTC, so a timestamp means the same on all three.
+      settings:
+        TimeZone: UTC
       extensions: [httpfs, iceberg]
       attach:
         - path: "{{ env_var('LAKE_WAREHOUSE') }}"
@@ -41,6 +44,8 @@ lakehouse:
       jwt_token: "{{ env_var('TRINO_TOKEN', '') }}"
       http_scheme: https
       cert: "{{ env_var('TRINO_CA', '') }}"
+      # Every engine works in UTC, so a timestamp means the same on all three.
+      timezone: UTC
       host: "{{ env_var('TRINO_HOST') }}"
       port: "{{ env_var('TRINO_PORT') | int }}"
       database: lake
@@ -54,6 +59,7 @@ lakehouse:
       threads: 1
       server_side_parameters:
         spark.driver.memory: 1g
+        spark.sql.session.timeZone: UTC
         spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
         spark.sql.catalog.lake: org.apache.iceberg.spark.SparkCatalog
         spark.sql.catalog.lake.type: rest

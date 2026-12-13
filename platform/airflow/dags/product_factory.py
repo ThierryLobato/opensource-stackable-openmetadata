@@ -89,6 +89,10 @@ def dbt_command(product: Product, target: str, layers: tuple[str, ...]) -> str:
             target,
             "--select",
             *(f"path:{product.model_path}/{layer}" for layer in layers),
+            # A test that also needs another product's table runs with the product that
+            # reads that table, not with the one that is read.
+            "--indirect-selection",
+            "buildable",
             "--project-dir",
             str(dbt),
             "--target-path",

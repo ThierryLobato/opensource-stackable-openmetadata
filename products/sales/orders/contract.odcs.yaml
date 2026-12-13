@@ -50,8 +50,8 @@ schema:
         required: true
       - name: ordered_at
         classification: internal
-        description: Moment the order was placed.
-        logicalType: date
+        description: Moment the order was placed, in UTC.
+        logicalType: timestamp
         physicalType: timestamp(6)
         required: true
       - name: order_date
@@ -87,7 +87,16 @@ schema:
             description: order_total is never negative
             query: SELECT count(*) FROM orders__fct_orders WHERE order_total < 0
             mustBe: 0
+      - name: _loaded_at
+        classification: internal
+        description: Moment the load this row came with started, in UTC.
+        logicalType: timestamp
+        required: true
     quality:
       - type: library
         metric: rowCount
         mustBeGreaterThan: 0
+      - type: sql
+        description: The newest load is less than two days old
+        query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM orders__fct_orders
+        mustBeLessThan: 48

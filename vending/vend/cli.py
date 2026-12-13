@@ -30,7 +30,13 @@ def new(
     product: Annotated[str, typer.Argument(help="Name of the product.")],
     base_url: Annotated[str, typer.Option(help="Base URL of the source REST API.")],
     resource: Annotated[list[str], typer.Option(help="API resource to load; repeatable.")],
-    key: Annotated[str, typer.Option(help="Column that identifies a record.")] = "id",
+    key: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Column that identifies a record, or resource=column for one resource; "
+            "repeatable. Default: id."
+        ),
+    ] = None,
     engine: Annotated[
         Engine, typer.Option(help="Engine dbt builds silver and gold on.")
     ] = Engine.DUCKDB,
@@ -48,8 +54,23 @@ def new(
     except ValueError as error:
         typer.echo("error: --param must be key=value", err=True)
         raise typer.Exit(1) from error
+    keys = dict(item.split("=", 1) for item in key or [] if "=" in item)
+    shared = [item for item in key or [] if "=" not in item]
+    if len(shared) > 1:
+        typer.echo(
+            "error: give one --key for all resources, the others as resource=column", err=True
+        )
+        raise typer.Exit(1)
     request = scaffold.ScaffoldRequest(
-        domain, product, base_url, resource, key, engine, params, polars
+        domain,
+        product,
+        base_url,
+        resource,
+        shared[0] if shared else "id",
+        engine,
+        params,
+        polars,
+        keys,
     )
     try:
         created = scaffold.create(request, root)

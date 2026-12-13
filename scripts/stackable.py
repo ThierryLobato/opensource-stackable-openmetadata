@@ -87,6 +87,16 @@ def cluster_with_operators() -> None:
     if CLUSTER not in run("kind", "get", "clusters").split():
         print("creating the kind cluster")
         run("kind", "create", "cluster", "--config", str(MANIFESTS / "kind.yaml"))
+    # A cluster that was paused needs a moment before it answers again.
+    deadline = time.monotonic() + 180
+    while subprocess.run(
+        ["kubectl", "get", "--raw", "/readyz"],
+        capture_output=True,
+        check=False,
+    ).returncode:
+        if time.monotonic() > deadline:
+            sys.exit("the cluster does not answer; is its container running?")
+        time.sleep(5)
     installed = json.loads(run("stackablectl", "operator", "installed", "-o", "json"))
     missing = [f"{name}={STACKABLE}" for name in OPERATORS if f"{name}-operator" not in installed]
     if missing:

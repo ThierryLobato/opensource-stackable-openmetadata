@@ -5,11 +5,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import yaml
 from pydantic import ValidationError
 
 from vend import dependencies, naming
 from vend.contract import CLASSIFICATIONS, SUPPORTED_API_VERSION
-from vend.product import Product, load_product, load_valid_products
+from vend.product import Engine, Product, load_product, load_valid_products
 
 CATALOG = "lake"
 CONTRACT_SERVER = "trino"
@@ -105,10 +106,24 @@ def _model_issues(product: Product, dbt_dir: Path) -> list[str]:
         if not (models / layer).is_dir()
     ]
     prefix = naming.model_name(product.name, "")
+    tested = _column_tests(models / "schema.yml")
     for obj in product.contract.objects:
         if not obj.table.startswith(prefix):
             issues.append(f"contract table '{obj.table}' must start with '{prefix}'")
             continue
+        # What the contract promises fails the build, before the table is tested as others
+        # see it.
+        for column in obj.properties:
+            wanted = [
+                test
+                for test, promised in (("not_null", column.required), ("unique", column.unique))
+                if promised and test not in tested.get(obj.table, {}).get(column.name, ())
+            ]
+            if wanted:
+                issues.append(
+                    f"schema.yml has no {' and '.join(wanted)} test on {obj.table}.{column.name}, "
+                    "which the contract promises"
+                )
         gold = models / "gold"
         if (gold / f"{obj.table}.py").is_file():
             # A Python model builds its columns at run time; the contract test checks them.
@@ -119,11 +134,33 @@ def _model_issues(product: Product, dbt_dir: Path) -> list[str]:
             continue
         sql = model.read_text()
         if "*" in sql:
+            if product.contract.status != "draft":
+                issues.append(
+                    f"gold model {obj.table}.sql selects *; name the contract's columns, or "
+                    "keep the contract's status at draft"
+                )
             continue
         missing = [p.name for p in obj.properties if not re.search(rf"\b{p.name}\b", sql)]
         if missing:
             issues.append(f"gold model {obj.table}.sql does not mention contract columns {missing}")
     return issues
+
+
+def _column_tests(schema_file: Path) -> dict[str, dict[str, list[str]]]:
+    """Model and column to the names of the dbt tests on it."""
+    if not schema_file.is_file():
+        return {}
+    models = (yaml.safe_load(schema_file.read_text()) or {}).get("models") or []
+    return {
+        model["name"]: {
+            column["name"]: [
+                test if isinstance(test, str) else next(iter(test))
+                for test in column.get("data_tests", [])
+            ]
+            for column in model.get("columns", [])
+        }
+        for model in models
+    }
 
 
 def _dependency_issues(product: Product, dbt_dir: Path) -> list[str]:
@@ -137,11 +174,22 @@ def _dependency_issues(product: Product, dbt_dir: Path) -> list[str]:
             f"product name '{product.name}' is also used in domain {same_name[0]}; "
             "names must be unique because dbt model names are"
         )
-    known = {p.name for p in products}
+    known = {p.name: p for p in products}
     foreign = dependencies.foreign_refs(product, dbt_dir)
     for model, owner in sorted(foreign.items()):
         if owner not in known:
             issues.append(f"ref('{model}') does not belong to any product")
+            continue
+        if model not in {obj.table for obj in known[owner].contract.objects}:
+            issues.append(
+                f"ref('{model}') reads inside product {owner}; read a table of its contract"
+            )
+        if known[owner].domain != product.domain and product.spec.engine is not Engine.TRINO:
+            issues.append(
+                f"ref('{model}') reads domain {known[owner].domain}; only a product on Trino "
+                "may read another domain, because only Trino applies that domain's column "
+                "masks and row filters"
+            )
     upstream = dependencies.upstream_products(product, products, dbt_dir)
     if upstream and product.spec.schedule:
         names = ", ".join(p.name for p in upstream)

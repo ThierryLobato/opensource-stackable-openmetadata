@@ -13,3 +13,11 @@ models:
     columns:
       - name: store_id
         data_tests: [not_null, unique]
+      - name: store_name
+        data_tests: [not_null]
+      - name: opened_date
+        data_tests: [not_null]
+      - name: tax_rate
+        data_tests: [not_null]
+      - name: _loaded_at
+        data_tests: [not_null]

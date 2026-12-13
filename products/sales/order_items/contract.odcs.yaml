@@ -61,6 +61,11 @@ schema:
     physicalType: decimal(18,2)
     description: Price in dollars, from the menu product.
     required: true
+  - name: _loaded_at
+    classification: internal
+    description: Moment the load this row came with started, in UTC.
+    logicalType: timestamp
+    required: true
   quality:
   - type: library
     metric: rowCount

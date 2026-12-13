@@ -65,7 +65,9 @@ def test_missing_layer_directory_reported(repo: Path, product_dir: Path) -> None
 def test_gold_model_must_mention_contract_columns(repo: Path, product_dir: Path) -> None:
     gold = repo / "dbt" / "models" / "sales" / "orders" / "gold" / "orders__fct_orders.sql"
     gold.write_text("SELECT order_total FROM {{ ref('orders__orders') }}\n")
-    assert any("contract columns ['id']" in issue for issue in issues(repo, product_dir))
+    assert any(
+        "contract columns ['id', '_loaded_at']" in issue for issue in issues(repo, product_dir)
+    )
 
 
 def test_invalid_directory_name_reported(repo: Path, product_dir: Path) -> None:
@@ -146,3 +148,44 @@ def test_reading_outside_own_landing_zone_reported(
     sources = repo / "dbt" / "models" / "sales" / "orders" / "sources.yml"
     sources.write_text(sources.read_text().replace("/sales/orders/", f"/{path}/"))
     assert any("only its own part of the landing zone" in i for i in issues(repo, product_dir))
+
+
+def test_contract_promise_without_dbt_test_reported(repo: Path, product_dir: Path) -> None:
+    schema = repo / "dbt" / "models" / "sales" / "orders" / "schema.yml"
+    schema.write_text(schema.read_text().replace("data_tests: [not_null, unique]", ""))
+    found = issues(repo, product_dir)
+    assert any("no not_null and unique test on orders__fct_orders.id" in issue for issue in found)
+
+
+def test_star_in_gold_needs_a_draft_contract(repo: Path, product_dir: Path) -> None:
+    edit_yaml(product_dir / "contract.odcs.yaml", lambda c: c.update(status="active"))
+    assert any("selects *" in issue for issue in issues(repo, product_dir))
+
+
+def reader_of_orders(repo: Path, product: str, domain: str, engine: Engine, model: str) -> Path:
+    request = scaffold.ScaffoldRequest(
+        domain=domain,
+        product=product,
+        base_url="https://example.test/api",
+        resources=["rows"],
+        key="id",
+        engine=engine,
+    )
+    scaffold.create(request, repo)
+    gold = repo / "dbt" / "models" / domain / product / "gold" / f"{product}__fct_rows.sql"
+    gold.write_text(f"SELECT id, _loaded_at FROM {{{{ ref('{model}') }}}}\n")
+    return repo / "products" / domain / product
+
+
+def test_reading_another_product_means_reading_its_contract(repo: Path) -> None:
+    reader = reader_of_orders(repo, "margins", "sales", Engine.DUCKDB, "orders__orders")
+    assert any("read a table of its contract" in issue for issue in issues(repo, reader))
+    reader = reader_of_orders(repo, "returns", "sales", Engine.DUCKDB, "orders__fct_orders")
+    assert issues(repo, reader) == []
+
+
+def test_reading_another_domain_needs_trino(repo: Path) -> None:
+    reader = reader_of_orders(repo, "ledger", "finance", Engine.DUCKDB, "orders__fct_orders")
+    assert any("only a product on Trino" in issue for issue in issues(repo, reader))
+    reader = reader_of_orders(repo, "budget", "finance", Engine.TRINO, "orders__fct_orders")
+    assert issues(repo, reader) == []

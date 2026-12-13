@@ -34,6 +34,11 @@ schema:
         classification: confidential
         logicalType: string
         description: Full name of the customer. Masked for consumers outside the group domain-sales-confidential.
+      - name: _loaded_at
+        classification: internal
+        description: Moment the load this row came with started, in UTC.
+        logicalType: timestamp
+        required: true
     quality:
       - type: library
         metric: rowCount

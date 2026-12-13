@@ -24,6 +24,8 @@ class ScaffoldRequest:
     engine: Engine = Engine.DUCKDB
     params: dict[str, str] = field(default_factory=dict)
     polars: bool = False
+    # Resources whose identifying column is not `key`.
+    keys: dict[str, str] = field(default_factory=dict)
 
 
 def _environment(engine: Engine) -> Environment:
@@ -51,6 +53,10 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
             raise ValueError(f"{kind} '{name}' must be lowercase snake_case without '__'")
     if request.polars and request.engine is not Engine.DUCKDB:
         raise ValueError("a Polars model runs inside dbt-duckdb; use it with engine duckdb")
+    unknown = sorted(set(request.keys) - set(request.resources))
+    if unknown:
+        raise ValueError(f"--key names a resource that is not loaded: {', '.join(unknown)}")
+    keys = {resource: request.keys.get(resource, request.key) for resource in request.resources}
 
     env = _environment(request.engine)
     context = {
@@ -58,7 +64,7 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
         "product": request.product,
         "base_url": request.base_url,
         "resources": request.resources,
-        "key": request.key,
+        "keys": keys,
         "engine": request.engine.value,
         "params": request.params,
         "dialect": SQLFLUFF_DIALECT[request.engine],
@@ -87,7 +93,7 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
         for layer, model in names.items():
             suffix = "py" if request.polars and layer == "gold" else "sql"
             files[models / layer / f"{model}.{suffix}"] = render(
-                f"{layer}.{suffix}.j2", resource=resource
+                f"{layer}.{suffix}.j2", resource=resource, key=keys[resource]
             )
     return files
 

@@ -24,6 +24,8 @@ MASKED_CLASSIFICATIONS = ("confidential", "restricted")
 class ContractProperty(_OdcsModel):
     name: str
     classification: str | None = None
+    required: bool = False
+    unique: bool = False
 
 
 class CustomProperty(_OdcsModel):
@@ -65,6 +67,7 @@ class Contract(_OdcsModel):
     kind: str
     id: str
     name: str
+    status: str | None = None
     domain: str | None = None
     objects: list[ContractObject] = Field(default=[], alias="schema")
     servers: list[ContractServer] = []

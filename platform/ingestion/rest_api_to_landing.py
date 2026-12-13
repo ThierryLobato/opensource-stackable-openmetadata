@@ -38,6 +38,11 @@ def run(
     load_info = pipeline.run(source, loader_file_format="parquet")
     load_info.raise_on_failed_jobs()
     print(load_info)
+    # Silver is the latest load, so an empty answer would empty the product.
+    counts = pipeline.last_trace.last_normalize_info.row_counts
+    empty = [resource for resource in resources if not counts.get(resource)]
+    if empty:
+        raise SystemExit(f"the source returned no rows for {', '.join(empty)}")
 
 
 def parse_params(pairs: list[str]) -> dict[str, str]:

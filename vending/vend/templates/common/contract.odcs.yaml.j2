@@ -22,14 +22,23 @@ schema:
     physicalName: [[ product ]]__fct_[[ resource ]]
     physicalType: table
     properties:
-      - name: [[ key ]]
+      - name: [[ keys[resource] ]]
         classification: internal
         logicalType: string
         primaryKey: true
         required: true
         unique: true
+      - name: _loaded_at
+        classification: internal
+        description: Moment the load this row came with started, in UTC.
+        logicalType: timestamp
+        required: true
     quality:
       - type: library
         metric: rowCount
         mustBeGreaterThan: 0
+      - type: sql
+        description: The newest load is less than two days old
+        query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM [[ product ]]__fct_[[ resource ]]
+        mustBeLessThan: 48
 [%- endfor %]

@@ -4,6 +4,6 @@ sources:
   - name: landing_order_items
     description: Parquet files written by the ingestion task into the landing zone.
     meta:
-      external_location: "read_parquet('s3://{{ env_var('LANDING_BUCKET') }}/sales/order_items/{name}/*.parquet', filename = true)"
+      external_location: "read_parquet('s3://{{ env_var('LANDING_BUCKET') }}/sales/order_items/{name}/*.parquet', filename = true, union_by_name = true)"
     tables:
       - name: items

@@ -13,3 +13,11 @@ models:
     columns:
       - name: sku
         data_tests: [not_null, unique]
+      - name: product_name
+        data_tests: [not_null]
+      - name: product_type
+        data_tests: [not_null]
+      - name: price
+        data_tests: [not_null]
+      - name: _loaded_at
+        data_tests: [not_null]

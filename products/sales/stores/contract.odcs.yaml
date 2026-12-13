@@ -49,6 +49,11 @@ schema:
     physicalType: decimal(5,4)
     description: Sales tax rate as a fraction.
     required: true
+  - name: _loaded_at
+    classification: internal
+    description: Moment the load this row came with started, in UTC.
+    logicalType: timestamp
+    required: true
   quality:
   - type: library
     metric: rowCount

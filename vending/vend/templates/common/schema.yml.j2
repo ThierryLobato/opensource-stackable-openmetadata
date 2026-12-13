@@ -5,13 +5,15 @@ models:
   - name: [[ product ]]__raw_[[ resource ]]
     description: "[[ resource ]] exactly as landed, one row per record per load."
   - name: [[ product ]]__[[ resource ]]
-    description: "One row per [[ key ]], latest load wins."
+    description: "One row per [[ keys[resource] ]], latest load wins."
     columns:
-      - name: [[ key ]]
+      - name: [[ keys[resource] ]]
         data_tests: [not_null, unique]
   - name: [[ product ]]__fct_[[ resource ]]
     description: "The table the data contract describes."
     columns:
-      - name: [[ key ]]
+      - name: [[ keys[resource] ]]
         data_tests: [not_null, unique]
+      - name: _loaded_at
+        data_tests: [not_null]
 [%- endfor %]

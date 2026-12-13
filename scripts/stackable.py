@@ -1,20 +1,39 @@
-"""Bring the platform up on the local kind cluster, next to the Stackable operators.
+"""Bring the platform up on a local kind cluster, next to the Stackable operators.
 
-    uv run python scripts/stackable.py
+    uv run poe stackable
 
-Needs kind, kubectl and stackablectl, and a cluster made with deploy/stackable/kind.yaml.
+Needs Docker, kind, kubectl and stackablectl. Makes the cluster, installs the operators,
+builds the two images and applies the manifests, each only where it is missing or changed,
+then waits until everything runs. Safe to repeat.
 Secrets go from .env into Kubernetes Secrets; they are never written into a manifest.
 """
 
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from string import Template
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFESTS = ROOT / "deploy" / "stackable"
 NAMESPACE = "platform"
+CLUSTER = "platform"
+STACKABLE = "26.11.0"
+OPERATORS = ("commons", "secret", "listener", "opa", "trino", "airflow")
+IMAGES = {
+    "opensource-stackable-openmetadata/airflow-stackable:local": (
+        "platform/airflow",
+        "platform/airflow/Dockerfile.stackable",
+    ),
+    "opensource-stackable-openmetadata/streamlit:local": (
+        "platform/streamlit",
+        "platform/streamlit/Dockerfile",
+    ),
+}
+# What the operators make after the manifests are applied; the rest is in the manifests.
+OPERATED = ("trino-coordinator-default", "airflow-scheduler-default", "airflow-webserver-default")
+WAIT_SECONDS = 1500
 # Not secret, and needed as plain values inside the manifests.
 SETTINGS = ("LAKE_WAREHOUSE", "LAKE_BUCKET", "LANDING_BUCKET", "S3_REGION")
 
@@ -57,8 +76,61 @@ def apply_secret(name: str, values: dict[str, str]) -> None:
     kubectl("apply", "-f", "-", stdin=json.dumps(secret))
 
 
+def run(*command: str) -> str:
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        sys.exit(f"{' '.join(command[:3])}: {result.stderr.strip()[-2000:]}")
+    return result.stdout
+
+
+def cluster_with_operators() -> None:
+    if CLUSTER not in run("kind", "get", "clusters").split():
+        print("creating the kind cluster")
+        run("kind", "create", "cluster", "--config", str(MANIFESTS / "kind.yaml"))
+    installed = json.loads(run("stackablectl", "operator", "installed", "-o", "json"))
+    missing = [f"{name}={STACKABLE}" for name in OPERATORS if f"{name}-operator" not in installed]
+    if missing:
+        print(f"installing operators: {' '.join(missing)}")
+        run("stackablectl", "operator", "install", *missing)
+
+
+def images() -> None:
+    for tag, (context, dockerfile) in IMAGES.items():
+        print(f"building and loading {tag}")
+        run("docker", "build", "-q", "-f", dockerfile, "-t", tag, context)
+        run("kind", "load", "docker-image", tag, "--name", CLUSTER)
+
+
+def lagging() -> list[str]:
+    """Deployments and StatefulSets that do not have all their pods ready yet."""
+    found = json.loads(kubectl("get", "deployments,statefulsets", "-o", "json"))["items"]
+    names = {item["metadata"]["name"] for item in found}
+    return sorted(
+        [name for name in OPERATED if name not in names]
+        + [
+            item["metadata"]["name"]
+            for item in found
+            if item["status"].get("readyReplicas", 0) < item["spec"]["replicas"]
+        ]
+    )
+
+
+def wait_until_running() -> None:
+    deadline = time.monotonic() + WAIT_SECONDS
+    while waiting := lagging():
+        if time.monotonic() > deadline:
+            sys.exit(f"not running after {WAIT_SECONDS // 60} minutes: {', '.join(waiting)}")
+        print(f"waiting for {', '.join(waiting)}")
+        time.sleep(20)
+    print("everything runs")
+
+
 def main() -> None:
+    if not (ROOT / ".env").exists():
+        run(sys.executable, str(ROOT / "scripts" / "init_env.py"))
     env = env_file()
+    cluster_with_operators()
+    images()
     subprocess.run(["kubectl", "create", "namespace", NAMESPACE], capture_output=True, check=False)
     apply_secret("platform-env", env)
     apply_secret(
@@ -97,6 +169,7 @@ def main() -> None:
     ):
         text = Template((MANIFESTS / manifest).read_text()).safe_substitute(settings)
         print(kubectl("apply", "-f", "-", stdin=text).strip())
+    wait_until_running()
 
 
 if __name__ == "__main__":

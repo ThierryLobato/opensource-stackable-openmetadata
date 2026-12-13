@@ -42,7 +42,9 @@ help first.
 
 - Keep a change small and say in the pull request what it is for.
 - Before you push: `uv run poe lint`, `uv run poe test`, and `uv run poe test-policy` if you
-  touched the access rules. CI runs the first two on Linux and Windows.
+  touched the access rules; it needs Docker but not a running stack. For a product, also
+  `uv run poe validate-contracts`, which lints the contract as CI does. CI runs lint and
+  tests on Linux and Windows, and the tests of the access rules.
 - With the stack up, `uv run poe health` checks every service and what each identity can
   reach.
 - After changing a `pyproject.toml`: `uv run poe lock`.

@@ -53,16 +53,11 @@ jobs:
         run: uv run poe validate-contracts
 
   policy:
-    name: Access rules (OPA ${{ matrix.opa }})
+    name: Access rules
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # The version compose runs and the one the Stackable operator runs.
-        opa: ["1.10.1", "1.20.2"]
     steps:
       - uses: actions/checkout@v4
       - name: Tests of the Trino access rules
         run: >
           docker run --rm -v "$PWD/platform/opa:/policies:ro"
-          openpolicyagent/opa:${{ matrix.opa }} test /policies
+          openpolicyagent/opa:1.20.2 test /policies

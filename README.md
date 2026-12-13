@@ -52,6 +52,10 @@ everything. The first build downloads about 4 GB. `uv run poe` lists every task.
 
 `uv run poe down` stops the stack and keeps the data; `uv run poe clean` also deletes the data.
 
+`.env` and the data belong together: the databases and the realm are created with the
+secrets in it. If `.env` is lost or made anew while the data is kept, nothing can log in
+to anything; run `uv run poe clean` and start again.
+
 On Windows, clone with the line endings the repository asks for (`.gitattributes` forces LF);
 scripts that run inside the Linux containers break on CRLF.
 
@@ -228,7 +232,8 @@ There are three lockfiles: `uv.lock` for the tooling in this repository and
 `pyproject.toml`, run `uv run poe lock`.
 
 Measured shortly after a run of all products: about 3.9 GB of memory in total, and 5.9 GB
-with the catalog profile. Trino is limited to 2 GB and Keycloak to 1 GB, and Airflow runs
+with the catalog profile. Trino is limited to 2 GB, Keycloak to 1 GB, Elasticsearch to 1.5 GB,
+OpenMetadata to 2 GB and the Airflow scheduler, in which the tasks run, to 4 GB. Airflow runs
 two tasks at once (`AIRFLOW_PARALLELISM` in `.env`); without that, four products at once
 filled a Docker of 8 GB. The Airflow image is 4.7 GB because it carries dbt with three
 adapters, DuckDB, Polars, PySpark, a JVM and the Iceberg jars.
@@ -516,28 +521,20 @@ flowchart LR
     p_keycloak -- "login and tokens" --> stackable
 ```
 
-It needs Docker with 16 GB of memory and some 20 GB of free disk, `kind`, `kubectl` and
-`stackablectl`. Stop the compose stack first, and run from the repository root:
+It needs Docker with 16 GB of memory and some 20 GB of free disk, and `kind`, `kubectl`
+and `stackablectl` on the path. It was built with kind 0.33, a cluster on Kubernetes 1.37
+(the node image is pinned in `deploy/stackable/kind.yaml`) and stackablectl 1.5. Stop the
+compose stack first, because both use the same ports, and run from the repository root:
 
 ```bash
-kind create cluster --config deploy/stackable/kind.yaml
+uv run poe stackable
 ```
 
-```bash
-stackablectl operator install commons=26.11.0 secret=26.11.0 listener=26.11.0 opa=26.11.0 trino=26.11.0 airflow=26.11.0
-```
-
-```bash
-docker build -f platform/airflow/Dockerfile.stackable -t opensource-stackable-openmetadata/airflow-stackable:local platform/airflow
-```
-
-```bash
-kind load docker-image opensource-stackable-openmetadata/airflow-stackable:local --name platform
-```
-
-```bash
-uv run python scripts/stackable.py
-```
+That makes the cluster, installs the Stackable operators (release 26.11.0), creates `.env`
+if there is none, builds the two images and loads them into the cluster, applies the
+manifests and waits until everything runs. The first run takes some twenty minutes, most
+of it downloading images. It is safe to repeat: after a change to a manifest, the access
+rules or an image, run it again.
 
 The services are on fixed addresses on the host, and log in through Keycloak:
 
@@ -559,8 +556,8 @@ kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs 
 
 | What | Where | How |
 |---|---|---|
-| Trino 483, OPA 1.20 | `deploy/stackable/trino.yaml` | Stackable operators; TLS from the secret operator, tokens from Keycloak through a config override |
-| Airflow 3.3 | `deploy/stackable/airflow.yaml` | Stackable operator with the image from `platform/airflow/Dockerfile.stackable`; Kubernetes executor; the same DAG factory and login |
+| Trino 483, where compose runs 484: the newest the operator release offers. OPA 1.20, as on compose | `deploy/stackable/trino.yaml` | Stackable operators; TLS from the secret operator, tokens from Keycloak through a config override |
+| Airflow 3.3, where compose runs 3.4: the newest the operator release offers | `deploy/stackable/airflow.yaml` | Stackable operator with the image from `platform/airflow/Dockerfile.stackable`; Kubernetes executor; the same DAG factory and login |
 | Postgres, object storage, Keycloak, OpenFGA, Lakekeeper | `deploy/stackable/platform.yaml` | plain manifests, same images and init scripts as compose |
 | OpenMetadata, Elasticsearch | `deploy/stackable/openmetadata.yaml` | plain manifests, same login as compose |
 | Streamlit app | `deploy/stackable/dashboard.yaml` | plain manifest; queries Trino as the person logged in |
@@ -568,7 +565,21 @@ kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs 
 
 Secrets go from `.env` into a Kubernetes Secret and are never written into a manifest. The
 pods read files straight from the repository, which kind mounts into its node, so this
-setup is for a local cluster only. The Spark product runs Spark inside its task pod, as in
+setup is for a local cluster only. All data lives inside the cluster's one node, a Docker
+container: there is no backup, and deleting the cluster deletes the data.
+
+```bash
+docker stop platform-control-plane
+```
+
+pauses the cluster and keeps everything; `docker start platform-control-plane` brings it
+back.
+
+```bash
+kind delete cluster --name platform
+```
+
+removes the cluster and all its data. The Spark product runs Spark inside its task pod, as in
 compose, not through the Stackable Spark operator. The log of a task is gone with its pod.
 
 ## License

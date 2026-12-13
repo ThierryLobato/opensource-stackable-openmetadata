@@ -58,8 +58,8 @@ x-airflow-common: &airflow-common
     # Unbounded, four products at once filled a Docker of 8 GB.
     AIRFLOW__CORE__PARALLELISM: ${AIRFLOW_PARALLELISM:-2}
     OPENMETADATA_URL: http://openmetadata-server:8585
-    AIRFLOW_BROWSER_URL: http://localhost:${AIRFLOW_PORT:-8080}
-    DASHBOARD_BROWSER_URL: http://localhost:${DASHBOARD_PORT:-8501}
+    AIRFLOW_BROWSER_URL: http://localhost:8080
+    DASHBOARD_BROWSER_URL: http://localhost:8501
   volumes:
     - ./platform/airflow/dags:/opt/airflow/dags:ro
     - ./platform/airflow/webserver_config.py:/opt/airflow/webserver_config.py:ro
@@ -78,17 +78,20 @@ x-airflow-common: &airflow-common
 
 services:
   postgres:
+    restart: unless-stopped
     image: postgres:17
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      # Over TCP: during its first start Postgres answers on its socket before it is ready.
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
       interval: 3s
       retries: 20
 
   postgres-init:
+    restart: "on-failure:3"
     image: postgres:17
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD}
@@ -104,6 +107,7 @@ services:
       postgres: {condition: service_healthy}
 
   keycloak:
+    restart: unless-stopped
     image: quay.io/keycloak/keycloak:26.0.7
     mem_limit: 1g
     command: ["start-dev", "--import-realm"]
@@ -142,6 +146,7 @@ services:
       postgres-init: {condition: service_completed_successfully}
 
   openfga-migrate:
+    restart: "on-failure:3"
     image: openfga/openfga:v1.14
     command: migrate
     environment: *openfga-env
@@ -149,6 +154,7 @@ services:
       postgres-init: {condition: service_completed_successfully}
 
   openfga:
+    restart: unless-stopped
     image: openfga/openfga:v1.14
     command: run
     environment:
@@ -167,6 +173,7 @@ services:
       keycloak: {condition: service_healthy}
 
   s3:
+    restart: unless-stopped
     image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
     command: server /data --console-address ":9001"
     environment:
@@ -183,6 +190,7 @@ services:
       - "127.0.0.1:${S3_CONSOLE_PORT:-9001}:9001"
 
   s3-init:
+    restart: "on-failure:3"
     image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
     depends_on:
       s3: {condition: service_healthy}
@@ -199,6 +207,7 @@ services:
     entrypoint: ["/bin/sh", "/init.sh"]
 
   lakekeeper-migrate:
+    restart: "on-failure:3"
     image: quay.io/lakekeeper/catalog:v0.15.3
     environment: *lakekeeper-env
     command: ["migrate"]
@@ -207,6 +216,7 @@ services:
       openfga: {condition: service_healthy}
 
   lakekeeper:
+    restart: unless-stopped
     image: quay.io/lakekeeper/catalog:v0.15.3
     environment: *lakekeeper-env
     command: ["serve"]
@@ -221,6 +231,7 @@ services:
       - "127.0.0.1:${LAKEKEEPER_PORT:-8181}:8181"
 
   trino:
+    restart: unless-stopped
     image: trinodb/trino:484
     # Without a limit Trino sizes its heap to most of the machine. jvm.config is the image's
     # own with the heap at half the limit instead of 80%: the rest is needed outside the heap.
@@ -249,6 +260,7 @@ services:
 
   # A local certificate authority and Trino's certificate, made once.
   tls-init:
+    restart: "on-failure:3"
     image: opensource-stackable-openmetadata/airflow:local
     user: "0:0"
     entrypoint: ["python", "/opt/platform/tls/init.py"]
@@ -260,7 +272,8 @@ services:
   # Decides what a Trino user may do. Holds no data of its own: the access sync loads
   # who is in which group and what the contracts classify.
   opa:
-    image: openpolicyagent/opa:1.10.1
+    restart: unless-stopped
+    image: openpolicyagent/opa:1.20.2
     command:
       - run
       - --server
@@ -276,6 +289,7 @@ services:
       - ./platform/opa:/policies:ro
 
   airflow-init:
+    restart: "on-failure:3"
     <<: *airflow-common
     environment:
       <<: *airflow-env
@@ -289,6 +303,7 @@ services:
   # Airflow connections and temporary keys for each domain's part of the landing zone.
   # The only place that holds the admin identity and the two landing zone identities.
   access-sync:
+    restart: "on-failure:3"
     <<: *airflow-common
     environment:
       <<: *airflow-env
@@ -327,10 +342,11 @@ services:
       access-sync: {condition: service_completed_successfully}
 
   airflow-apiserver:
+    restart: unless-stopped
     <<: *airflow-common
     command: api-server
     ports:
-      - "127.0.0.1:${AIRFLOW_PORT:-8080}:8080"
+      - "127.0.0.1:8080:8080"
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
       interval: 10s
@@ -341,6 +357,8 @@ services:
       airflow-init: {condition: service_completed_successfully}
 
   airflow-scheduler:
+    restart: unless-stopped
+    mem_limit: 4g
     <<: *airflow-common
     command: scheduler
     depends_on:
@@ -351,6 +369,7 @@ services:
       catalog-init: {condition: service_completed_successfully, required: false}
 
   airflow-dag-processor:
+    restart: unless-stopped
     <<: *airflow-common
     command: dag-processor
     depends_on:
@@ -360,6 +379,7 @@ services:
   # A Streamlit app on a gold table. It has no rights on the data: people log in through
   # the identity provider and every query runs as the person looking.
   dashboard:
+    restart: unless-stopped
     build:
       context: ./platform/streamlit
     image: opensource-stackable-openmetadata/streamlit:local
@@ -368,7 +388,7 @@ services:
       OIDC_DASHBOARD_SECRET: ${OIDC_DASHBOARD_SECRET:-}
       OIDC_REALM_URL: http://keycloak:8080/realms/platform
       OIDC_BROWSER_REALM_URL: http://localhost:${KEYCLOAK_PORT:-8082}/realms/platform
-      APP_URL: http://localhost:${DASHBOARD_PORT:-8501}
+      APP_URL: http://localhost:8501
       TRINO_HOST: trino
       TRINO_PORT: "8443"
       TRINO_CA: /opt/platform/tls/ca.pem
@@ -376,7 +396,7 @@ services:
       - ./apps/sales_overview:/app:ro
       - tls-public:/opt/platform/tls:ro
     ports:
-      - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
+      - "127.0.0.1:8501:8501"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
       interval: 5s
@@ -388,6 +408,7 @@ services:
   # --- Profile "catalog": OpenMetadata. Enable with COMPOSE_PROFILES=catalog in .env. ---
 
   openmetadata-db-init:
+    restart: "on-failure:3"
     profiles: [catalog]
     image: postgres:17
     environment:
@@ -401,11 +422,15 @@ services:
       postgres: {condition: service_healthy}
 
   elasticsearch:
+    restart: unless-stopped
+    mem_limit: 1536m
     profiles: [catalog]
     image: docker.elastic.co/elasticsearch/elasticsearch:9.3.0
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
+      # A local disk is shared with everything else and usually fairly full.
+      cluster.routing.allocation.disk.threshold_enabled: "false"
       ES_JAVA_OPTS: -Xms512m -Xmx512m
     volumes:
       - elasticsearch-data:/usr/share/elasticsearch/data
@@ -415,6 +440,7 @@ services:
       retries: 30
 
   openmetadata-migrate:
+    restart: "on-failure:3"
     profiles: [catalog]
     image: docker.getcollate.io/openmetadata/server:2.1.1
     command: ./bootstrap/openmetadata-ops.sh migrate
@@ -443,7 +469,7 @@ services:
       AUTHENTICATION_RESPONSE_TYPE: code
       AUTHENTICATION_AUTHORITY: http://localhost:${KEYCLOAK_PORT:-8082}/realms/platform
       AUTHENTICATION_CLIENT_ID: openmetadata-ui
-      AUTHENTICATION_CALLBACK_URL: http://localhost:${OPENMETADATA_PORT:-8585}/callback
+      AUTHENTICATION_CALLBACK_URL: http://localhost:8585/callback
       AUTHENTICATION_PUBLIC_KEYS: "[http://keycloak:8080/realms/platform/protocol/openid-connect/certs,http://localhost:8585/api/v1/system/config/jwks]"
       AUTHENTICATION_EMAIL_CLAIM: email
       AUTHENTICATION_DISPLAY_NAME_CLAIM: name
@@ -457,11 +483,13 @@ services:
       elasticsearch: {condition: service_healthy}
 
   openmetadata-server:
+    restart: unless-stopped
+    mem_limit: 2g
     profiles: [catalog]
     image: docker.getcollate.io/openmetadata/server:2.1.1
     environment: *openmetadata-env
     ports:
-      - "127.0.0.1:${OPENMETADATA_PORT:-8585}:8585"
+      - "127.0.0.1:8585:8585"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:8586/healthcheck"]
       interval: 10s
@@ -471,6 +499,7 @@ services:
       openmetadata-migrate: {condition: service_completed_successfully}
 
   catalog-init:
+    restart: "on-failure:3"
     <<: *airflow-common
     profiles: [catalog]
     environment:

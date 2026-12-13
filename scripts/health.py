@@ -181,7 +181,7 @@ def airflow_follows_domains(env: dict[str, str]) -> bool:
         env={
             **os.environ,
             "DEMO_USER_PASSWORD": env["DEMO_USER_PASSWORD"],
-            "AIRFLOW_URL": f"http://localhost:{env['AIRFLOW_PORT']}",
+            "AIRFLOW_URL": "http://localhost:8080",
         },
     )
     if result.returncode != 0:
@@ -208,7 +208,7 @@ def as_a_browser(env: dict[str, str], script: str, *people: str) -> subprocess.C
         env={
             **os.environ,
             "DEMO_USER_PASSWORD": env["DEMO_USER_PASSWORD"],
-            "OPENMETADATA_URL": f"http://localhost:{env.get('OPENMETADATA_PORT', '8585')}",
+            "OPENMETADATA_URL": "http://localhost:8585",
             "OIDC_BROWSER_REALM_URL": (
                 f"http://localhost:{env.get('KEYCLOAK_PORT', '8082')}/realms/platform"
             ),
@@ -245,11 +245,11 @@ def main() -> int:
     checks: list[tuple[str, Callable[[], bool]]] = [
         (
             "airflow api",
-            lambda: http_ok(f"http://localhost:{env['AIRFLOW_PORT']}/api/v2/monitor/health"),
+            lambda: http_ok("http://localhost:8080/api/v2/monitor/health"),
         ),
         (
             "dashboard",
-            lambda: http_ok(f"http://localhost:{env.get('DASHBOARD_PORT', '8501')}/_stcore/health"),
+            lambda: http_ok("http://localhost:8501/_stcore/health"),
         ),
         ("trino", lambda: compose_ok("trino", "curl", "-sf", "http://localhost:8080/v1/info")),
         ("lakekeeper", lambda: http_ok(f"http://localhost:{env['LAKEKEEPER_PORT']}/health")),

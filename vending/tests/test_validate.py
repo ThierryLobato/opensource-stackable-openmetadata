@@ -127,3 +127,22 @@ def test_domain_unknown_to_identity_provider_reported(repo: Path, product_dir: P
     unknown = validate_product(product_dir, repo / "dbt", lint=False, domains={"other"})
     assert known == []
     assert any("does not exist in the identity provider" in issue for issue in unknown)
+
+
+def test_contract_rule_on_other_schema_reported(repo: Path, product_dir: Path) -> None:
+    def add(contract: dict) -> None:
+        contract["schema"][0]["quality"] = [
+            {"type": "sql", "query": "SELECT COUNT(*) FROM lake.finance__gold.ledger"}
+        ]
+
+    edit_yaml(product_dir / "contract.odcs.yaml", add)
+    assert any("mentions finance__gold" in issue for issue in issues(repo, product_dir))
+
+
+@pytest.mark.parametrize("path", ["finance/ledger", "sales/customers", "orders"])
+def test_reading_outside_own_landing_zone_reported(
+    repo: Path, product_dir: Path, path: str
+) -> None:
+    sources = repo / "dbt" / "models" / "sales" / "orders" / "sources.yml"
+    sources.write_text(sources.read_text().replace("/sales/orders/", f"/{path}/"))
+    assert any("only its own part of the landing zone" in i for i in issues(repo, product_dir))

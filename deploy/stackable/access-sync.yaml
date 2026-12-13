@@ -1,6 +1,7 @@
 # The access sync, every two minutes: namespaces, roles and grants in the catalog, the
-# policy engine's data as a ConfigMap, the service identities as Secrets and as Airflow
-# connections, and one Airflow role per domain group.
+# policy engine's data as a ConfigMap, the service identities and each domain's temporary
+# landing zone keys as Secrets and as Airflow connections, and one Airflow role per domain
+# group. The only holder of the two landing zone identities those keys are derived from.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: access-sync, namespace: platform}
@@ -48,6 +49,9 @@ spec:
                 - {name: S3_ENDPOINT, value: "http://s3:9000"}
                 - {name: OIDC_PLATFORM_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_PLATFORM_ADMIN_SECRET}}}
                 - {name: S3_LAKEKEEPER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LAKEKEEPER_SECRET}}}
+                - {name: LANDING_BUCKET, value: "${LANDING_BUCKET}"}
+                - {name: S3_INGESTION_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_INGESTION_SECRET}}}
+                - {name: S3_LANDING_READER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LANDING_READER_SECRET}}}
                 - {name: AIRFLOW__CORE__AUTH_MANAGER, value: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager}
                 - {name: AIRFLOW__CORE__LOAD_EXAMPLES, value: "false"}
                 - {name: METADATA_DATABASE_USERNAME, valueFrom: {secretKeyRef: {name: airflow-db, key: username}}}

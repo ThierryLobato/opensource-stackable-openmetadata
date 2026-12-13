@@ -30,5 +30,8 @@ COPY catalog/pyproject.toml catalog/uv.lock /opt/catalog-runtime/
 RUN UV_PROJECT_ENVIRONMENT="$CATALOG_VENV" uv sync --frozen --no-cache \
         --project /opt/catalog-runtime --python 3.11
 
+# Where runs write; a volume mounted here takes over this owner.
+RUN install -d -o airflow -g 0 /opt/platform/work
+
 USER airflow
 RUN "$PLATFORM_VENV/bin/python" -c "import duckdb; duckdb.sql('INSTALL httpfs; INSTALL iceberg')"

@@ -5,6 +5,7 @@ import data.trino
 platform := {
 	"groups": {
 		"service-account-svc-sales": ["domain-sales-owner"],
+		"service-account-svc-sales-test": ["domain-sales-tester"],
 		"anna": ["domain-sales-consumer"],
 		"bob": ["domain-sales-consumer", "domain-sales-confidential"],
 		"carol": ["domain-finance-consumer"],
@@ -31,10 +32,12 @@ test_consumer_sees_rows_of_own_values if {
 
 test_row_group_all_lifts_the_filter if count(filters("anna", ["domain-sales-consumer", "domain-sales-store_id-all"])) == 0
 
-test_owner_and_contract_test_see_all_rows if {
+test_owner_and_tester_see_all_rows if {
 	count(filters("erin", ["domain-sales-owner"])) == 0
-	count(filters("service-account-contract-test", ["platform-reader-gold"])) == 0
+	count(filters("service-account-svc-sales-test", ["domain-sales-tester"])) == 0
 }
+
+test_tester_of_other_domain_sees_no_rows if filters("service-account-svc-finance-test", ["domain-finance-tester"]) == {{"expression": "false"}}
 
 test_row_value_cannot_break_out_of_the_filter if {
 	groups := ["domain-sales-consumer", "domain-sales-store_id-x' OR '1'='1"]
@@ -83,6 +86,18 @@ test_internal_visible_for_consumer if not masked(column("anna", "id"))
 test_uncontracted_column_masked_for_consumer if masked(column("bob", "_dlt_id"))
 
 test_owner_sees_everything if not masked(column("service-account-svc-sales", "name"))
+
+test_tester_sees_everything_in_own_gold if {
+	allowed(table("service-account-svc-sales-test", "SelectFromColumns", "sales__gold"))
+	not masked(column("service-account-svc-sales-test", "name"))
+}
+
+test_tester_reads_no_other_layer_or_domain if {
+	not allowed(table("service-account-svc-sales-test", "SelectFromColumns", "sales__silver"))
+	not allowed(table("service-account-svc-sales-test", "SelectFromColumns", "finance__gold"))
+}
+
+test_tester_cannot_write if not allowed(table("service-account-svc-sales-test", "InsertIntoTable", "sales__gold"))
 
 
 customer_column(name) := {"column": {"catalogName": "lake", "schemaName": "sales__gold", "tableName": "customers", "columnName": name}}

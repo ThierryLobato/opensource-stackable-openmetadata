@@ -82,7 +82,6 @@ def main() -> None:
         "job",
         "postgres-init",
         "s3-init",
-        "airflow-connections",
         "catalog-init",
         "--ignore-not-found",
     )

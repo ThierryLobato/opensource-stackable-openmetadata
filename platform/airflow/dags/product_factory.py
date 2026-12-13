@@ -23,8 +23,37 @@ from vend.product import Engine, Product, load_product, product_directories
 
 PLATFORM = Path(os.environ.get("PLATFORM_DIR", "/opt/platform"))
 PYTHON = "/opt/platform-venv/bin/python"
+# dbt's artifacts and the contract test's outcome, where the catalog sync picks them up.
+TARGET = Path(os.environ.get("DBT_TARGET_DIR", PLATFORM / "dbt" / "target"))
+# What a task gets from the worker it runs in: where things are, never a key. The worker's
+# own secrets, its database address and the key its connections are encrypted with, are
+# not handed down. This is no wall: a task is still a process of the worker's user.
+INHERITED = (
+    "PATH",
+    "HOME",
+    "LANG",
+    "TZ",
+    "JAVA_HOME",
+    "PLATFORM_DIR",
+    "DBT_PROFILES_DIR",
+    "DBT_PROJECT_DIR",
+    "DBT_LOG_PATH",
+    "LANDING_BUCKET",
+    "S3_ENDPOINT",
+    "S3_REGION",
+    "LAKE_CATALOG_URI",
+    "LAKE_TOKEN_URI",
+    "LAKE_WAREHOUSE",
+    "TRINO_HOST",
+    "TRINO_PORT",
+    "TRINO_CA",
+)
 
 log = logging.getLogger(__name__)
+
+
+def task_env(**own: str) -> dict[str, str]:
+    return {name: os.environ[name] for name in INHERITED if name in os.environ} | own
 
 
 def ingest_command(product: Product) -> str:
@@ -32,6 +61,8 @@ def ingest_command(product: Product) -> str:
     args = [
         PYTHON,
         str(PLATFORM / "ingestion" / "rest_api_to_landing.py"),
+        "--domain",
+        product.domain,
         "--product",
         product.name,
         "--base-url",
@@ -59,7 +90,7 @@ def dbt_command(product: Product, target: str, layers: tuple[str, ...]) -> str:
             "--project-dir",
             str(dbt),
             "--target-path",
-            str(dbt / "target" / product.dag_id / target),
+            str(TARGET / product.dag_id / target),
         ]
     )
 
@@ -72,8 +103,7 @@ def with_trino_token(variable: str, command: str) -> str:
 
 
 def contract_command(product: Product) -> str:
-    # The outcome is kept next to the dbt artifacts, where the catalog sync picks it up.
-    result = PLATFORM / "dbt" / "target" / product.dag_id / "contract_test.json"
+    result = TARGET / product.dag_id / "contract_test.json"
     test = shlex.join(
         [
             "datacontract",
@@ -86,14 +116,19 @@ def contract_command(product: Product) -> str:
             "json",
         ]
     )
-    # The contract names Trino as the compose stack knows it; where Trino is reached
-    # differs per environment, so the test runs on a copy with this environment's address.
-    here = (
-        'contract=$(mktemp --suffix .yaml) && sed -E "s/^( +host: ).*/\\1$TRINO_HOST/;'
-        f' s/^( +port: ).*/\\1$TRINO_PORT/" {shlex.quote(str(product.contract_path))}'
-        ' > "$contract"'
+    # The test runs on a copy whose server is this environment's Trino and the product's
+    # own gold schema, whatever the contract says.
+    here = shlex.join(
+        [
+            "python",
+            str(PLATFORM / "access" / "contract_here.py"),
+            str(product.contract_path),
+            product.schema("gold"),
+        ]
     )
-    return with_trino_token("DATACONTRACT_TRINO_JWT_TOKEN", f'{here} && {test} "$contract"')
+    return with_trino_token(
+        "DATACONTRACT_TRINO_JWT_TOKEN", f'contract=$({here}) && {test} "$contract"'
+    )
 
 
 def asset(product: Product) -> Asset:
@@ -121,17 +156,20 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
             f"engine:{product.spec.engine.value}",
         ],
     ) as dag:
-        # Each storage key reaches only the task that needs it: writing the landing zone
-        # for ingestion, reading it for bronze. Silver and gold use the catalog's
-        # short-lived credentials and get no key at all.
+        # Each storage key reaches only the task that needs it, and only the landing zone
+        # of the product's own domain: writing for ingestion, reading for bronze. Silver
+        # and gold use the catalog's short-lived credentials and get no key at all.
+        writer = f"conn.landing_{product.domain}_writer"
+        reader = f"conn.landing_{product.domain}_reader"
         ingest = BashOperator(
             task_id="ingest",
             bash_command=ingest_command(product),
-            env={
-                "S3_ACCESS_KEY": "{{ conn.landing_writer.login }}",
-                "S3_SECRET_KEY": "{{ conn.landing_writer.password }}",
-            },
-            append_env=True,
+            env=task_env(
+                S3_ACCESS_KEY=f"{{{{ {writer}.login }}}}",
+                S3_SECRET_KEY=f"{{{{ {writer}.password }}}}",
+                S3_SESSION_TOKEN=f"{{{{ {writer}.extra_dejson.session_token }}}}",
+            ),
+            append_env=False,
         )
         # Bronze reads the Parquet landing zone, which only DuckDB does well without a
         # cluster, so it is the same for every product; the product's engine starts at silver.
@@ -144,12 +182,13 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
         dbt_bronze = BashOperator(
             task_id="dbt_bronze",
             bash_command=dbt_command(product, Engine.DUCKDB.value, ("bronze",)),
-            env={
+            env=task_env(
                 **identity,
-                "LANDING_READ_KEY": "{{ conn.landing_reader.login }}",
-                "LANDING_READ_SECRET": "{{ conn.landing_reader.password }}",
-            },
-            append_env=True,
+                LANDING_READ_KEY=f"{{{{ {reader}.login }}}}",
+                LANDING_READ_SECRET=f"{{{{ {reader}.password }}}}",
+                LANDING_READ_TOKEN=f"{{{{ {reader}.extra_dejson.session_token }}}}",
+            ),
+            append_env=False,
         )
         dbt_build = BashOperator(
             task_id="dbt_build",
@@ -158,20 +197,22 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
             )
             if product.spec.engine is Engine.TRINO
             else dbt_command(product, product.spec.engine.value, ("silver", "gold")),
-            env=identity,
-            append_env=True,
+            env=task_env(**identity),
+            append_env=False,
         )
+        tester = f"conn.test_{product.domain}"
         contract_test = BashOperator(
             task_id="contract_test",
             bash_command=contract_command(product),
-            # A read-only identity of its own: it sees gold and can change nothing.
-            env={
-                "LAKE_CLIENT_ID": "{{ conn.trino_contract_test.login }}",
-                "LAKE_CLIENT_SECRET": "{{ conn.trino_contract_test.password }}",
-                "DATACONTRACT_TRINO_AUTHENTICATION": "jwt",
-                "REQUESTS_CA_BUNDLE": os.environ.get("TRINO_CA", ""),
-            },
-            append_env=True,
+            # The domain's own test identity: it reads this domain's gold as the contract
+            # describes it and can change nothing.
+            env=task_env(
+                LAKE_CLIENT_ID=f"{{{{ {tester}.login }}}}",
+                LAKE_CLIENT_SECRET=f"{{{{ {tester}.password }}}}",
+                DATACONTRACT_TRINO_AUTHENTICATION="jwt",
+                REQUESTS_CA_BUNDLE=os.environ.get("TRINO_CA", ""),
+            ),
+            append_env=False,
             outlets=[asset(product)],
         )
         ingest >> dbt_bronze >> dbt_build >> contract_test

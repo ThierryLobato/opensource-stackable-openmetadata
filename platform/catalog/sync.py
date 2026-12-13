@@ -26,6 +26,7 @@ from vend.dependencies import foreign_refs
 from vend.product import Engine, Product, load_product, product_directories
 
 PLATFORM = Path(os.environ.get("PLATFORM_DIR", "/opt/platform"))
+TARGET = Path(os.environ.get("DBT_TARGET_DIR", PLATFORM / "dbt" / "target"))
 SERVER = os.environ["OPENMETADATA_URL"].rstrip("/")
 TOKEN = os.environ["OPENMETADATA_TOKEN"]
 SERVICE = "trino"
@@ -102,7 +103,7 @@ def ingest_tables() -> None:
 def ingest_dbt(product: Product) -> bool:
     """Load the artifacts of the product's last silver and gold build, if it has run."""
     upstream_models = foreign_refs(product, PLATFORM / "dbt")
-    target = PLATFORM / "dbt" / "target" / product.dag_id / product.spec.engine.value
+    target = TARGET / product.dag_id / product.spec.engine.value
     manifest = target / "manifest.json"
     if not manifest.is_file():
         return False
@@ -326,7 +327,7 @@ def tally(checks: list[dict[str, Any]]) -> dict[str, int]:
 
 def contract_outcome(product: Product) -> dict[str, Any] | None:
     """What the product's last contract test found; OpenMetadata cannot run it itself."""
-    file = PLATFORM / "dbt" / "target" / product.dag_id / "contract_test.json"
+    file = TARGET / product.dag_id / "contract_test.json"
     if not file.exists():
         return None
     run = json.loads(file.read_text())
@@ -351,13 +352,14 @@ def landing_containers(
     """The folders the ingest task fills, one per resource, under one for the product."""
     source = product.spec.source
     common = {"service": LANDING, "domains": [product.domain], "owners": owners}
+    landing = naming.landing_path(product.domain, product.name)
     folder = api.put(
         "/containers",
         {
             **common,
             "name": product.name,
             "description": f"What the ingest task of {product.dag_id} fetched.",
-            "fullPath": f"s3://{LANDING_BUCKET}/{product.name}",
+            "fullPath": f"s3://{LANDING_BUCKET}/{landing}",
         },
     )
     return {
@@ -368,7 +370,7 @@ def landing_containers(
                 "name": resource,
                 "parent": reference(folder, "container"),
                 "description": f"Parquet files of {source.base_url}/{resource}, one per run.",
-                "fullPath": f"s3://{LANDING_BUCKET}/{product.name}/{resource}",
+                "fullPath": f"s3://{LANDING_BUCKET}/{landing}/{resource}",
                 "fileFormats": ["parquet"],
             },
         )

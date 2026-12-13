@@ -32,6 +32,16 @@ def model_path(domain: str, product: str) -> str:
     return f"models/{domain}/{product}"
 
 
+def landing_prefix(domain: str) -> str:
+    """The part of the landing zone a domain's keys reach."""
+    return domain
+
+
+def landing_path(domain: str, product: str) -> str:
+    """Where a product's source data lands, inside its domain's part."""
+    return f"{landing_prefix(domain)}/{product}"
+
+
 def asset_name(domain: str, product: str) -> str:
     """The Airflow asset a product updates when a run passed its contract test."""
     return f"product/{domain}/{product}"

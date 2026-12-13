@@ -48,6 +48,9 @@ x-airflow-common: &airflow-common
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
     DBT_PROFILES_DIR: /opt/platform/dbt
     DBT_PROJECT_DIR: /opt/platform/dbt
+    # The repository is mounted read-only; what a run writes goes to a volume.
+    DBT_TARGET_DIR: /opt/platform/work/target
+    DBT_LOG_PATH: /opt/platform/work/logs
     PYTHONPATH: /opt/platform/vending
     # The catalog DAG only exists when the catalog profile is switched on in .env.
     COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
@@ -58,17 +61,18 @@ x-airflow-common: &airflow-common
     AIRFLOW_BROWSER_URL: http://localhost:${AIRFLOW_PORT:-8080}
     DASHBOARD_BROWSER_URL: http://localhost:${DASHBOARD_PORT:-8501}
   volumes:
-    - ./platform/airflow/dags:/opt/airflow/dags
+    - ./platform/airflow/dags:/opt/airflow/dags:ro
     - ./platform/airflow/webserver_config.py:/opt/airflow/webserver_config.py:ro
-    - ./dbt:/opt/platform/dbt
-    - ./products:/opt/platform/products
-    - ./platform/ingestion:/opt/platform/ingestion
+    - ./dbt:/opt/platform/dbt:ro
+    - ./products:/opt/platform/products:ro
+    - ./platform/ingestion:/opt/platform/ingestion:ro
     - ./vending/vend:/opt/platform/vending/vend:ro
     - ./platform/catalog:/opt/platform/catalog:ro
     - ./apps:/opt/platform/apps:ro
     - ./platform/access:/opt/platform/access:ro
     - tls-public:/opt/platform/tls:ro
     - airflow-logs:/opt/airflow/logs
+    - airflow-work:/opt/platform/work
   depends_on: &airflow-depends-on
     postgres-init: {condition: service_completed_successfully}
 
@@ -133,7 +137,7 @@ services:
       retries: 40
       start_period: 20s
     ports:
-      - "${KEYCLOAK_PORT:-8082}:8080"
+      - "127.0.0.1:${KEYCLOAK_PORT:-8082}:8080"
     depends_on:
       postgres-init: {condition: service_completed_successfully}
 
@@ -175,8 +179,8 @@ services:
       interval: 3s
       retries: 20
     ports:
-      - "${S3_PORT:-9000}:9000"
-      - "${S3_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${S3_PORT:-9000}:9000"
+      - "127.0.0.1:${S3_CONSOLE_PORT:-9001}:9001"
 
   s3-init:
     image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
@@ -214,7 +218,7 @@ services:
       lakekeeper-migrate: {condition: service_completed_successfully}
       s3-init: {condition: service_completed_successfully}
     ports:
-      - "${LAKEKEEPER_PORT:-8181}:8181"
+      - "127.0.0.1:${LAKEKEEPER_PORT:-8181}:8181"
 
   trino:
     image: trinodb/trino:484
@@ -241,7 +245,7 @@ services:
       tls-init: {condition: service_completed_successfully}
       opa: {condition: service_started}
     ports:
-      - "${TRINO_PORT:-8081}:8443"
+      - "127.0.0.1:${TRINO_PORT:-8081}:8443"
 
   # A local certificate authority and Trino's certificate, made once.
   tls-init:
@@ -281,8 +285,9 @@ services:
       _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
     command: version
 
-  # Reads the domains from the identity provider and turns them into namespaces, grants
-  # and one Airflow connection per domain. The only place that holds the admin identity.
+  # Reads the domains from the identity provider and turns them into namespaces, grants,
+  # Airflow connections and temporary keys for each domain's part of the landing zone.
+  # The only place that holds the admin identity and the two landing zone identities.
   access-sync:
     <<: *airflow-common
     environment:
@@ -290,10 +295,13 @@ services:
       OIDC_PLATFORM_ADMIN_SECRET: ${OIDC_PLATFORM_ADMIN_SECRET:-}
       LAKE_BUCKET: ${LAKE_BUCKET}
       S3_LAKEKEEPER_SECRET: ${S3_LAKEKEEPER_SECRET:-}
+      S3_INGESTION_SECRET: ${S3_INGESTION_SECRET:-}
+      S3_LANDING_READER_SECRET: ${S3_LANDING_READER_SECRET:-}
       OPA_URL: http://opa:8181
       OPA_ADMIN_TOKEN: ${OPA_ADMIN_TOKEN:-}
     entrypoint: ["python", "/opt/platform/access/sync.py"]
     depends_on:
+      s3-init: {condition: service_completed_successfully}
       opa: {condition: service_started}
       airflow-init: {condition: service_completed_successfully}
       lakekeeper: {condition: service_healthy}
@@ -308,6 +316,8 @@ services:
       OIDC_PLATFORM_ADMIN_SECRET: ${OIDC_PLATFORM_ADMIN_SECRET:-}
       LAKE_BUCKET: ${LAKE_BUCKET}
       S3_LAKEKEEPER_SECRET: ${S3_LAKEKEEPER_SECRET:-}
+      S3_INGESTION_SECRET: ${S3_INGESTION_SECRET:-}
+      S3_LANDING_READER_SECRET: ${S3_LANDING_READER_SECRET:-}
       OPA_URL: http://opa:8181
       OPA_ADMIN_TOKEN: ${OPA_ADMIN_TOKEN:-}
       PYTHONUNBUFFERED: "1"
@@ -316,23 +326,11 @@ services:
     depends_on:
       access-sync: {condition: service_completed_successfully}
 
-  airflow-connections-init:
-    <<: *airflow-common
-    environment:
-      <<: *airflow-env
-      S3_INGESTION_SECRET: ${S3_INGESTION_SECRET:-}
-      S3_LANDING_READER_SECRET: ${S3_LANDING_READER_SECRET:-}
-    volumes:
-      - ./platform/airflow/init_connections.py:/opt/platform/init_connections.py:ro
-    entrypoint: ["python", "/opt/platform/init_connections.py"]
-    depends_on:
-      airflow-init: {condition: service_completed_successfully}
-
   airflow-apiserver:
     <<: *airflow-common
     command: api-server
     ports:
-      - "${AIRFLOW_PORT:-8080}:8080"
+      - "127.0.0.1:${AIRFLOW_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
       interval: 10s
@@ -348,7 +346,6 @@ services:
     depends_on:
       <<: *airflow-depends-on
       airflow-init: {condition: service_completed_successfully}
-      airflow-connections-init: {condition: service_completed_successfully}
       access-sync: {condition: service_completed_successfully}
       # Only present with the catalog profile; it stores the token catalog_sync uses.
       catalog-init: {condition: service_completed_successfully, required: false}
@@ -379,7 +376,7 @@ services:
       - ./apps/sales_overview:/app:ro
       - tls-public:/opt/platform/tls:ro
     ports:
-      - "${DASHBOARD_PORT:-8501}:8501"
+      - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
       interval: 5s
@@ -464,7 +461,7 @@ services:
     image: docker.getcollate.io/openmetadata/server:2.1.1
     environment: *openmetadata-env
     ports:
-      - "${OPENMETADATA_PORT:-8585}:8585"
+      - "127.0.0.1:${OPENMETADATA_PORT:-8585}:8585"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:8586/healthcheck"]
       interval: 10s
@@ -491,3 +488,4 @@ volumes:
   postgres-data:
   s3-data:
   airflow-logs:
+  airflow-work:

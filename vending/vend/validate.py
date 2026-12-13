@@ -13,6 +13,9 @@ from vend.product import Product, load_product, load_valid_products
 
 CATALOG = "lake"
 CONTRACT_SERVER = "trino"
+_LAYER_SCHEMA = re.compile(rf"\b[a-z][a-z0-9_]*{naming.SEPARATOR}(?:{'|'.join(naming.LAYERS)})\b")
+_LANDING_BUCKET = "{{ env_var('LANDING_BUCKET') }}"
+_LANDING_LOCATION = re.compile(r"s3a?://[^'\")\s]+")
 
 
 def _format(error: ValidationError) -> list[str]:
@@ -68,6 +71,29 @@ def _contract_issues(product: Product) -> list[str]:
             f"contract server '{CONTRACT_SERVER}' must be type trino, catalog {CATALOG}, "
             f"schema {gold}"
         )
+    # The contract's quality rules are SQL the platform runs; they stay inside the product's
+    # own gold schema. The policy engine refuses anything else, this says so before a run.
+    foreign = sorted(set(_LAYER_SCHEMA.findall(product.contract_path.read_text())) - {gold})
+    if foreign:
+        issues.append(
+            f"contract mentions {', '.join(foreign)}; it may only refer to its own schema {gold}"
+        )
+    return issues
+
+
+def _landing_issues(product: Product, dbt_dir: Path) -> list[str]:
+    """A product reads the landing zone only where its own ingestion writes."""
+    own = f"s3://<landing>/{naming.landing_path(product.domain, product.name)}/"
+    issues = []
+    models = dbt_dir / product.model_path
+    for file in sorted(path for path in models.rglob("*") if path.is_file()):
+        text = file.read_text().replace(_LANDING_BUCKET, "<landing>")
+        for location in _LANDING_LOCATION.findall(text):
+            if not location.startswith(own):
+                issues.append(
+                    f"{file.relative_to(models).as_posix()} reads {location}; a product reads "
+                    f"only its own part of the landing zone, {own}"
+                )
     return issues
 
 
@@ -163,6 +189,7 @@ def validate_product(
         _name_issues(product)
         + _contract_issues(product)
         + _model_issues(product, dbt_dir)
+        + _landing_issues(product, dbt_dir)
         + _dependency_issues(product, dbt_dir)
     )
     if domains is not None and product.domain not in domains:

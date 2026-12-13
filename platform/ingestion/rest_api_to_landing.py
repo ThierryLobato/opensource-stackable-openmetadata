@@ -7,7 +7,9 @@ import dlt
 from dlt.sources.rest_api import rest_api_source
 
 
-def run(product: str, base_url: str, resources: list[str], params: dict[str, str]) -> None:
+def run(
+    domain: str, product: str, base_url: str, resources: list[str], params: dict[str, str]
+) -> None:
     source = rest_api_source(
         {
             "client": {"base_url": base_url},
@@ -19,10 +21,12 @@ def run(product: str, base_url: str, resources: list[str], params: dict[str, str
         }
     )
     destination = dlt.destinations.filesystem(
-        bucket_url=f"s3://{os.environ['LANDING_BUCKET']}",
+        # The key reaches the domain's own part of the landing zone and nothing else.
+        bucket_url=f"s3://{os.environ['LANDING_BUCKET']}/{domain}",
         credentials={
             "aws_access_key_id": os.environ["S3_ACCESS_KEY"],
             "aws_secret_access_key": os.environ["S3_SECRET_KEY"],
+            "aws_session_token": os.environ["S3_SESSION_TOKEN"],
             "endpoint_url": os.environ["S3_ENDPOINT"],
         },
     )
@@ -42,12 +46,13 @@ def parse_params(pairs: list[str]) -> dict[str, str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--domain", required=True)
     parser.add_argument("--product", required=True)
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--resource", action="append", required=True, dest="resources")
     parser.add_argument("--param", action="append", default=[], dest="params")
     args = parser.parse_args()
-    run(args.product, args.base_url, args.resources, parse_params(args.params))
+    run(args.domain, args.product, args.base_url, args.resources, parse_params(args.params))
 
 
 if __name__ == "__main__":

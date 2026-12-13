@@ -2,7 +2,8 @@
 
 The identity provider is the only place where domains exist: a domain is a pair of
 groups `domain-<name>-owner` and `domain-<name>-consumer` plus a client `svc-<name>`
-that its pipelines run as. This script reads them and makes sure that:
+that its pipelines run as and a client `svc-<name>-test` that its contract tests run as.
+This script reads them and makes sure that:
 
 - the catalog is bootstrapped and has its warehouse;
 - every domain has its three namespaces;
@@ -13,6 +14,9 @@ that its pipelines run as. This script reads them and makes sure that:
 - the policy engine behind Trino knows who is in which group and how the contracts
   classify each column;
 - Airflow has one connection per service identity that pipelines run as;
+- every domain has keys for its own part of the landing zone, one to write and one to
+  read. They are temporary: each round hands out fresh ones, so a domain that is gone or
+  a sync that has stopped ends the access by itself;
 - what the identity provider no longer says is withdrawn: memberships, roles of groups
   that are gone, and connections of domains that are gone. Namespaces and their tables
   are never dropped, they only become unreachable.
@@ -33,9 +37,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import boto3
 import requests
+from botocore.exceptions import BotoCoreError, ClientError
 
-from vend import policy
+from vend import naming, policy
 
 KEYCLOAK = os.environ.get("KEYCLOAK_URL", "http://keycloak:8080")
 REALM = os.environ.get("KEYCLOAK_REALM", "platform")
@@ -54,7 +60,6 @@ PRODUCTS = Path(os.environ.get("PRODUCTS_DIR", "/opt/platform/products"))
 SERVICE_ACCOUNT = "service-account-"
 # Read-only service identities, and the Airflow connection each gets.
 READERS = {
-    "contract-test": "trino_contract_test",
     "openmetadata": "trino_openmetadata",
     "domain-reader": "idp_reader",
 }
@@ -66,6 +71,20 @@ GRANTS = {
     "owner": {layer: ("describe", "select", "create", "modify") for layer in LAYERS},
     "consumer": {"gold": ("describe", "select")},
 }
+# The two identities of the landing zone, and what a domain's key of each kind may do in
+# the domain's own part. This script is the only holder of their secrets.
+LANDING_BUCKET = os.environ["LANDING_BUCKET"]
+LANDING_KEYS = {
+    "writer": (
+        "ingestion",
+        "S3_INGESTION_SECRET",
+        ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+    ),
+    "reader": ("landing-reader", "S3_LANDING_READER_SECRET", ["s3:GetObject"]),
+}
+LANDING_KEY_SECONDS = int(os.environ.get("LANDING_KEY_SECONDS", "3600"))
+# Connections this script owns: one that no longer follows from the identity provider goes.
+OWNED_CONNECTIONS = ("domain_", "test_", "landing_")
 
 
 @dataclass(frozen=True)
@@ -183,6 +202,45 @@ def load_policy_data(groups: dict[str, list[dict[str, str]]]) -> None:
     print(f"policy engine: loaded groups of {len(by_user)} identities")
 
 
+def landing_key(domain: str, kind: str) -> dict[str, str]:
+    """A temporary key for the domain's own part of the landing zone, as a connection."""
+    parent, variable, actions = LANDING_KEYS[kind]
+    bucket = f"arn:aws:s3:::{LANDING_BUCKET}"
+    prefix = naming.landing_prefix(domain)
+    session_policy = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": actions, "Resource": [f"{bucket}/{prefix}/*"]},
+            {
+                "Effect": "Allow",
+                "Action": ["s3:ListBucket"],
+                "Resource": [bucket],
+                "Condition": {"StringLike": {"s3:prefix": [f"{prefix}/*"]}},
+            },
+            {"Effect": "Allow", "Action": ["s3:GetBucketLocation"], "Resource": [bucket]},
+        ],
+    }
+    sts = boto3.client(
+        "sts",
+        endpoint_url=os.environ["S3_ENDPOINT"],
+        region_name=os.environ["S3_REGION"],
+        aws_access_key_id=parent,
+        aws_secret_access_key=os.environ[variable],
+    )
+    # The object store has no roles; it narrows the caller's own rights to the policy.
+    key = sts.assume_role(
+        RoleArn="arn:aws:iam::000000000000:role/landing",
+        RoleSessionName=f"{domain}-{kind}",
+        Policy=json.dumps(session_policy),
+        DurationSeconds=LANDING_KEY_SECONDS,
+    )["Credentials"]
+    return {
+        "login": key["AccessKeyId"],
+        "password": key["SecretAccessKey"],
+        "extra": json.dumps({"session_token": key["SessionToken"]}),
+    }
+
+
 def kube_apply(kind: str, body: dict[str, Any]) -> None:
     """Create or replace an object in this pod's namespace, as its service account."""
     session = requests.Session()
@@ -195,13 +253,17 @@ def kube_apply(kind: str, body: dict[str, Any]) -> None:
     response.raise_for_status()
 
 
-def store_secrets(identities: dict[str, Identity]) -> None:
-    for name, who in identities.items():
+def store_secrets(connections: dict[str, dict[str, str]]) -> None:
+    for name, connection in connections.items():
         kube_apply(
             "secrets",
             {
                 "metadata": {"name": f"identity-{name.replace('_', '-')}"},
-                "stringData": {"clientId": who.client_id, "clientSecret": who.secret},
+                "stringData": {
+                    "clientId": connection["login"],
+                    "clientSecret": connection["password"],
+                    **json.loads(connection.get("extra", "{}")),
+                },
             },
         )
 
@@ -360,10 +422,9 @@ def ensure_airflow_roles(domain_names: list[str]) -> None:
     airflow("sync-perm", "--include-dags")
 
 
-def store_connections(identities: dict[str, Identity]) -> None:
+def store_connections(connections: dict[str, dict[str, str]]) -> None:
     connections = {
-        name: {"conn_type": "generic", "login": who.client_id, "password": who.secret}
-        for name, who in identities.items()
+        name: {"conn_type": "generic", **connection} for name, connection in connections.items()
     }
     # Imported from a private file so no secret shows up in a process listing.
     with tempfile.TemporaryDirectory() as directory:
@@ -385,6 +446,7 @@ def main() -> None:
     warehouse_id = ensure_warehouse(catalog)
     groups = memberships(keycloak)
     identities: dict[str, Identity] = {}
+    landing: dict[str, dict[str, str]] = {}
     for domain, roles in sorted(domains(groups).items()):
         namespaces = {
             layer: ensure_namespace(catalog, warehouse_id, f"{domain}__{layer}") for layer in LAYERS
@@ -412,11 +474,17 @@ def main() -> None:
             withdrawn = set_members(catalog, role_id, set(services))
             if withdrawn:
                 print(f"domain {domain}: withdrew {withdrawn} member(s) from role {role}")
-        service = identity(keycloak, f"svc-{domain}")
-        if service is None:
-            print(f"domain {domain}: no client svc-{domain}, so no pipeline identity")
-        else:
-            identities[f"domain_{domain}"] = service
+        for client_id, connection, purpose in (
+            (f"svc-{domain}", f"domain_{domain}", "pipeline"),
+            (f"svc-{domain}-test", f"test_{domain}", "contract test"),
+        ):
+            service = identity(keycloak, client_id)
+            if service is None:
+                print(f"domain {domain}: no client {client_id}, so no {purpose} identity")
+            else:
+                identities[connection] = service
+        for kind in LANDING_KEYS:
+            landing[f"landing_{domain}_{kind}"] = landing_key(domain, kind)
         print(f"domain {domain}: namespaces and roles {', '.join(sorted(roles))} in place")
 
     # Trino reaches the catalog as one identity for all its users, so it holds rights on
@@ -441,18 +509,21 @@ def main() -> None:
             catalog.call("DELETE", f"/management/v1/role/{role_id}")
             print(f"catalog: removed role {name}, its group is gone")
     load_policy_data(groups)
+    connections = landing | {
+        name: {"login": who.client_id, "password": who.secret} for name, who in identities.items()
+    }
     if NAMESPACE:
-        store_secrets(identities)
-        print(f"kubernetes: stored identities {', '.join(sorted(identities)) or '(none)'}")
+        store_secrets(connections)
+        print(f"kubernetes: stored identities {', '.join(sorted(connections)) or '(none)'}")
     ensure_airflow_roles(sorted(domains(groups)))
-    store_connections(identities)
-    for name in stored_connections() - set(identities):
-        if name.startswith("domain_"):
+    store_connections(connections)
+    for name in stored_connections() - set(connections):
+        if name.startswith(OWNED_CONNECTIONS):
             subprocess.run(
                 ["airflow", "connections", "delete", name], check=True, capture_output=True
             )
             print(f"airflow: removed connection {name}, its domain is gone")
-    print(f"airflow: stored connections {', '.join(sorted(identities)) or '(none)'}")
+    print(f"airflow: stored connections {', '.join(sorted(connections)) or '(none)'}")
 
 
 def repeat(seconds: int) -> None:
@@ -460,7 +531,13 @@ def repeat(seconds: int) -> None:
         time.sleep(seconds)
         try:
             main()
-        except (requests.RequestException, RuntimeError, subprocess.CalledProcessError) as error:
+        except (
+            requests.RequestException,
+            RuntimeError,
+            subprocess.CalledProcessError,
+            BotoCoreError,
+            ClientError,
+        ) as error:
             # Keep going: the next round may find the service back.
             print(f"sync failed, retrying in {seconds}s: {error}")
 

@@ -64,6 +64,7 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
         "dialect": SQLFLUFF_DIALECT[request.engine],
         "api_version": SUPPORTED_API_VERSION,
         "gold_schema": naming.schema(request.domain, "gold"),
+        "landing_path": naming.landing_path(request.domain, request.product),
     }
     product_dir = root / "products" / request.domain / request.product
     models = root / "dbt" / naming.model_path(request.domain, request.product)

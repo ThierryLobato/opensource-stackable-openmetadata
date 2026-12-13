@@ -2,6 +2,8 @@
 # node, so the cluster uses the same files as the compose stack. The ports are where the
 # host reaches the services: Airflow, OpenMetadata and the app on the addresses compose
 # uses, so the compose stack must be stopped; Trino and Keycloak on ports of their own.
+# They listen on this machine only: Keycloak speaks plain HTTP and nothing here is meant
+# for the network.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: platform
@@ -10,8 +12,8 @@ nodes:
     extraMounts:
       - {hostPath: ., containerPath: /repo, readOnly: true}
     extraPortMappings:
-      - {containerPort: 30880, hostPort: 8080, protocol: TCP}
-      - {containerPort: 30885, hostPort: 8585, protocol: TCP}
-      - {containerPort: 30851, hostPort: 8501, protocol: TCP}
-      - {containerPort: 30843, hostPort: 9443, protocol: TCP}
-      - {containerPort: 30882, hostPort: 9082, protocol: TCP}
+      - {containerPort: 30880, hostPort: 8080, listenAddress: "127.0.0.1", protocol: TCP}
+      - {containerPort: 30885, hostPort: 8585, listenAddress: "127.0.0.1", protocol: TCP}
+      - {containerPort: 30851, hostPort: 8501, listenAddress: "127.0.0.1", protocol: TCP}
+      - {containerPort: 30843, hostPort: 9443, listenAddress: "127.0.0.1", protocol: TCP}
+      - {containerPort: 30882, hostPort: 9082, listenAddress: "127.0.0.1", protocol: TCP}

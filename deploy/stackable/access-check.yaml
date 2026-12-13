@@ -1,5 +1,6 @@
-# The same check as on compose: what Trino lets each kind of user do. Run the DAGs
-# sales__customers and sales__orders first; without their tables it checks only part.
+# The same checks as on compose: what Trino lets each kind of user do, and that the landing
+# zone keys of one domain stop at that domain. Run the DAGs sales__customers and
+# sales__orders first; without their tables the first checks only part.
 apiVersion: batch/v1
 kind: Job
 metadata: {name: access-check, namespace: platform}
@@ -14,7 +15,7 @@ spec:
         - name: check
           image: opensource-stackable-openmetadata/airflow-stackable:local
           imagePullPolicy: Never
-          command: [sh, -c, "$PY /probes/trino_access.py && echo access check finished"]
+          command: [sh, -c, "$PY /probes/trino_access.py && python /probes/landing_access.py && echo access check finished"]
           env:
             - {name: PY, value: /opt/platform-venv/bin/python}
             - {name: TRINO_HOST, value: trino-coordinator.platform.svc.cluster.local}
@@ -23,6 +24,15 @@ spec:
             - {name: LAKE_TOKEN_URI, value: "http://keycloak:8080/realms/platform/protocol/openid-connect/token"}
             - {name: SERVICE_CLIENT_ID, valueFrom: {secretKeyRef: {name: identity-domain-sales, key: clientId}}}
             - {name: SERVICE_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: identity-domain-sales, key: clientSecret}}}
+            - {name: S3_ENDPOINT, value: "http://s3:9000"}
+            - {name: S3_REGION, valueFrom: {secretKeyRef: {name: platform-env, key: S3_REGION}}}
+            - {name: LANDING_BUCKET, valueFrom: {secretKeyRef: {name: platform-env, key: LANDING_BUCKET}}}
+            - {name: LANDING_WRITER_KEY, valueFrom: {secretKeyRef: {name: identity-landing-sales-writer, key: clientId}}}
+            - {name: LANDING_WRITER_SECRET, valueFrom: {secretKeyRef: {name: identity-landing-sales-writer, key: clientSecret}}}
+            - {name: LANDING_WRITER_TOKEN, valueFrom: {secretKeyRef: {name: identity-landing-sales-writer, key: session_token}}}
+            - {name: LANDING_READER_KEY, valueFrom: {secretKeyRef: {name: identity-landing-sales-reader, key: clientId}}}
+            - {name: LANDING_READER_SECRET, valueFrom: {secretKeyRef: {name: identity-landing-sales-reader, key: clientSecret}}}
+            - {name: LANDING_READER_TOKEN, valueFrom: {secretKeyRef: {name: identity-landing-sales-reader, key: session_token}}}
             - {name: DEMO_USER_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: DEMO_USER_PASSWORD}}}
           volumeMounts:
             - {name: probes, mountPath: /probes, readOnly: true}

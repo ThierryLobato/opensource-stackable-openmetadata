@@ -45,7 +45,7 @@ spec:
     volumeMounts:
       - {name: dags, mountPath: /opt/airflow/dags, readOnly: true}
       - {name: dbt, mountPath: /opt/platform/dbt, readOnly: true}
-      - {name: work, mountPath: /opt/platform/dbt/target}
+      - {name: work, mountPath: /opt/platform/work}
       - {name: products, mountPath: /opt/platform/products, readOnly: true}
       - {name: ingestion, mountPath: /opt/platform/ingestion, readOnly: true}
       - {name: vend, mountPath: /opt/platform/vending/vend, readOnly: true}
@@ -64,6 +64,7 @@ spec:
       PYTHONPATH: /stackable/app/log_config:/opt/platform/vending
       DBT_PROFILES_DIR: /opt/platform/dbt
       DBT_PROJECT_DIR: /opt/platform/dbt
+      DBT_TARGET_DIR: /opt/platform/work/target
       DBT_LOG_PATH: /tmp/dbt-logs
       LAKE_CATALOG_URI: http://lakekeeper:8181/catalog
       LAKE_WAREHOUSE: "${LAKE_WAREHOUSE}"
@@ -107,35 +108,6 @@ spec:
     envOverrides: *env
     config:
       resources: {cpu: {min: 100m, max: "2"}, memory: {limit: 1536Mi}}
----
-# The storage keys as encrypted Airflow connections; the DAG factory hands each to the one
-# task that needs it. Run again after the keys change.
-apiVersion: batch/v1
-kind: Job
-metadata: {name: airflow-connections, namespace: platform}
-spec:
-  backoffLimit: 20
-  template:
-    spec:
-      restartPolicy: OnFailure
-      containers:
-        - name: init
-          image: opensource-stackable-openmetadata/airflow-stackable:local
-          imagePullPolicy: Never
-          command: [python, /init_connections.py]
-          env:
-            - {name: S3_INGESTION_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_INGESTION_SECRET}}}
-            - {name: S3_LANDING_READER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LANDING_READER_SECRET}}}
-            - {name: AIRFLOW__CORE__AUTH_MANAGER, value: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager}
-            - {name: AIRFLOW__CORE__LOAD_EXAMPLES, value: "false"}
-            - {name: METADATA_DATABASE_USERNAME, valueFrom: {secretKeyRef: {name: airflow-db, key: username}}}
-            - {name: METADATA_DATABASE_PASSWORD, valueFrom: {secretKeyRef: {name: airflow-db, key: password}}}
-            - {name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN, value: "postgresql+psycopg2://$(METADATA_DATABASE_USERNAME):$(METADATA_DATABASE_PASSWORD)@postgres:5432/airflow"}
-                # Made by the Airflow operator; connections are encrypted with it.
-            - {name: AIRFLOW__CORE__FERNET_KEY, valueFrom: {secretKeyRef: {name: airflow-fernet-key, key: FERNET_KEY}}}
-          resources: {requests: {memory: 256Mi}, limits: {memory: 2Gi}}
-          volumeMounts: [{name: script, mountPath: /init_connections.py, readOnly: true}]
-      volumes: [{name: script, hostPath: {path: /repo/platform/airflow/init_connections.py, type: File}}]
 ---
 # Airflow on the host: http://localhost:8080
 apiVersion: v1

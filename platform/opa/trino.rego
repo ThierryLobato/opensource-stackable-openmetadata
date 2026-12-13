@@ -36,10 +36,14 @@ reads_gold(schema) if {
 	sprintf("domain-%s-consumer", [domain_of(schema)]) in groups
 }
 
-reads_gold(schema) if {
+# The identity a domain's contract tests run as. It has to see what the contract
+# describes, so nothing is masked or filtered for it, in its own domain only.
+tests(schema) if {
 	layer_of(schema) == "gold"
-	"platform-reader-gold" in groups
+	sprintf("domain-%s-tester", [domain_of(schema)]) in groups
 }
+
+reads_gold(schema) if tests(schema)
 
 can_read(schema) if owns(schema)
 
@@ -146,7 +150,7 @@ columnMask := {"expression": "NULL"} if {
 	column.catalogName == catalog
 	contains(column.schemaName, "__")
 	not owns(column.schemaName)
-	not "platform-reader-gold" in groups
+	not tests(column.schemaName)
 	not offered(column)
 }
 
@@ -197,7 +201,7 @@ rowFilters contains {"expression": expression} if {
 	table.catalogName == catalog
 	filter_column := platform.row_filters[table.schemaName][table.tableName]
 	not owns(table.schemaName)
-	not "platform-reader-gold" in groups
+	not tests(table.schemaName)
 	prefix := sprintf("domain-%s-%s-", [domain_of(table.schemaName), filter_column])
 	values := {trim_prefix(group, prefix) | some group in groups; startswith(group, prefix)}
 	not "all" in values

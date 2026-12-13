@@ -263,6 +263,10 @@ def main() -> int:
                 env={"DEMO_USER_PASSWORD": env["DEMO_USER_PASSWORD"]},
             ),
         ),
+        (
+            "least privilege: a domain's landing zone keys stop at that domain",
+            lambda: probe("landing_access.py"),
+        ),
         ("least privilege: service database roles have no admin rights", roles_are_plain),
         *(
             (f"least privilege: role {role} reaches only its own database", role_is_confined(role))

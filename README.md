@@ -4,9 +4,15 @@ A data product vending machine: an open source data platform where a team orders
 The pull request contains a data contract and a product definition; the platform provides
 ingestion, medallion layers, contract checks and metadata registration.
 
-**Status:** the vending machine works for products fed by a REST API, on DuckDB, Trino or
-Spark, with Polars for Python models: `vend new` scaffolds a product and Airflow runs it end
-to end. Domains come from the identity provider and are enforced in the catalog, in Trino
+**Every product chooses its own engine.** One line in the product definition, `engine:
+duckdb`, `trino` or `spark`, decides what builds its silver and gold tables, with Polars
+for models that are easier in Python. The choice stays with the team that owns the product
+and costs nothing downstream: every engine writes Iceberg tables to the same catalog, so
+products read each other, consumers query them and the catalog shows them the same way,
+whatever built them.
+
+**Status:** the vending machine works for products fed by a REST API, on each of those
+engines: `vend new` scaffolds a product and Airflow runs it end to end. Domains come from the identity provider and are enforced in the catalog, in Trino
 (per domain, column and row) and in Airflow. OpenMetadata is the shell around it: tables,
 lineage, pipelines, contracts and apps. It runs with Docker Compose, and on a local
 Kubernetes cluster with [Stackable](#on-kubernetes-with-stackable). It is built for local
@@ -84,10 +90,41 @@ table has a gold model. Open a pull request; once merged, Airflow shows a DAG na
    and runs the tests.
 4. `contract_test`: the gold tables are checked against the contract through Trino.
 
-### Choosing an engine
+### Choose your engine
 
-All engines write Iceberg tables to the same catalog, so a product can read any other
-product's tables regardless of what built them.
+The engine is a property of the product, not of the platform:
+
+```yaml
+# products/sales/menu/product.yml
+engine: spark
+```
+
+```mermaid
+flowchart LR
+    yml["product.yml<br/>engine: ..."]
+    subgraph engines["dbt builds silver and gold on the product's engine"]
+        duckdb["DuckDB<br/>default"]
+        polars["DuckDB with Polars<br/>Python models"]
+        trino["Trino"]
+        spark["Spark"]
+    end
+    yml --> engines
+    iceberg[("one Iceberg catalog<br/>Lakekeeper")]
+    duckdb --> iceberg
+    polars --> iceberg
+    trino --> iceberg
+    spark --> iceberg
+    iceberg --> other["other products<br/>ref() across engines"]
+    iceberg --> people["consumers<br/>through Trino"]
+    iceberg --> catalog["OpenMetadata<br/>each table tagged with its engine"]
+```
+
+What stays the same whatever a product picks: the contract and its test, the domain's
+identity and rights, the schemas `<domain>__bronze`, `__silver` and `__gold`, the order
+between products, and how the product shows up in OpenMetadata, where each table carries a
+tag with the engine that built it. What changes is one line and the SQL dialect of the
+models. `sales/order_items` shows it end to end: a Polars model on DuckDB that joins its own
+data to a table Spark built, read by consumers through Trino.
 
 | Engine | Use it when | Limits here |
 |---|---|---|
@@ -96,8 +133,15 @@ product's tables regardless of what built them.
 | `trino` | Queries are large or join many products; you want the engine consumers also query with. | No Python models. Shares the one Trino node with the contract tests. |
 | `spark` | You need Spark SQL or already have Spark logic. | Runs as a local session inside the Airflow worker: slow to start and no cluster behind it. |
 
-SQL differs per engine. The scaffold writes Trino and Spark models in SQL both accept and
-marks each file with its lint dialect (`-- sqlfluff:dialect:trino`).
+Bronze is the one layer without a choice: DuckDB loads the landing zone for every product,
+and the product's engine starts at silver. SQL differs per engine. The scaffold writes
+Trino and Spark models in SQL both accept and marks each file with its lint dialect
+(`-- sqlfluff:dialect:trino`).
+
+One thing does depend on the engine today. A product on Trino reads another domain's gold
+through the policy engine, so it gets that table masked and filtered; a product on DuckDB
+or Spark reads through the catalog and gets it whole. Within a domain there is no
+difference.
 
 ### Example products
 
@@ -197,10 +241,18 @@ Least privilege is a requirement of this project. What holds today, and is check
 - Airflow, Lakekeeper and OpenMetadata each have their own database role, without admin
   rights, that reaches only its own database.
 - Object storage has one identity per job: `lakekeeper` for the lake bucket, `ingestion`
-  to write the landing bucket and `landing-reader` to read it.
-- The storage keys are encrypted Airflow connections, handed to the one task that needs
-  them: ingestion gets the write key, bronze the read key, silver, gold and the contract
-  test get none. The Airflow services and Trino hold no secret that belongs to another service.
+  to write the landing bucket and `landing-reader` to read it. Only the access sync holds
+  the last two.
+- The landing zone has a part per domain, `<domain>/<product>/`. Each round the sync
+  derives two temporary keys per domain from those identities, one to write and one to
+  read that domain's part and nothing else, and stores them as encrypted Airflow
+  connections. They last an hour, so a sync that stops ends the access by itself. The
+  factory hands them to the one task that needs them: ingestion gets its domain's write
+  key, bronze its read key, silver, gold and the contract test get none. `vend validate`
+  refuses a product that reads outside `<domain>/<product>/`.
+- A task starts with a fixed list of settings and the keys named above, not with the
+  environment of the Airflow service it runs in. The Airflow services and Trino hold no
+  secret that belongs to another service, and they mount the repository read-only.
 - The Postgres superuser and the storage root key are used by the init containers only.
 
 - The catalog serves nothing without a token from the identity provider, and every action
@@ -209,8 +261,11 @@ Least privilege is a requirement of this project. What holds today, and is check
 
 - Trino accepts queries only over TLS with a token from the identity provider. A policy
   engine (OPA) decides per user: owners work in their own domain, consumers read its gold
-  schema, and nobody else gets in. The contract test and the catalog sync have read-only
-  identities of their own.
+  schema, and nobody else gets in. The catalog sync has a read-only identity of its own.
+- A contract test runs as the test identity of the product's own domain. It reads that
+  domain's gold as the contract describes it, unmasked and unfiltered, reads nothing of
+  another domain and can change nothing. The test's server is set by the platform, not by
+  the contract, and `vend validate` refuses a contract that mentions another schema.
 - A consumer sees a column only if the contract offers it. Columns the contract classifies
   `confidential` or `restricted` are masked unless the identity provider puts the consumer
   in the group for that classification; columns that are not in the contract are masked too.
@@ -220,10 +275,26 @@ Least privilege is a requirement of this project. What holds today, and is check
 - A sync repeats every two minutes, so leaving a group in the identity provider ends the
   access in Trino and the catalog without a restart.
 
-What does not hold yet, and why this stack is for local development only: everyone who
-can log in to OpenMetadata sees the metadata of every domain, a row filter does not carry
-over to the products built from a table, and Keycloak runs in development mode over plain
-HTTP.
+What does not hold yet, and why this stack is for local development only:
+
+- **Airflow is one zone of trust.** The tasks of every domain run as the same user next to
+  Airflow's own secrets. On compose that is the scheduler's container, with the database
+  address and the key the connections are encrypted with. On Kubernetes every task has a
+  pod of its own, but all of one kind: the operator gives each the database address and
+  the secret that signs Airflow's API tokens. The code of a
+  product, a dbt Python model for one, is code the platform runs. Handing a task only its
+  own keys keeps honest products apart; it does not stop a product that goes looking for
+  the keys of another domain. Reviewing what a product's pull request runs is the control
+  until tasks of a domain run under an identity of their own.
+- Trino reaches the catalog as one identity with rights on the whole warehouse, so the
+  policy engine is the only thing between a Trino user and every table.
+- The access sync can read the secret of every client in the realm, is the catalog's
+  administrator, and holds the two landing zone identities.
+- Everyone who can log in to OpenMetadata sees the metadata of every domain.
+- A row filter or a column mask does not carry over to the products built from a table.
+- Product names are unique across domains, because dbt model names are.
+- Keycloak runs in development mode over plain HTTP. All published ports listen on this
+  machine only.
 
 ### Domains
 
@@ -236,11 +307,15 @@ example realm that has the domains `sales` and `finance`.
 | group `domain-<domain>-owner` | schemas `<domain>__bronze`, `__silver`, `__gold`; a catalog role that may read and write them |
 | group `domain-<domain>-consumer` | a catalog role that may read `<domain>__gold` |
 | client `svc-<domain>` | the identity the domain's DAGs run as, stored as an Airflow connection |
+| group `domain-<domain>-tester` and client `svc-<domain>-test` | the identity the domain's contract tests run as |
 
 | group `domain-<domain>-<classification>` | consumers in it see the columns of that classification unmasked |
 
-To add a domain, create the groups and the client in the identity provider; the sync picks
-it up within two minutes. `uv run poe validate-domains` refuses a product whose domain the
+To add a domain, create the groups and the clients in the identity provider; the sync picks
+it up within two minutes. Both clients are confidential with service accounts enabled.
+`svc-<domain>` has the default scopes `lakekeeper` and `trino` and its service account is a
+member of the owner group; `svc-<domain>-test` has the scope `trino` and its service
+account is a member of the tester group. `uv run poe validate-domains` refuses a product whose domain the
 identity provider does not know. Removing a group withdraws its rights; schemas and tables
 are never dropped. `uv run vend codeowners --org <organisation>` prints a CODEOWNERS file
 that makes each domain's owner group the reviewer of its products.
@@ -319,16 +394,16 @@ flowchart TB
         sync --> openfga
     end
 
-    subgraph run["One product DAG in Airflow"]
+    subgraph run["Apache Airflow: one DAG per product"]
         ingest["ingest<br/>dlt"]
-        bronze["dbt_bronze"]
-        build["dbt_build<br/>silver and gold"]
+        bronze["dbt_bronze<br/>DuckDB"]
+        build["dbt_build, silver and gold<br/>DuckDB, Trino or Spark<br/>Polars in Python models"]
         test["contract_test<br/>datacontract-cli"]
         ingest --> bronze --> build --> test
     end
 
     subgraph lake["The lake"]
-        landing[("landing zone<br/>Parquet files")]
+        landing[("landing zone<br/>Parquet files per domain")]
         iceberg[("bronze, silver, gold<br/>Iceberg tables")]
         lakekeeper["Lakekeeper<br/>REST catalog"]
         lakekeeper --- iceberg
@@ -338,10 +413,10 @@ flowchart TB
     factory --> run
     ingest --> landing
     landing --> bronze
-    bronze -- "DuckDB, Trino or Spark<br/>as the product's domain" --> lakekeeper
-    build --> lakekeeper
+    bronze -- "as the product's domain" --> lakekeeper
+    build -- "as the product's domain" --> lakekeeper
     openfga --> lakekeeper
-    sync -- "roles per domain" --> run
+    sync -- "per domain: roles, identities<br/>and landing zone keys" --> run
 
     trino["Trino<br/>TLS, tokens only"]
     opa --> trino
@@ -352,7 +427,7 @@ flowchart TB
     people --> app --> trino
 
     subgraph catalog["The shell: OpenMetadata"]
-        catalogsync["catalog_sync DAG"]
+        catalogsync["catalog_sync DAG<br/>in Airflow"]
         openmetadata["OpenMetadata<br/>tables with their engine, contracts and results,<br/>owners, pipelines, apps, and lineage<br/>from landing zone to app"]
         catalogsync --> openmetadata
     end
@@ -397,7 +472,7 @@ pipelines and contracts show up in it.
 flowchart LR
     subgraph stackable["Run by Stackable operators"]
         direction TB
-        s_airflow["Airflow<br/>one pod per task"]
+        s_airflow["Airflow<br/>one pod per task,<br/>DuckDB and Spark run in it"]
         s_trino["Trino"]
         s_opa["OPA"]
         s_secret["secret operator<br/>TLS certificates"]
@@ -475,7 +550,7 @@ kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs 
 | Postgres, object storage, Keycloak, OpenFGA, Lakekeeper | `deploy/stackable/platform.yaml` | plain manifests, same images and init scripts as compose |
 | OpenMetadata, Elasticsearch | `deploy/stackable/openmetadata.yaml` | plain manifests, same login as compose |
 | Streamlit app | `deploy/stackable/dashboard.yaml` | plain manifest; queries Trino as the person logged in |
-| Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data to a ConfigMap, the service identities to Secrets and Airflow connections, and the domain roles to Airflow |
+| Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data to a ConfigMap, the service identities and landing zone keys to Secrets and Airflow connections, and the domain roles to Airflow |
 
 Secrets go from `.env` into a Kubernetes Secret and are never written into a manifest. The
 pods read files straight from the repository, which kind mounts into its node, so this

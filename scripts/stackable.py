@@ -92,6 +92,7 @@ def main() -> None:
         "trino.yaml",
         "airflow.yaml",
         "openmetadata.yaml",
+        "dashboard.yaml",
     ):
         text = Template((MANIFESTS / manifest).read_text()).safe_substitute(settings)
         print(kubectl("apply", "-f", "-", stdin=text).strip())

@@ -1,0 +1,55 @@
+# The Streamlit app on a gold table. It has no rights on the data: people log in through
+# the identity provider and every query runs as the person looking.
+# On the host: http://localhost:8501
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: dashboard, namespace: platform}
+spec:
+  selector: {matchLabels: {app: dashboard}}
+  template:
+    metadata: {labels: {app: dashboard}}
+    spec:
+      # The certificate volume is readable for this group only.
+      securityContext: {fsGroup: 1000}
+      containers:
+        - name: dashboard
+          image: opensource-stackable-openmetadata/streamlit:local
+          imagePullPolicy: Never
+          env:
+            - {name: OIDC_DASHBOARD_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_DASHBOARD_SECRET}}}
+            - {name: OIDC_REALM_URL, value: "http://keycloak:8080/realms/platform"}
+            - {name: OIDC_BROWSER_REALM_URL, value: "http://localhost:9082/realms/platform"}
+            - {name: APP_URL, value: "http://localhost:8501"}
+            - {name: TRINO_HOST, value: trino-coordinator.platform.svc.cluster.local}
+            - {name: TRINO_PORT, value: "8443"}
+            - {name: TRINO_CA, value: /opt/platform/tls/ca.crt}
+          ports: [{containerPort: 8501}]
+          readinessProbe:
+            httpGet: {path: /_stcore/health, port: 8501}
+            periodSeconds: 5
+          resources: {requests: {memory: 128Mi}, limits: {memory: 512Mi}}
+          volumeMounts:
+            - {name: app, mountPath: /app, readOnly: true}
+            - {name: tls, mountPath: /opt/platform/tls, readOnly: true}
+      volumes:
+        - {name: app, hostPath: {path: /repo/apps/sales_overview}}
+        # Only the public certificate of the cluster's authority is used, to verify Trino.
+        - name: tls
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  secrets.stackable.tech/class: tls
+                  secrets.stackable.tech/scope: pod
+              spec:
+                storageClassName: secrets.stackable.tech
+                accessModes: [ReadWriteOnce]
+                resources: {requests: {storage: "1"}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: dashboard, namespace: platform}
+spec:
+  type: NodePort
+  selector: {app: dashboard}
+  ports: [{port: 8501, nodePort: 30851}]

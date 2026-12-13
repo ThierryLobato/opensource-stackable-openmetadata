@@ -1,6 +1,7 @@
 # One node. Run kind from the repository root: the repository is mounted read-only into the
 # node, so the cluster uses the same files as the compose stack. The ports are where the
-# host reaches Trino and Keycloak in the cluster.
+# host reaches the services: Airflow, OpenMetadata and the app on the addresses compose
+# uses, so the compose stack must be stopped; Trino and Keycloak on ports of their own.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: platform
@@ -9,5 +10,8 @@ nodes:
     extraMounts:
       - {hostPath: ., containerPath: /repo, readOnly: true}
     extraPortMappings:
+      - {containerPort: 30880, hostPort: 8080, protocol: TCP}
+      - {containerPort: 30885, hostPort: 8585, protocol: TCP}
+      - {containerPort: 30851, hostPort: 8501, protocol: TCP}
       - {containerPort: 30843, hostPort: 9443, protocol: TCP}
       - {containerPort: 30882, hostPort: 9082, protocol: TCP}

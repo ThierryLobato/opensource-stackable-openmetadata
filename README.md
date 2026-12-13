@@ -305,7 +305,7 @@ flowchart TB
     subgraph identity["Identity and access"]
         keycloak["Keycloak<br/>domains are groups"]
         sync["access sync<br/>every two minutes"]
-        opa["OPA<br/>who reads what, column masks"]
+        opa["OPA<br/>who reads what,<br/>column masks, row filters"]
         openfga["OpenFGA<br/>rights in the catalog"]
         keycloak --> sync
         sync --> opa
@@ -341,15 +341,20 @@ flowchart TB
     trino --> lakekeeper
     test --> trino
     people["people<br/>gold of their domain"] --> trino
+    app["Streamlit app<br/>queries as the person logged in"]
+    people --> app --> trino
 
-    subgraph catalog["Catalog, optional"]
+    subgraph catalog["The shell: OpenMetadata"]
         catalogsync["catalog_sync DAG"]
-        openmetadata["OpenMetadata<br/>tables, lineage, contracts,<br/>owners, pipelines"]
+        openmetadata["OpenMetadata<br/>tables with their engine, contracts and results,<br/>owners, pipelines, apps, and lineage<br/>from landing zone to app"]
         catalogsync --> openmetadata
     end
 
     test -- "passed" --> catalogsync
     trino --> catalogsync
+    landing -. "described in" .-> catalogsync
+    app -. "described in" .-> catalogsync
+    keycloak -- "login" --> app
     keycloak -- "teams, owners, login" --> openmetadata
     keycloak -- "login" --> run
 ```
@@ -358,7 +363,9 @@ A product is ordered with two files. The DAG factory turns them into a DAG that 
 the source into the landing zone, builds bronze, silver and gold as Iceberg tables with
 the engine the product chose, and tests gold against the contract. Keycloak is the one
 place where domains and their members exist; the access sync carries them to the catalog,
-to Trino's policies and to Airflow. People read through Trino only.
+to Trino's policies and to Airflow. People read through Trino only, directly or through an
+app that queries as them. OpenMetadata is the shell around it all: every table, pipeline,
+contract, app and the lineage between them is visible there.
 
 | Concern | Component |
 |---|---|
@@ -378,6 +385,40 @@ The same platform runs on a local Kubernetes cluster, with the
 [Stackable](https://stackable.tech) operators running Trino, the policy engine and Airflow.
 Compose stays the default. OpenMetadata is the shell here too: the same products, lineage,
 pipelines and contracts show up in it.
+
+```mermaid
+flowchart LR
+    subgraph stackable["Run by Stackable operators"]
+        direction TB
+        s_airflow["Airflow<br/>one pod per task"]
+        s_trino["Trino"]
+        s_opa["OPA"]
+        s_secret["secret operator<br/>TLS certificates"]
+    end
+
+    subgraph plain["Plain manifests"]
+        direction TB
+        p_keycloak["Keycloak"]
+        p_lakekeeper["Lakekeeper + OpenFGA"]
+        p_storage["Postgres, object storage"]
+        p_om["OpenMetadata + Elasticsearch"]
+        p_app["Streamlit app"]
+        p_sync["access sync<br/>CronJob"]
+    end
+
+    repo["this repository<br/>DAGs, dbt, products, rules"] -- "mounted read-only" --> s_airflow
+    env[".env"] -- "scripts/stackable.py" --> secrets["Kubernetes Secrets"]
+    p_sync -- "policy data as a ConfigMap" --> s_opa
+    p_sync -- "roles and connections" --> s_airflow
+    s_opa --> s_trino
+    s_secret --> s_trino
+    s_airflow --> s_trino
+    s_airflow --> p_lakekeeper
+    s_trino --> p_lakekeeper
+    s_airflow -- "catalog_sync" --> p_om
+    p_app --> s_trino
+    p_keycloak -- "login and tokens" --> stackable
+```
 
 It needs Docker with 16 GB of memory and some 20 GB of free disk, `kind`, `kubectl` and
 `stackablectl`. Stop the compose stack first, and run from the repository root:
@@ -402,16 +443,15 @@ kind load docker-image opensource-stackable-openmetadata/airflow-stackable:local
 uv run python scripts/stackable.py
 ```
 
-Keycloak is on <http://localhost:9082>. Airflow and OpenMetadata are reached through a
-port-forward, on the same addresses as with compose, and log in through Keycloak:
+The services are on fixed addresses on the host, and log in through Keycloak:
 
-```bash
-kubectl -n platform port-forward svc/airflow-webserver 8080
-```
-
-```bash
-kubectl -n platform port-forward svc/openmetadata-server 8585
-```
+| Service | Address |
+|---|---|
+| Airflow | <http://localhost:8080> |
+| OpenMetadata | <http://localhost:8585> |
+| Sales overview (Streamlit) | <http://localhost:8501> |
+| Keycloak | <http://localhost:9082> |
+| Trino | `https://localhost:9443`; its certificate names the cluster address, not localhost |
 
 Start the DAGs in Airflow as usual; every task runs in its own pod. After the DAGs
 `sales__customers` and `sales__orders` have run, the same access check as on compose runs
@@ -427,13 +467,13 @@ kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs 
 | Airflow 3.3 | `deploy/stackable/airflow.yaml` | Stackable operator with the image from `platform/airflow/Dockerfile.stackable`; Kubernetes executor; the same DAG factory and login |
 | Postgres, object storage, Keycloak, OpenFGA, Lakekeeper | `deploy/stackable/platform.yaml` | plain manifests, same images and init scripts as compose |
 | OpenMetadata, Elasticsearch | `deploy/stackable/openmetadata.yaml` | plain manifests, same login as compose |
+| Streamlit app | `deploy/stackable/dashboard.yaml` | plain manifest; queries Trino as the person logged in |
 | Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data to a ConfigMap, the service identities to Secrets and Airflow connections, and the domain roles to Airflow |
 
 Secrets go from `.env` into a Kubernetes Secret and are never written into a manifest. The
 pods read files straight from the repository, which kind mounts into its node, so this
 setup is for a local cluster only. The Spark product runs Spark inside its task pod, as in
-compose, not through the Stackable Spark operator; the Streamlit app does not run on the
-cluster yet, though the catalog shows it. The log of a task is gone with its pod.
+compose, not through the Stackable Spark operator. The log of a task is gone with its pod.
 
 ## License
 

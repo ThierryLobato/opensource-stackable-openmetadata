@@ -1,6 +1,5 @@
 # OpenMetadata, the shell around the platform: same image, login and settings as compose.
-# Stackable has no operator for it. Reach it with:
-#   kubectl -n platform port-forward svc/openmetadata-server 8585
+# Stackable has no operator for it. On the host: http://localhost:8585
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: elasticsearch, namespace: platform}
@@ -98,7 +97,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata: {name: openmetadata-server, namespace: platform}
-spec: {selector: {app: openmetadata}, ports: [{port: 8585}]}
+spec:
+  type: NodePort
+  selector: {app: openmetadata}
+  ports: [{port: 8585, nodePort: 30885}]
 ---
 # Sets up the bot the catalog sync works as, with a narrow policy, and stores its token as
 # an Airflow connection. The only place that holds OpenMetadata's admin identity.

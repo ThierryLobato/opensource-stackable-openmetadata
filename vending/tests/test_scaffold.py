@@ -9,7 +9,7 @@ from vend.product import Engine
 
 
 def test_plan_lists_every_file(tmp_path: Path, request_orders: scaffold.ScaffoldRequest) -> None:
-    files = {str(p.relative_to(tmp_path)) for p in scaffold.plan(request_orders, tmp_path)}
+    files = {p.relative_to(tmp_path).as_posix() for p in scaffold.plan(request_orders, tmp_path)}
     assert files == {
         "products/sales/orders/contract.odcs.yaml",
         "products/sales/orders/product.yml",

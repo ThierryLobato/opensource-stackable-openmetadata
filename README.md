@@ -229,6 +229,11 @@ OpenMetadata up to date. Unpause it once in Airflow. For each product it sets:
 
 Apps under `apps/` appear as dashboards that read the gold tables they name.
 
+![The app Sales overview in OpenMetadata, with the silver and gold tables it is built on](docs/images/openmetadata-lineage.webp)
+
+The lineage of the app `sales_overview`: silver, the gold tables of two products, and the
+app that reads them.
+
 Airflow only holds the token of a bot, `platform-sync`, that may maintain the entities the
 sync writes and nothing else: it cannot touch users, roles or policies. The token is valid
 for 30 days and renewed on every start.
@@ -367,8 +372,10 @@ example realm that has the domains `sales` and `finance`.
 
 | group `domain-<domain>-<classification>` | consumers in it see the columns of that classification unmasked |
 
-To add a domain, create the groups and the clients in the identity provider; the sync picks
-it up within two minutes. Both clients are confidential with service accounts enabled.
+To add a domain, create the groups and the clients in the identity provider, and add both
+clients to the permission `access-sync-reads-secrets` (Permissions, in the realm's
+admin console); the sync picks it up within two minutes. That permission is what lets the
+sync read the secrets of the domain clients and of no other client. Both clients are confidential with service accounts enabled.
 `svc-<domain>` has the default scopes `lakekeeper` and `trino` and its service account is a
 member of the owner group; `svc-<domain>-test` has the scope `trino` and its service
 account is a member of the tester group. `uv run poe validate-domains` refuses a product whose domain the

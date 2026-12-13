@@ -53,6 +53,7 @@ LAKEKEEPER = os.environ.get("LAKEKEEPER_URL", "http://lakekeeper:8181")
 TOKEN_URI = f"{KEYCLOAK}/realms/{REALM}/protocol/openid-connect/token"
 ADMIN_CLIENT = "platform-admin"
 TRINO_CLIENT = "trino"
+SECRETS_PERMISSION = "access-sync-reads-secrets"
 OPA = os.environ.get("OPA_URL")
 # Set on Kubernetes. There the policy engine reads its data from a ConfigMap and the
 # identities also go to Secrets, for what runs outside Airflow.
@@ -113,14 +114,14 @@ class Identity:
         return f"oidc~{self.subject}"
 
 
-def token(client_id: str, secret: str) -> str:
+def token(client_id: str, secret: str, scope: str = "lakekeeper") -> str:
     response = requests.post(
         TOKEN_URI,
         data={
             "grant_type": "client_credentials",
             "client_id": client_id,
             "client_secret": secret,
-            "scope": "lakekeeper",
+            "scope": scope,
         },
         timeout=30,
     )
@@ -146,13 +147,21 @@ class Api:
             return {}
 
 
-def identity(keycloak: Api, client_id: str) -> Identity | None:
+def identity(keycloak: Api, client_id: str, *, with_secret: bool = True) -> Identity | None:
     clients = keycloak.call("GET", f"/clients?clientId={client_id}")
     if not clients:
         return None
     internal = clients[0]["id"]
-    secret = keycloak.call("GET", f"/clients/{internal}/client-secret")["value"]
     subject = keycloak.call("GET", f"/clients/{internal}/service-account-user")["id"]
+    if not with_secret:
+        return Identity(client_id, "", subject)
+    try:
+        secret = keycloak.call("GET", f"/clients/{internal}/client-secret")["value"]
+    except RuntimeError as error:
+        raise RuntimeError(
+            f"cannot read the secret of {client_id}: add the client to the permission "
+            f"{SECRETS_PERMISSION} in the identity provider"
+        ) from error
     return Identity(client_id, secret, subject)
 
 
@@ -549,8 +558,11 @@ def most_domains_gone(groups: dict[str, list[dict[str, str]]], roles: dict[str, 
 
 
 def main() -> None:
-    admin = token(ADMIN_CLIENT, os.environ["OIDC_PLATFORM_ADMIN_SECRET"])
-    keycloak = Api(f"{KEYCLOAK}/admin/realms/{REALM}", admin)
+    secret = os.environ["OIDC_PLATFORM_ADMIN_SECRET"]
+    # Two tokens: the one the catalog receives is not valid for the identity provider's
+    # admin API.
+    admin = token(ADMIN_CLIENT, secret)
+    keycloak = Api(f"{KEYCLOAK}/admin/realms/{REALM}", token(ADMIN_CLIENT, secret, "kc-admin-api"))
     groups = memberships(keycloak)
     # First, and without the catalog: this is what ends a person's access in Trino.
     load_policy_data(groups)
@@ -581,7 +593,7 @@ def main() -> None:
 
     # Trino reaches the catalog as one identity for all its users, so it holds rights on
     # the whole warehouse; what each user may do is decided by the policy engine.
-    trino = identity(keycloak, TRINO_CLIENT)
+    trino = identity(keycloak, TRINO_CLIENT, with_secret=False)
     if trino:
         ensure_user(catalog, trino)
         grant(

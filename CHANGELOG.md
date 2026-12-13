@@ -1,13 +1,17 @@
 # Changelog
 
-What changed for someone who runs or builds on the platform. There is no release yet, so
-everything is under Unreleased.
+What changed for someone who runs or builds on the platform. Changes that are not in a
+release yet are under Unreleased.
 
 A line that starts with **Fresh start** changes something a running stack keeps in its
 volumes. After pulling it, run `uv run poe clean` and `uv run poe up` (compose), or delete
 and recreate the cluster; both throw the data away.
 
 ## Unreleased
+
+## 0.1.0 - 2026-12-13
+
+The first release: everything up to this point.
 
 ### Changed
 
@@ -21,6 +25,13 @@ and recreate the cluster; both throw the data away.
 - Silver holds the latest load only, so a record that is gone at the source disappears.
   Ingestion fails when the source answers with no rows.
 - Every gold table has `_loaded_at`, and all engines work in UTC.
+- **Fresh start.** Keycloak 26.8. Its Admin REST API only accepts a token that carries the
+  scope `kc-admin-api`; the realm now declares that scope and gives it to the two clients
+  that read groups. The access sync asks for a separate token for that API. Reading a
+  client's secret now takes the right to manage that client, so the realm has fine-grained
+  admin permissions switched on and the sync may manage the domain clients and no others;
+  a new domain's clients have to be added to that permission. A realm is imported once, so a running stack keeps the old realm and
+  its access sync stops working until the stack is started fresh.
 - Base images are pinned on digest, the Iceberg jars are checked against their checksum
   and GitHub Actions are pinned on commit.
 

@@ -23,3 +23,11 @@ def test_row_filters_follow_the_contract(repo: Path, product_dir: Path) -> None:
     contract.write_text(yaml.safe_dump(document))
     schema = f"{product_dir.parent.name}__gold"
     assert policy.row_filters(repo / "products") == {schema: {table["physicalName"]: column}}
+
+
+def test_product_that_does_not_load_is_reported_as_broken(repo: Path, product_dir: Path) -> None:
+    assert policy.broken_products(repo / "products") == {}
+    (product_dir / "product.yml").write_text("engine: snowflake\n")
+    schema = f"{product_dir.parent.name}__gold"
+    assert policy.broken_products(repo / "products") == {schema: [f"{product_dir.name}__"]}
+    assert policy.row_filters(repo / "products") == {}

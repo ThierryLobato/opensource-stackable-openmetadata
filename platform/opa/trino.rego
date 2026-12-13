@@ -3,8 +3,12 @@
 # data.platform.groups            user name -> group names, loaded by the access sync
 # data.platform.classifications   schema -> table -> column -> classification, from the contracts
 # data.platform.row_filters       schema -> table -> column rows are filtered on, from the contracts
+# data.platform.broken            schema -> table prefixes of products whose definition does not load
+# data.platform.synced_at_ns      when the access sync wrote this data
+# data.platform.valid_ns          how long the data counts after that
 #
-# Without that data nobody is in any group, so everything is refused.
+# Without that data, or once it is too old, nobody is in any group, so everything is refused:
+# an access sync that has stopped must not leave yesterday's rights standing.
 package trino
 
 import data.platform
@@ -13,7 +17,11 @@ default allow := false
 
 user := input.context.identity.user
 
-groups := object.get(platform, ["groups", user], [])
+default groups := []
+
+groups := object.get(platform, ["groups", user], []) if fresh
+
+fresh if time.now_ns() - object.get(platform, "synced_at_ns", 0) < object.get(platform, "valid_ns", 0)
 
 operation := input.action.operation
 
@@ -235,6 +243,16 @@ rowFilters contains {"expression": expression} if {
 	values := {trim_prefix(group, prefix) | some group in groups; startswith(group, prefix)}
 	not "all" in values
 	expression := row_expression(filter_column, values)
+}
+
+# A product whose definition does not load has no row filter above. Its rows are for the
+# owner only until it loads again.
+rowFilters contains {"expression": "false"} if {
+	table := resource.table
+	table.catalogName == catalog
+	not owns(table.schemaName)
+	some prefix in object.get(platform, ["broken", table.schemaName], [])
+	startswith(table.tableName, prefix)
 }
 
 row_expression(_, values) := "false" if count(values) == 0

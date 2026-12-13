@@ -50,8 +50,48 @@ def http_ok(url: str) -> bool:
     try:
         with urllib.request.urlopen(url, timeout=10) as response:
             return response.status == 200
-    except (urllib.error.URLError, OSError):
+    except (urllib.error.URLError, OSError) as error:
+        print(f"{url}: {error}")
         return False
+
+
+def airflow_healthy() -> bool:
+    """Airflow answers 200 even when a part of it is down; the answer names each part."""
+    url = "http://localhost:8080/api/v2/monitor/health"
+    try:
+        with urllib.request.urlopen(url, timeout=10) as response:
+            parts = json.load(response)
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        print(f"{url}: {error}")
+        return False
+    down = {
+        name: part.get("status")
+        for name, part in parts.items()
+        if name in ("metadatabase", "scheduler", "dag_processor")
+        and part.get("status") != "healthy"
+    }
+    if down:
+        print(f"airflow: {down}")
+    return not down
+
+
+POLICY_AGE = """
+import os, requests, time
+headers = {"Authorization": f"Bearer {os.environ['OPA_ADMIN_TOKEN']}"}
+data = requests.get(f"{os.environ['OPA_URL']}/v1/data/platform", headers=headers, timeout=10).json()
+found = data.get("result", {})
+age = (time.time_ns() - found.get("synced_at_ns", 0)) / 1e9
+print(f"policy data is {age:.0f}s old, valid for {found.get('valid_ns', 0) / 1e9:.0f}s")
+raise SystemExit(0 if age < found.get("valid_ns", 0) / 1e9 / 2 else 1)
+"""
+
+
+def policy_data_is_fresh() -> bool:
+    """The access sync wrote the policy engine's data within half the time it stays valid."""
+    result = compose("access-watch", "python", "-c", POLICY_AGE)
+    if result.returncode != 0:
+        print((result.stdout.strip() or result.stderr.strip())[-300:])
+    return result.returncode == 0
 
 
 def compose(
@@ -131,7 +171,9 @@ def holds_no_foreign_secret(service: str, env: dict[str, str]) -> Callable[[], b
 
     def check() -> bool:
         result = compose(service, "env")
-        secrets = [env[name] for name in FOREIGN_SECRETS if env.get(name)]
+        # People are logged in by the API server alone.
+        login = () if service == "airflow-apiserver" else ("OIDC_AIRFLOW_SECRET",)
+        secrets = [env[name] for name in (*FOREIGN_SECRETS, *login) if env.get(name)]
         return result.returncode == 0 and not any(secret in result.stdout for secret in secrets)
 
     return check
@@ -245,7 +287,7 @@ def main() -> int:
     checks: list[tuple[str, Callable[[], bool]]] = [
         (
             "airflow api",
-            lambda: http_ok("http://localhost:8080/api/v2/monitor/health"),
+            airflow_healthy,
         ),
         (
             "dashboard",
@@ -271,6 +313,7 @@ def main() -> int:
                 env={"DEMO_USER_PASSWORD": env["DEMO_USER_PASSWORD"]},
             ),
         ),
+        ("access sync: the policy engine's data is recent", policy_data_is_fresh),
         (
             "least privilege: a domain's landing zone keys stop at that domain",
             lambda: probe("landing_access.py"),

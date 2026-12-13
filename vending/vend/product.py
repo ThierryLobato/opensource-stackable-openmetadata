@@ -18,6 +18,46 @@ PRODUCT_FILE = "product.yml"
 _INTERNAL_SUFFIXES = (".localhost", ".local", ".internal", ".svc", ".cluster.local")
 
 
+# Minute, hour, day of month, month, day of week: lowest and highest value, and names.
+_CRON_FIELDS = (
+    (0, 59, ()),
+    (0, 23, ()),
+    (1, 31, ()),
+    (1, 12, ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")),
+    (0, 7, ("sun", "mon", "tue", "wed", "thu", "fri", "sat")),
+)
+_CRON_PRESETS = ("@hourly", "@daily", "@weekly", "@monthly", "@quarterly", "@yearly")
+
+
+def _cron_value(text: str, low: int, high: int, names: tuple[str, ...]) -> bool:
+    if text.lower() in names:
+        return True
+    return text.isdigit() and low <= int(text) <= high
+
+
+def _cron_field(field: str, low: int, high: int, names: tuple[str, ...]) -> bool:
+    for item in field.split(","):
+        span, _, step = item.partition("/")
+        if "/" in item and not (step.isdigit() and int(step) > 0):
+            return False
+        if span == "*":
+            continue
+        ends = span.split("-")
+        if len(ends) > 2 or not all(_cron_value(end, low, high, names) for end in ends):
+            return False
+    return True
+
+
+def is_valid_schedule(schedule: str) -> bool:
+    """A five-field cron expression whose fields are in range, or a preset."""
+    if schedule.startswith("@"):
+        return schedule in _CRON_PRESETS
+    fields = schedule.split()
+    return len(fields) == 5 and all(
+        _cron_field(field, *limits) for field, limits in zip(fields, _CRON_FIELDS, strict=True)
+    )
+
+
 def _no_template(value: str) -> str:
     """Airflow renders task commands as templates; a definition must not be one."""
     if any(mark in value for mark in ("{{", "{%", "{#")):
@@ -106,9 +146,12 @@ class ProductSpec(BaseModel):
     @field_validator("schedule")
     @classmethod
     def _cron(cls, schedule: str | None) -> str | None:
-        if schedule is None or schedule.startswith("@") or len(schedule.split()) == 5:
+        if schedule is None or is_valid_schedule(schedule):
             return schedule
-        raise ValueError("schedule must be a five-field cron expression or an @preset")
+        raise ValueError(
+            "schedule must be a five-field cron expression with every field in range, or "
+            f"one of {', '.join(_CRON_PRESETS)}"
+        )
 
 
 @dataclass(frozen=True)

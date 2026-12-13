@@ -28,6 +28,12 @@ def foreign_refs(product: Product, dbt_dir: Path) -> dict[str, str]:
     }
 
 
+def missing_upstream(product: Product, products: list[Product], dbt_dir: Path) -> list[str]:
+    """Products this one reads that are not among the given ones."""
+    known = {candidate.name for candidate in products}
+    return sorted(set(foreign_refs(product, dbt_dir).values()) - known)
+
+
 def upstream_products(product: Product, products: list[Product], dbt_dir: Path) -> list[Product]:
     by_name = {candidate.name: candidate for candidate in products}
     names = sorted(set(foreign_refs(product, dbt_dir).values()))

@@ -2,10 +2,14 @@
 
 from pathlib import Path
 
-from vend.product import load_valid_products
+from pydantic import ValidationError
+
+from vend import naming
+from vend.product import load_product, load_valid_products, product_directories
 
 Classified = dict[str, dict[str, dict[str, str]]]
 RowFilters = dict[str, dict[str, str]]
+Broken = dict[str, list[str]]
 
 
 def column_classifications(products_dir: Path) -> Classified:
@@ -34,3 +38,19 @@ def row_filters(products_dir: Path) -> RowFilters:
             if obj.row_filter:
                 filters.setdefault(product.schema("gold"), {})[obj.table] = obj.row_filter
     return filters
+
+
+def broken_products(products_dir: Path) -> Broken:
+    """Gold schema to the table prefixes of products whose definition does not load.
+
+    Such a product has no classifications and no row filter above, which would mask its
+    columns but show all its rows. The policy shows consumers none of its rows instead.
+    """
+    broken: Broken = {}
+    for directory in product_directories(products_dir):
+        try:
+            load_product(directory)
+        except (ValidationError, FileNotFoundError):
+            schema = naming.schema(directory.parent.name, "gold")
+            broken.setdefault(schema, []).append(naming.model_name(directory.name, ""))
+    return broken

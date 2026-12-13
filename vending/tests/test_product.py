@@ -16,7 +16,10 @@ def test_defaults() -> None:
     assert spec.contract == "contract.odcs.yaml"
 
 
-@pytest.mark.parametrize("schedule", ["0 6 * * *", "@daily"])
+@pytest.mark.parametrize(
+    "schedule",
+    ["0 6 * * *", "@daily", "*/15 8-18 * * mon-fri", "0 0 1,15 jan-jun 0", "5 4 * * 7"],
+)
 def test_schedule_accepted(schedule: str) -> None:
     assert ProductSpec.model_validate({"source": SOURCE, "schedule": schedule}).schedule == schedule
 
@@ -25,6 +28,12 @@ def test_schedule_accepted(schedule: str) -> None:
     "override",
     [
         {"schedule": "every day"},
+        {"schedule": "99 * * * *"},
+        {"schedule": "* 24 * * *"},
+        {"schedule": "a b c d e"},
+        {"schedule": "*/0 * * * *"},
+        {"schedule": "0 6 * * mon-"},
+        {"schedule": "@sometimes"},
         {"engine": "snowflake"},
         {"owner": "someone"},
         {"source": {**SOURCE, "resources": []}},

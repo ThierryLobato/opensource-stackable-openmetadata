@@ -12,7 +12,8 @@ This script reads them and makes sure that:
 - the service identities in a group are members of that role. People are not: they
   reach data through Trino only, where columns can be masked;
 - the policy engine behind Trino knows who is in which group and how the contracts
-  classify each column;
+  classify each column. That goes first and needs only the identity provider, and it
+  carries the time: the policy engine refuses everything once it is five rounds old;
 - Airflow has one connection per service identity that pipelines run as;
 - every domain has keys for its own part of the landing zone, one to write and one to
   read. They are temporary: each round hands out fresh ones, so a domain that is gone or
@@ -20,6 +21,9 @@ This script reads them and makes sure that:
 - what the identity provider no longer says is withdrawn: memberships, roles of groups
   that are gone, and connections of domains that are gone. Namespaces and their tables
   are never dropped, they only become unreachable.
+
+A domain that fails does not stop the others, and nothing is withdrawn in a round in
+which a domain failed or in which most domains seem to have disappeared at once.
 
 Safe to repeat; with `--every <seconds>` it keeps repeating, so a change in the identity
 provider takes effect without a restart. It is the only component that holds the
@@ -85,6 +89,17 @@ LANDING_KEYS = {
 LANDING_KEY_SECONDS = int(os.environ.get("LANDING_KEY_SECONDS", "3600"))
 # Connections this script owns: one that no longer follows from the identity provider goes.
 OWNED_CONNECTIONS = ("domain_", "test_", "landing_")
+# The policy engine treats its data as absent when it is older than this many rounds.
+ROUND_SECONDS = int(os.environ.get("ACCESS_SYNC_SECONDS", "120"))
+VALID_ROUNDS = 5
+PAGE = 100
+SYNC_ERRORS = (
+    requests.RequestException,
+    RuntimeError,
+    subprocess.CalledProcessError,
+    BotoCoreError,
+    ClientError,
+)
 
 
 @dataclass(frozen=True)
@@ -141,11 +156,20 @@ def identity(keycloak: Api, client_id: str) -> Identity | None:
     return Identity(client_id, secret, subject)
 
 
+def pages(keycloak: Api, path: str) -> list[dict[str, str]]:
+    found: list[dict[str, str]] = []
+    while True:
+        page = keycloak.call("GET", f"{path}?first={len(found)}&max={PAGE}")
+        found += page
+        if len(page) < PAGE:
+            return found
+
+
 def memberships(keycloak: Api) -> dict[str, list[dict[str, str]]]:
     """Group name to its members, for every group in the realm."""
     return {
-        group["name"]: keycloak.call("GET", f"/groups/{group['id']}/members?max=10000")
-        for group in keycloak.call("GET", "/groups?max=10000")
+        group["name"]: pages(keycloak, f"/groups/{group['id']}/members")
+        for group in pages(keycloak, "/groups")
     }
 
 
@@ -165,10 +189,19 @@ def load_policy_data(groups: dict[str, list[dict[str, str]]]) -> None:
     for name, members in groups.items():
         for member in members:
             by_user.setdefault(member["username"], []).append(name)
+    broken = policy.broken_products(PRODUCTS)
+    for schema, prefixes in sorted(broken.items()):
+        print(
+            f"policy engine: {schema} has a product that does not load ({', '.join(prefixes)}); "
+            "consumers see no rows of its tables until it does"
+        )
     data = {
         "groups": by_user,
         "classifications": policy.column_classifications(PRODUCTS),
         "row_filters": policy.row_filters(PRODUCTS),
+        "broken": broken,
+        "synced_at_ns": time.time_ns(),
+        "valid_ns": VALID_ROUNDS * ROUND_SECONDS * 1_000_000_000,
     }
     if NAMESPACE:
         document = "package platform\n\n" + "\n\n".join(
@@ -241,16 +274,33 @@ def landing_key(domain: str, kind: str) -> dict[str, str]:
     }
 
 
-def kube_apply(kind: str, body: dict[str, Any]) -> None:
-    """Create or replace an object in this pod's namespace, as its service account."""
+def kube() -> tuple[requests.Session, str]:
+    """A session as this pod's service account, and the address of its namespace."""
     session = requests.Session()
     session.headers["Authorization"] = f"Bearer {(SERVICE_ACCOUNT_DIR / 'token').read_text()}"
     session.verify = str(SERVICE_ACCOUNT_DIR / "ca.crt")
-    collection = f"{KUBERNETES}/api/v1/namespaces/{NAMESPACE}/{kind}"
+    return session, f"{KUBERNETES}/api/v1/namespaces/{NAMESPACE}"
+
+
+def kube_apply(kind: str, body: dict[str, Any]) -> None:
+    """Create or replace an object in this pod's namespace."""
+    session, namespace = kube()
+    collection = f"{namespace}/{kind}"
     response = session.put(f"{collection}/{body['metadata']['name']}", json=body, timeout=30)
     if response.status_code == 404:
         response = session.post(collection, json=body, timeout=30)
     response.raise_for_status()
+
+
+def secret_name(connection: str) -> str:
+    return f"identity-{connection.replace('_', '-')}"
+
+
+def remove_secret(connection: str) -> None:
+    session, namespace = kube()
+    response = session.delete(f"{namespace}/secrets/{secret_name(connection)}", timeout=30)
+    if response.status_code != 404:
+        response.raise_for_status()
 
 
 def store_secrets(connections: dict[str, dict[str, str]]) -> None:
@@ -258,7 +308,7 @@ def store_secrets(connections: dict[str, dict[str, str]]) -> None:
         kube_apply(
             "secrets",
             {
-                "metadata": {"name": f"identity-{name.replace('_', '-')}"},
+                "metadata": {"name": secret_name(name)},
                 "stringData": {
                     "clientId": connection["login"],
                     "clientSecret": connection["password"],
@@ -438,54 +488,96 @@ def store_connections(connections: dict[str, dict[str, str]]) -> None:
         )
 
 
+def sync_domain(
+    keycloak: Api,
+    catalog: Api,
+    warehouse_id: str,
+    groups: dict[str, list[dict[str, str]]],
+    domain: str,
+    roles: list[str],
+) -> tuple[dict[str, Identity], dict[str, dict[str, str]]]:
+    """One domain's namespaces, roles and members; returns its identities and landing keys."""
+    namespaces = {
+        layer: ensure_namespace(catalog, warehouse_id, f"{domain}__{layer}") for layer in LAYERS
+    }
+    for role in roles:
+        role_id = ensure_role(catalog, f"domain-{domain}-{role}")
+        for layer, actions in GRANTS[role].items():
+            grant(
+                catalog,
+                f"/management/v1/permissions/namespace/{namespaces[layer]}/assignments",
+                [{"type": action, "role": role_id} for action in actions],
+            )
+        services = {
+            f"oidc~{member['id']}": member["username"]
+            for member in groups[f"domain-{domain}-{role}"]
+            if member["username"].startswith(SERVICE_ACCOUNT)
+        }
+        for user_id, name in services.items():
+            catalog.call(
+                "POST",
+                "/management/v1/user",
+                {"id": user_id, "name": name, "user-type": "application"},
+                ok=(409,),
+            )
+        withdrawn = set_members(catalog, role_id, set(services))
+        if withdrawn:
+            print(f"domain {domain}: withdrew {withdrawn} member(s) from role {role}")
+    identities: dict[str, Identity] = {}
+    for client_id, connection, purpose in (
+        (f"svc-{domain}", f"domain_{domain}", "pipeline"),
+        (f"svc-{domain}-test", f"test_{domain}", "contract test"),
+    ):
+        service = identity(keycloak, client_id)
+        if service is None:
+            print(f"domain {domain}: no client {client_id}, so no {purpose} identity")
+        else:
+            identities[connection] = service
+    landing = {f"landing_{domain}_{kind}": landing_key(domain, kind) for kind in LANDING_KEYS}
+    print(f"domain {domain}: namespaces and roles {', '.join(sorted(roles))} in place")
+    return identities, landing
+
+
+def most_domains_gone(groups: dict[str, list[dict[str, str]]], roles: dict[str, str]) -> bool:
+    """Whether the identity provider suddenly knows fewer than half the groups the catalog has.
+
+    That is far more likely a wrong answer than a decision, and withdrawing on it would
+    remove roles and keys that take work to bring back.
+    """
+    known = {name for name in roles if GROUP.match(name)}
+    return len(known) >= 4 and len(known & set(groups)) < len(known) / 2
+
+
 def main() -> None:
     admin = token(ADMIN_CLIENT, os.environ["OIDC_PLATFORM_ADMIN_SECRET"])
     keycloak = Api(f"{KEYCLOAK}/admin/realms/{REALM}", admin)
-    catalog = Api(LAKEKEEPER, admin)
-
-    warehouse_id = ensure_warehouse(catalog)
     groups = memberships(keycloak)
+    # First, and without the catalog: this is what ends a person's access in Trino.
+    load_policy_data(groups)
+
+    catalog = Api(LAKEKEEPER, admin)
+    warehouse_id = ensure_warehouse(catalog)
+    roles_before = catalog_roles(catalog)
+    withdraw = True
+    if most_domains_gone(groups, roles_before) and not os.environ.get("SYNC_ALLOW_MASS_WITHDRAWAL"):
+        withdraw = False
+        print(
+            "most domain groups are gone from the identity provider; nothing is withdrawn. "
+            "Set SYNC_ALLOW_MASS_WITHDRAWAL=1 for one round if that is intended"
+        )
     identities: dict[str, Identity] = {}
     landing: dict[str, dict[str, str]] = {}
+    failed: list[str] = []
     for domain, roles in sorted(domains(groups).items()):
-        namespaces = {
-            layer: ensure_namespace(catalog, warehouse_id, f"{domain}__{layer}") for layer in LAYERS
-        }
-        for role in roles:
-            role_id = ensure_role(catalog, f"domain-{domain}-{role}")
-            for layer, actions in GRANTS[role].items():
-                grant(
-                    catalog,
-                    f"/management/v1/permissions/namespace/{namespaces[layer]}/assignments",
-                    [{"type": action, "role": role_id} for action in actions],
-                )
-            services = {
-                f"oidc~{member['id']}": member["username"]
-                for member in groups[f"domain-{domain}-{role}"]
-                if member["username"].startswith(SERVICE_ACCOUNT)
-            }
-            for user_id, name in services.items():
-                catalog.call(
-                    "POST",
-                    "/management/v1/user",
-                    {"id": user_id, "name": name, "user-type": "application"},
-                    ok=(409,),
-                )
-            withdrawn = set_members(catalog, role_id, set(services))
-            if withdrawn:
-                print(f"domain {domain}: withdrew {withdrawn} member(s) from role {role}")
-        for client_id, connection, purpose in (
-            (f"svc-{domain}", f"domain_{domain}", "pipeline"),
-            (f"svc-{domain}-test", f"test_{domain}", "contract test"),
-        ):
-            service = identity(keycloak, client_id)
-            if service is None:
-                print(f"domain {domain}: no client {client_id}, so no {purpose} identity")
-            else:
-                identities[connection] = service
-        for kind in LANDING_KEYS:
-            landing[f"landing_{domain}_{kind}"] = landing_key(domain, kind)
-        print(f"domain {domain}: namespaces and roles {', '.join(sorted(roles))} in place")
+        try:
+            found, keys = sync_domain(keycloak, catalog, warehouse_id, groups, domain, roles)
+        except SYNC_ERRORS as error:
+            failed.append(domain)
+            print(f"domain {domain}: failed, the others go on: {error}")
+            continue
+        identities |= found
+        landing |= keys
+    withdraw = withdraw and not failed
 
     # Trino reaches the catalog as one identity for all its users, so it holds rights on
     # the whole warehouse; what each user may do is decided by the policy engine.
@@ -504,11 +596,10 @@ def main() -> None:
         reader = identity(keycloak, client_id)
         if reader:
             identities[connection] = reader
-    for name, role_id in catalog_roles(catalog).items():
-        if GROUP.match(name) and name not in groups:
+    for name, role_id in roles_before.items():
+        if withdraw and GROUP.match(name) and name not in groups:
             catalog.call("DELETE", f"/management/v1/role/{role_id}")
             print(f"catalog: removed role {name}, its group is gone")
-    load_policy_data(groups)
     connections = landing | {
         name: {"login": who.client_id, "password": who.secret} for name, who in identities.items()
     }
@@ -518,12 +609,16 @@ def main() -> None:
     ensure_airflow_roles(sorted(domains(groups)))
     store_connections(connections)
     for name in stored_connections() - set(connections):
-        if name.startswith(OWNED_CONNECTIONS):
+        if withdraw and name.startswith(OWNED_CONNECTIONS):
             subprocess.run(
                 ["airflow", "connections", "delete", name], check=True, capture_output=True
             )
+            if NAMESPACE:
+                remove_secret(name)
             print(f"airflow: removed connection {name}, its domain is gone")
     print(f"airflow: stored connections {', '.join(sorted(connections)) or '(none)'}")
+    if failed:
+        raise RuntimeError(f"domains that failed this round: {', '.join(failed)}")
 
 
 def repeat(seconds: int) -> None:
@@ -531,13 +626,7 @@ def repeat(seconds: int) -> None:
         time.sleep(seconds)
         try:
             main()
-        except (
-            requests.RequestException,
-            RuntimeError,
-            subprocess.CalledProcessError,
-            BotoCoreError,
-            ClientError,
-        ) as error:
+        except SYNC_ERRORS as error:
             # Keep going: the next round may find the service back.
             print(f"sync failed, retrying in {seconds}s: {error}")
 

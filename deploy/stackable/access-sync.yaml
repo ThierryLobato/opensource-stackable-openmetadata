@@ -11,8 +11,10 @@ kind: Role
 metadata: {name: access-sync, namespace: platform}
 rules:
   # Create cannot be limited to names, so the sync may write any ConfigMap and Secret in
-  # this namespace. It reads none.
+  # this namespace, and delete any Secret: it removes those of a domain that is gone. It
+  # reads none.
   - {apiGroups: [""], resources: [configmaps, secrets], verbs: [create, update]}
+  - {apiGroups: [""], resources: [secrets], verbs: [delete]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -11,18 +11,20 @@ once every product it reads has finished a run that passed its contract test.
 import logging
 import os
 import shlex
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG, Asset
 
 from vend import naming
-from vend.dependencies import upstream_products
+from vend.dependencies import missing_upstream, upstream_products
 from vend.product import Engine, Product, load_product, product_directories
 
 PLATFORM = Path(os.environ.get("PLATFORM_DIR", "/opt/platform"))
 PYTHON = "/opt/platform-venv/bin/python"
+TASK_TIMEOUT = timedelta(hours=1)
+RETRY_DELAY = timedelta(minutes=2)
 # dbt's artifacts and the contract test's outcome, where the catalog sync picks them up.
 TARGET = Path(os.environ.get("DBT_TARGET_DIR", PLATFORM / "dbt" / "target"))
 # What a task gets from the worker it runs in: where things are, never a key. The worker's
@@ -142,6 +144,7 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
         start_date=datetime(2026, 1, 1),
         catchup=False,
         max_active_runs=1,
+        default_args={"execution_timeout": TASK_TIMEOUT, "retry_delay": RETRY_DELAY},
         # People see and start only the DAGs of their own domain.
         access_control={
             f"domain-{product.domain}-owner": {
@@ -164,6 +167,9 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
         ingest = BashOperator(
             task_id="ingest",
             bash_command=ingest_command(product),
+            # The source is on the internet; a build or a failed contract is not retried
+            # by itself more than once, because the same input gives the same result.
+            retries=2,
             env=task_env(
                 S3_ACCESS_KEY=f"{{{{ {writer}.login }}}}",
                 S3_SECRET_KEY=f"{{{{ {writer}.password }}}}",
@@ -182,6 +188,7 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
         dbt_bronze = BashOperator(
             task_id="dbt_bronze",
             bash_command=dbt_command(product, Engine.DUCKDB.value, ("bronze",)),
+            retries=1,
             env=task_env(
                 **identity,
                 LANDING_READ_KEY=f"{{{{ {reader}.login }}}}",
@@ -199,6 +206,7 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
             else dbt_command(product, product.spec.engine.value, ("silver", "gold")),
             env=task_env(**identity),
             append_env=False,
+            retries=1,
         )
         tester = f"conn.test_{product.domain}"
         contract_test = BashOperator(
@@ -233,5 +241,13 @@ def load_products() -> list[Product]:
 
 products = load_products()
 for product in products:
-    upstream = upstream_products(product, products, PLATFORM / "dbt")
-    globals()[product.dag_id] = build_dag(product, upstream)
+    missing = missing_upstream(product, products, PLATFORM / "dbt")
+    if missing:
+        # Without them it would run on its own schedule, or never, on data that is not there.
+        log.error("No DAG for %s: it reads %s, which did not load", product.dag_id, missing)
+        continue
+    try:
+        upstream = upstream_products(product, products, PLATFORM / "dbt")
+        globals()[product.dag_id] = build_dag(product, upstream)
+    except Exception:
+        log.exception("No DAG for %s", product.dag_id)

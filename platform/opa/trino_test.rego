@@ -12,6 +12,9 @@ platform := {
 	},
 	"classifications": {"sales__gold": {"customers": {"id": "internal", "name": "confidential"}}},
 	"row_filters": {"sales__gold": {"orders": "store_id"}},
+	"broken": {"sales__gold": ["returns__"]},
+	"synced_at_ns": time.now_ns(),
+	"valid_ns": 600000000000,
 }
 
 orders(user) := {
@@ -208,4 +211,26 @@ test_operations_nobody_named_are_refused if {
 	every operation in unnamed_operations {
 		not allowed(by_owner(operation))
 	}
+}
+
+stale := object.union(platform, {"synced_at_ns": time.now_ns() - 601000000000})
+
+test_data_that_is_too_old_counts_as_no_data if {
+	not trino.allow with input as table("service-account-svc-sales", "SelectFromColumns", "sales__gold") with data.platform as stale
+	not trino.allow with input as table("anna", "SelectFromColumns", "sales__gold") with data.platform as stale
+	not trino.allow with input as {"context": {"identity": {"user": "anna"}}, "action": {"operation": "ExecuteQuery"}} with data.platform as stale
+	trino.columnMask with input as column("bob", "name") with data.platform as stale
+	trino.rowFilters == {{"expression": "false"}} with input as orders("bob") with data.platform as object.union(stale, {"groups": {"bob": ["domain-sales-consumer", "domain-sales-store_id-all"]}})
+}
+
+test_data_without_a_time_counts_as_no_data if {
+	undated := object.remove(platform, ["synced_at_ns"])
+	not trino.allow with input as table("anna", "SelectFromColumns", "sales__gold") with data.platform as undated
+}
+
+broken_table(user) := object.union(orders(user), {"action": {"resource": {"table": {"tableName": "returns__fct_returns"}}}})
+
+test_product_that_does_not_load_shows_consumers_no_rows if {
+	trino.rowFilters == {{"expression": "false"}} with input as broken_table("anna") with data.platform as platform
+	count(trino.rowFilters) == 0 with input as broken_table("service-account-svc-sales") with data.platform as platform
 }

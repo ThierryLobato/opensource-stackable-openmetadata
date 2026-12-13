@@ -31,7 +31,8 @@ OAUTH_PROVIDERS = [
         "token_key": "access_token",
         "remote_app": {
             "client_id": "airflow",
-            "client_secret": os.environ["OIDC_AIRFLOW_SECRET"],
+            # Only the API server holds it; the command line tools load this file too.
+            "client_secret": os.environ.get("OIDC_AIRFLOW_SECRET", ""),
             "api_base_url": f"{REALM}/protocol/",
             "access_token_url": f"{REALM}/protocol/openid-connect/token",
             "authorize_url": f"{BROWSER_REALM}/protocol/openid-connect/auth",

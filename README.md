@@ -290,7 +290,17 @@ Least privilege is a requirement of this project. What holds today, and is check
   OpenMetadata knows people by it, so a person who could change their own could pick
   someone else's name.
 - A sync repeats every two minutes, so leaving a group in the identity provider ends the
-  access in Trino and the catalog without a restart.
+  access in Trino and the catalog without a restart. What Trino needs goes first and needs
+  only the identity provider. The policy engine refuses everything once that data is five
+  rounds old, so a sync that has stopped does not leave yesterday's rights standing;
+  `uv run poe health` reports the age.
+- A domain that fails in a round does not stop the others, and nothing is withdrawn in a
+  round in which a domain failed or in which most domain groups seem to have gone at once.
+- A product whose definition does not load keeps its columns masked and shows consumers no
+  rows, and gets no DAG. Neither does a product that reads one; the other DAGs stay.
+- The secret people are logged in to Airflow with is held by the API server only, the one
+  that signs task tokens by the three Airflow services only, and compose has no local
+  Airflow administrator.
 
 What does not hold yet, and why this stack is for local development only:
 
@@ -306,7 +316,9 @@ What does not hold yet, and why this stack is for local development only:
 - Trino reaches the catalog as one identity with rights on the whole warehouse, so the
   policy engine is the only thing between a Trino user and every table.
 - The access sync can read the secret of every client in the realm, is the catalog's
-  administrator, and holds the two landing zone identities.
+  administrator, and holds the two landing zone identities. On Kubernetes it can write
+  any ConfigMap and write or delete any Secret in the namespace, though it reads none,
+  and the Stackable operator insists on a local Airflow administrator with a password.
 - Everyone who can log in to OpenMetadata sees the metadata of every domain.
 - On Kubernetes the policy engine answers any pod in the cluster: none can change the
   rules or the groups, but each can read who is in which group.

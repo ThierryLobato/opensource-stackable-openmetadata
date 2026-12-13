@@ -372,13 +372,30 @@ example realm that has the domains `sales` and `finance`.
 
 | group `domain-<domain>-<classification>` | consumers in it see the columns of that classification unmasked |
 
-To add a domain, create the groups and the clients in the identity provider, and add both
-clients to the permission `access-sync-reads-secrets` (Permissions, in the realm's
-admin console); the sync picks it up within two minutes. That permission is what lets the
-sync read the secrets of the domain clients and of no other client. Both clients are confidential with service accounts enabled.
-`svc-<domain>` has the default scopes `lakekeeper` and `trino` and its service account is a
-member of the owner group; `svc-<domain>-test` has the scope `trino` and its service
-account is a member of the tester group. `uv run poe validate-domains` refuses a product whose domain the
+To add a domain to the local identity provider:
+
+```bash
+uv run poe add-domain marketing
+```
+
+That creates the three groups and the two clients and lets the access sync read the secrets
+of those clients; the sync picks the domain up within two minutes, after which
+`uv run vend new marketing <product> ...` gives a product that runs. Running it again
+changes nothing, and completes a domain that is half there. It signs in as the realm's
+administrator (`KEYCLOAK_ADMIN_PASSWORD` in `.env`), so no component of the platform holds
+the right to create a domain. On the cluster the identity provider is on another port:
+`VEND_IDP_URL=http://localhost:9082 uv run poe add-domain marketing`.
+
+With an identity provider of your own, make the same by its own means: both clients are
+confidential with service accounts enabled; `svc-<domain>` has the default scopes
+`lakekeeper` and `trino` and its service account is a member of the owner group;
+`svc-<domain>-test` has the scope `trino` and its service account is a member of the tester
+group. The sync must be able to read the secrets of both clients and of no others; in
+Keycloak that is the permission `access-sync-reads-secrets`, and a domain whose clients are
+missing from it makes the sync fail for that domain with a message that says so, while the
+other domains go on.
+
+`uv run poe validate-domains` refuses a product whose domain the
 identity provider does not know. Removing a group withdraws its rights; schemas and tables
 are never dropped. `uv run vend codeowners --org <organisation>` prints a CODEOWNERS file
 that makes each domain's owner group the reviewer of its products.

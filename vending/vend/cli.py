@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 from pydantic import ValidationError
 
-from vend import codeowners, dependencies, idp, scaffold
+from vend import codeowners, dependencies, idp, idp_admin, scaffold
 from vend.product import (
     Engine,
     Product,
@@ -84,6 +84,31 @@ def new(
         raise typer.Exit(1) from error
     for path in created:
         typer.echo(f"created {path.relative_to(root)}")
+
+
+@app.command()
+def domain(
+    name: Annotated[str, typer.Argument(help="Domain to create, for example marketing.")],
+) -> None:
+    """Create a domain in the local identity provider, or complete one that is half there.
+
+    Makes the owner, consumer and tester groups and the two clients, and lets the access
+    sync read the secrets of those clients. Signs in as the realm's administrator: reads
+    VEND_IDP_URL, VEND_IDP_REALM, VEND_IDP_ADMIN and KEYCLOAK_ADMIN_PASSWORD.
+    """
+    url = os.environ.get("VEND_IDP_URL", "http://localhost:8082")
+    token = idp_admin.admin_token(
+        url, os.environ.get("VEND_IDP_ADMIN", "admin"), os.environ["KEYCLOAK_ADMIN_PASSWORD"]
+    )
+    realm = idp_admin.Realm(url, os.environ.get("VEND_IDP_REALM", "platform"), token)
+    try:
+        created = idp_admin.add_domain(realm, name)
+    except (ValueError, RuntimeError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    for line in created:
+        typer.echo(f"created  {line}")
+    typer.echo(f"domain {name} is {'in place' if created else 'already complete'}")
 
 
 @app.command()

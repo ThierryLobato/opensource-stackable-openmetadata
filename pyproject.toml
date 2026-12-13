@@ -42,6 +42,7 @@ logs = { cmd = "docker compose logs -f --tail=100", help = "Follow logs" }
 lock = { sequence = [{ cmd = "uv lock" }, { cmd = "uv lock --project platform/airflow" }, { cmd = "uv lock --project platform/airflow/catalog" }, { cmd = "uv lock --project platform/streamlit" }], help = "Refresh the lockfiles after changing a pyproject.toml" }
 lint = { cmd = "pre-commit run --all-files", help = "Run every pre-commit hook on all files" }
 validate = { cmd = "vend validate --root . --no-lint", help = "Check every product definition" }
+add-domain = { cmd = "vend domain", envfile = ".env", help = "Create a domain in the local identity provider: uv run poe add-domain <name>" }
 validate-domains = { cmd = "vend validate --root . --no-lint --idp", envfile = ".env", help = "As validate, and also check each domain against the identity provider" }
 validate-contracts = { cmd = "uv run --group contracts vend validate --root .", help = "As validate, and also lint every contract" }
 test = { cmd = "pytest -q vending/tests", help = "Run the unit tests of the vend CLI" }

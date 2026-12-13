@@ -9,6 +9,12 @@ and recreate the cluster; both throw the data away.
 
 ## Unreleased
 
+### Added
+
+- `uv run poe add-domain <name>` (`vend domain`) creates a domain in the local identity
+  provider: its groups, its two clients and the permission that lets the access sync read
+  their secrets.
+
 ## 0.1.0 - 2026-12-13
 
 The first release: everything up to this point.

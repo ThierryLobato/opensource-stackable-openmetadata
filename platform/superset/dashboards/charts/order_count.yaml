@@ -1,0 +1,14 @@
+slice_name: Orders
+description: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  metric: order_count
+  y_axis_format: SMART_NUMBER
+  adhoc_filters: []
+query_context: null
+cache_timeout: null
+uuid: 3d551df3-d098-519f-8113-724d3c730308
+version: 1.0.0
+dataset_uuid: 61abff5b-7cbf-578e-9c82-fe958a42e335
+is_managed_externally: true

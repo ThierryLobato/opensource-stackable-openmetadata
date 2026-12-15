@@ -26,6 +26,7 @@ spec:
       - {name: vend, hostPath: {path: /repo/vending/vend}}
       - {name: catalog, hostPath: {path: /repo/platform/catalog}}
       - {name: apps, hostPath: {path: /repo/apps}}
+      - {name: boards, hostPath: {path: /repo/platform/superset/dashboards}}
       - {name: access, hostPath: {path: /repo/platform/access}}
       - {name: login, hostPath: {path: /repo/platform/airflow/webserver_config.py, type: File}}
       # What dbt and the contract test write, shared between the task pods.
@@ -51,6 +52,7 @@ spec:
       - {name: vend, mountPath: /opt/platform/vending/vend, readOnly: true}
       - {name: catalog, mountPath: /opt/platform/catalog, readOnly: true}
       - {name: apps, mountPath: /opt/platform/apps, readOnly: true}
+      - {name: boards, mountPath: /opt/platform/superset/dashboards, readOnly: true}
       - {name: access, mountPath: /opt/platform/access, readOnly: true}
       - {name: login, mountPath: /opt/platform/webserver_config.py, readOnly: true}
       - {name: tls, mountPath: /opt/platform/tls, readOnly: true}

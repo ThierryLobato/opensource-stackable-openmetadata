@@ -1,0 +1,14 @@
+slice_name: Net revenue
+description: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  metric: net_revenue
+  y_axis_format: SMART_NUMBER
+  adhoc_filters: []
+query_context: null
+cache_timeout: null
+uuid: 79bfca91-be16-5539-9bf8-266796c2ed2b
+version: 1.0.0
+dataset_uuid: 61abff5b-7cbf-578e-9c82-fe958a42e335
+is_managed_externally: true

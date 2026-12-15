@@ -46,7 +46,8 @@ spec:
           image: postgres:17
           command: [sh, /init.sh]
           env:
-            - {name: DATABASES, value: lakekeeper keycloak openfga airflow openmetadata}
+            - {name: DATABASES, value: lakekeeper keycloak openfga airflow openmetadata superset}
+            - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_DB_PASSWORD}}}
             - {name: OPENMETADATA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENMETADATA_DB_PASSWORD}}}
             - {name: AIRFLOW_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: AIRFLOW_DB_PASSWORD}}}
             - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: POSTGRES_PASSWORD}}}
@@ -140,6 +141,7 @@ spec:
             - {name: OIDC_AIRFLOW_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_AIRFLOW_SECRET}}}
             - {name: OIDC_OPENMETADATA_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_OPENMETADATA_ADMIN_SECRET}}}
             - {name: OIDC_DASHBOARD_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_DASHBOARD_SECRET}}}
+            - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_SUPERSET_SECRET}}}
             - {name: DEMO_USER_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: DEMO_USER_PASSWORD}}}
           ports: [{containerPort: 8080}]
           readinessProbe:

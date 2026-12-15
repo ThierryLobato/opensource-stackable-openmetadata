@@ -80,7 +80,7 @@
     },
     {
       "name": "airflow",
-      "description": "Tells Airflow who logs in and which groups they are in.",
+      "description": "Tells Airflow and Superset who logs in and which groups they are in.",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",
@@ -583,6 +583,32 @@
         "trino"
       ],
       "optionalClientScopes": []
+    },
+    {
+      "clientId": "superset",
+      "description": "People logging in to Superset; it queries Trino with their token, which it asks for with the scope trino.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${OIDC_SUPERSET_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8088/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8088"
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "airflow"
+      ],
+      "optionalClientScopes": [
+        "trino"
+      ]
     },
     {
       "clientId": "admin-permissions",

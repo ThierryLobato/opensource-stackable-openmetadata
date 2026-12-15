@@ -45,6 +45,7 @@ everything. The first build downloads about 4 GB. `uv run poe` lists every task.
 |---|---|---|
 | Airflow | http://localhost:8080 | log in through Keycloak, see [Access and secrets](#access-and-secrets) |
 | Sales overview | http://localhost:8501 | a Streamlit app on gold tables; log in through Keycloak, see [Apps](#apps) |
+| Superset | http://localhost:8088 | optional; dashboards on the metrics the products define, see [Dashboards: Superset](#dashboards-superset) |
 | Trino | https://localhost:8081 | catalog `lake`; needs a token, see [Access and secrets](#access-and-secrets) |
 | Keycloak | http://localhost:8082 | `admin` / `KEYCLOAK_ADMIN_PASSWORD` in `.env` |
 | Lakekeeper | http://localhost:8181 | Iceberg REST catalog |
@@ -463,6 +464,43 @@ query: `anna` sees the orders of her store and no customer names, `frank` sees n
 OpenMetadata as a dashboard under the service `streamlit`, at the end of the lineage that
 starts in the landing zone.
 
+### Dashboards: Superset
+
+Optional. Add `bi` to the profiles in `.env` and start again:
+
+```
+COMPOSE_PROFILES=catalog,bi
+```
+
+Superset is then at http://localhost:8088. Sign in through Keycloak as one of the example
+people. Superset has no local accounts and no rights of its own on the data. The first
+time a chart loads it asks for authorization: one click, after which Superset holds that
+person's own token for Trino and sends every query with it. Column masks and row filters
+therefore hold in a chart, in SQL Lab and in a dashboard someone else made: `anna` sees
+the revenue of her store, `frank` sees none. Results are not cached, so nobody is shown what
+was computed for someone else.
+
+Nobody defines a dataset or a metric in Superset by hand. At start, Superset gets one
+dataset per gold table that has metrics in its product's `semantic.ossie.yaml`: the
+columns come from the contract, the metrics from the model. A product whose contract is
+still a draft is not shown. Run `docker compose up superset-init` after changing a
+product.
+
+Who sees what follows the groups in the identity provider. Owners and consumers of a
+domain get the role `domain-<domain>`, which shows the datasets of that domain; people in
+the group `platform-admin` administer Superset; anyone else sees nothing. A role decides
+what Superset shows, Trino decides what a query returns.
+
+`platform/superset/dashboards` holds dashboards and their charts as files, in the format
+of Superset's own export. The example, Sales revenue, uses only metrics from the model.
+To add one: build it in Superset, export it, put the chart and dashboard files there and
+set `is_managed_externally: true`. A file that goes takes its dashboard with it; what
+people build themselves in Superset is left alone.
+
+The catalog sync reads the same dashboard files and shows each dashboard in OpenMetadata
+under the service `superset`, at the end of the lineage: table, metric, dashboard. It
+never talks to Superset, so it needs no identity there.
+
 ### Filtering rows
 
 A contract can name one column per table that decides which rows a consumer sees:
@@ -585,7 +623,7 @@ contract, app and the lineage between them is visible there.
 ## On Kubernetes with Stackable
 
 The same platform runs on a local Kubernetes cluster, with the
-[Stackable](https://stackable.tech) operators running Trino, the policy engine and Airflow.
+[Stackable](https://stackable.tech) operators running Trino, the policy engine, Airflow and Superset.
 Compose stays the default. OpenMetadata is the shell here too: the same products, lineage,
 pipelines and contracts show up in it.
 
@@ -596,6 +634,7 @@ flowchart LR
         s_airflow["Airflow<br/>one pod per task,<br/>DuckDB and Spark run in it"]
         s_trino["Trino"]
         s_opa["OPA"]
+        s_superset["Superset"]
         s_secret["secret operator<br/>TLS certificates"]
     end
 
@@ -633,7 +672,7 @@ uv run poe stackable
 ```
 
 That makes the cluster, installs the Stackable operators (release 26.11.0), creates `.env`
-if there is none, builds the two images and loads them into the cluster, applies the
+if there is none, builds the three images and loads them into the cluster, applies the
 manifests and waits until everything runs. The first run takes some twenty minutes, most
 of it downloading images. It is safe to repeat: after a change to a manifest, the access
 rules or an image, run it again.
@@ -645,6 +684,7 @@ The services are on fixed addresses on the host, and log in through Keycloak:
 | Airflow | <http://localhost:8080> |
 | OpenMetadata | <http://localhost:8585> |
 | Sales overview (Streamlit) | <http://localhost:8501> |
+| Superset | <http://localhost:8088> |
 | Keycloak | <http://localhost:9082> |
 | Trino | `https://localhost:9443`; its certificate names the cluster address, not localhost |
 
@@ -663,6 +703,7 @@ kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs 
 | Postgres, object storage, Keycloak, OpenFGA, Lakekeeper | `deploy/stackable/platform.yaml` | plain manifests, same images and init scripts as compose |
 | OpenMetadata, Elasticsearch | `deploy/stackable/openmetadata.yaml` | plain manifests, same login as compose |
 | Streamlit app | `deploy/stackable/dashboard.yaml` | plain manifest; queries Trino as the person logged in |
+| Superset 6.1, as on compose | `deploy/stackable/superset.yaml` | Stackable operator with its own image; the configuration of compose is appended to the operator's, so login, roles and queries as the person are the same. A Job loads the datasets and dashboards. The operator requires a local administrator; its password is made anew on every run and kept nowhere, and there is no form to log in with it |
 | Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data to a ConfigMap, the service identities and landing zone keys to Secrets and Airflow connections, and the domain roles to Airflow |
 
 Secrets go from `.env` into a Kubernetes Secret and are never written into a manifest. The

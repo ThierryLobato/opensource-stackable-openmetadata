@@ -1,0 +1,18 @@
+slice_name: Net revenue per store
+description: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  x_axis: store_id
+  metrics:
+  - net_revenue
+  groupby: []
+  adhoc_filters: []
+  row_limit: 100
+  y_axis_format: SMART_NUMBER
+query_context: null
+cache_timeout: null
+uuid: 27bb9813-ed66-5008-9be6-86bcfb0403b9
+version: 1.0.0
+dataset_uuid: 61abff5b-7cbf-578e-9c82-fe958a42e335
+is_managed_externally: true

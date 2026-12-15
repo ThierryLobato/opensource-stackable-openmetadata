@@ -1,0 +1,14 @@
+slice_name: Average order value
+description: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  metric: average_order_value
+  y_axis_format: SMART_NUMBER
+  adhoc_filters: []
+query_context: null
+cache_timeout: null
+uuid: 8ca76aac-9fd1-54de-ad53-2b0423e9562c
+version: 1.0.0
+dataset_uuid: 61abff5b-7cbf-578e-9c82-fe958a42e335
+is_managed_externally: true

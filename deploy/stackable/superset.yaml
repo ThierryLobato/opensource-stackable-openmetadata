@@ -1,0 +1,118 @@
+# Superset through the Stackable operator, with this platform's login and configuration.
+# It has no rights on the data: people log in through the identity provider and every
+# query goes to Trino with the token of the person looking. Files come from the
+# repository, as in compose. On the host: http://localhost:8088
+apiVersion: superset.stackable.tech/v1alpha1
+kind: SupersetCluster
+metadata: {name: superset, namespace: platform}
+spec:
+  image:
+    productVersion: 6.1.0
+  clusterConfig:
+    # The operator wants a local administrator. Nobody can log in as it: the login is
+    # the identity provider's, and its password is made anew on every run and kept nowhere.
+    credentialsSecret: superset-admin
+    metadataDatabase:
+      postgresql: {host: postgres, database: superset, credentialsSecretName: superset-db}
+  nodes:
+    envOverrides:
+      OIDC_REALM_URL: http://keycloak:8080/realms/platform
+      OIDC_BROWSER_REALM_URL: http://localhost:9082/realms/platform
+      SUPERSET_URL: http://localhost:8088
+    configOverrides:
+      superset_config.py:
+        # The configuration of compose: roles from the groups, queries as the person.
+        FILE_FOOTER: |
+          exec(open("/opt/platform/superset/superset_config.py").read())
+    podOverrides:
+      spec:
+        containers:
+          - name: superset
+            env:
+              - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_SUPERSET_SECRET}}}
+              - {name: SUPERSET_SECRET_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_SECRET_KEY}}}
+              - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_DB_PASSWORD}}}
+            volumeMounts:
+              - {name: platform, mountPath: /opt/platform/superset, readOnly: true}
+              - {name: tls, mountPath: /opt/platform/tls, readOnly: true}
+        volumes:
+          - {name: platform, hostPath: {path: /repo/platform/superset}}
+          # Only the public certificate of the cluster's authority, to verify Trino.
+          - name: tls
+            ephemeral:
+              volumeClaimTemplate:
+                metadata:
+                  annotations:
+                    secrets.stackable.tech/class: tls
+                    secrets.stackable.tech/scope: pod
+                spec:
+                  storageClassName: secrets.stackable.tech
+                  accessModes: [ReadWriteOnce]
+                  resources: {requests: {storage: "1"}}
+    config:
+      resources: {cpu: {min: 100m, max: "1"}, memory: {limit: 1536Mi}}
+    roleGroups:
+      default: {replicas: 1}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: superset-host, namespace: platform}
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: superset
+    app.kubernetes.io/instance: superset
+    app.kubernetes.io/component: node
+  ports: [{port: 8088, nodePort: 30888}]
+---
+# Datasets, metrics, roles and dashboards from the products, as superset-init in compose.
+# It fails and is retried until the operator has made Superset's tables.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: superset-sync, namespace: platform}
+spec:
+  backoffLimit: 30
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext: {fsGroup: 1000}
+      containers:
+        - name: sync
+          image: opensource-stackable-openmetadata/superset:local
+          imagePullPolicy: Never
+          command:
+            - sh
+            - -c
+            - >-
+              PYTHONPATH=/opt/platform/vending /opt/vend-venv/bin/python /opt/platform/superset/assets.py /tmp/assets &&
+              python /opt/platform/superset/sync.py /tmp/assets
+          env:
+            - {name: SUPERSET_CONFIG_PATH, value: /opt/platform/superset/superset_config.py}
+            - {name: OIDC_REALM_URL, value: "http://keycloak:8080/realms/platform"}
+            - {name: OIDC_BROWSER_REALM_URL, value: "http://localhost:9082/realms/platform"}
+            - {name: SUPERSET_TRINO_URI, value: "trino://trino-coordinator.platform.svc.cluster.local:8443/lake"}
+            - {name: TRINO_CA, value: /opt/platform/tls/ca.crt}
+            - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_SUPERSET_SECRET}}}
+            - {name: SUPERSET_SECRET_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_SECRET_KEY}}}
+            - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_DB_PASSWORD}}}
+          resources: {requests: {memory: 256Mi}, limits: {memory: 1Gi}}
+          volumeMounts:
+            - {name: platform, mountPath: /opt/platform/superset, readOnly: true}
+            - {name: vend, mountPath: /opt/platform/vending/vend, readOnly: true}
+            - {name: products, mountPath: /opt/platform/products, readOnly: true}
+            - {name: tls, mountPath: /opt/platform/tls, readOnly: true}
+      volumes:
+        - {name: platform, hostPath: {path: /repo/platform/superset}}
+        - {name: vend, hostPath: {path: /repo/vending/vend}}
+        - {name: products, hostPath: {path: /repo/products}}
+        - name: tls
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  secrets.stackable.tech/class: tls
+                  secrets.stackable.tech/scope: pod
+              spec:
+                storageClassName: secrets.stackable.tech
+                accessModes: [ReadWriteOnce]
+                resources: {requests: {storage: "1"}}

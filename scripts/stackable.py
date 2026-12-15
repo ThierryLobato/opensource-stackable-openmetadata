@@ -9,6 +9,7 @@ Secrets go from .env into Kubernetes Secrets; they are never written into a mani
 """
 
 import json
+import secrets
 import subprocess
 import sys
 import time
@@ -20,7 +21,7 @@ MANIFESTS = ROOT / "deploy" / "stackable"
 NAMESPACE = "platform"
 CLUSTER = "platform"
 STACKABLE = "26.11.0"
-OPERATORS = ("commons", "secret", "listener", "opa", "trino", "airflow")
+OPERATORS = ("commons", "secret", "listener", "opa", "trino", "airflow", "superset")
 IMAGES = {
     "opensource-stackable-openmetadata/airflow-stackable:local": (
         "platform/airflow",
@@ -30,9 +31,18 @@ IMAGES = {
         "platform/streamlit",
         "platform/streamlit/Dockerfile",
     ),
+    "opensource-stackable-openmetadata/superset:local": (
+        "platform/superset",
+        "platform/superset/Dockerfile",
+    ),
 }
 # What the operators make after the manifests are applied; the rest is in the manifests.
-OPERATED = ("trino-coordinator-default", "airflow-scheduler-default", "airflow-webserver-default")
+OPERATED = (
+    "trino-coordinator-default",
+    "airflow-scheduler-default",
+    "airflow-webserver-default",
+    "superset-node-default",
+)
 WAIT_SECONDS = 1500
 # Not secret, and needed as plain values inside the manifests.
 SETTINGS = ("LAKE_WAREHOUSE", "LAKE_BUCKET", "LANDING_BUCKET", "S3_REGION")
@@ -157,6 +167,18 @@ def main() -> None:
             "adminUser.password": env["AIRFLOW_ADMIN_PASSWORD"],
         },
     )
+    apply_secret("superset-db", {"username": "superset", "password": env["SUPERSET_DB_PASSWORD"]})
+    apply_secret(
+        "superset-admin",
+        {
+            "adminUser.username": "operator-admin",
+            "adminUser.firstname": "Operator",
+            "adminUser.lastname": "Admin",
+            "adminUser.email": "operator-admin@example.com",
+            # Kept nowhere: Superset logs people in through the identity provider only.
+            "adminUser.password": secrets.token_urlsafe(32),
+        },
+    )
     apply_generated("configmap", "trino-policy", f"--from-file={ROOT / 'platform/opa/trino.rego'}")
     kubectl("label", "--overwrite", "configmap", "trino-policy", "opa.stackable.tech/bundle=true")
     settings = {name: env[name] for name in SETTINGS}
@@ -167,6 +189,7 @@ def main() -> None:
         "postgres-init",
         "s3-init",
         "catalog-init",
+        "superset-sync",
         "--ignore-not-found",
     )
     for manifest in (
@@ -176,6 +199,7 @@ def main() -> None:
         "airflow.yaml",
         "openmetadata.yaml",
         "dashboard.yaml",
+        "superset.yaml",
     ):
         text = Template((MANIFESTS / manifest).read_text()).safe_substitute(settings)
         print(kubectl("apply", "-f", "-", stdin=text).strip())

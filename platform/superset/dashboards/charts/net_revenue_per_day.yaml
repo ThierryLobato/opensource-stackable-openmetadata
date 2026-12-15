@@ -1,0 +1,19 @@
+slice_name: Net revenue per day
+description: null
+viz_type: echarts_timeseries_line
+params:
+  viz_type: echarts_timeseries_line
+  x_axis: order_date
+  time_grain_sqla: P1D
+  metrics:
+  - net_revenue
+  groupby: []
+  adhoc_filters: []
+  row_limit: 10000
+  y_axis_format: SMART_NUMBER
+query_context: null
+cache_timeout: null
+uuid: 8d57db53-fa21-5bab-83fc-0c5c3f3d83bc
+version: 1.0.0
+dataset_uuid: 61abff5b-7cbf-578e-9c82-fe958a42e335
+is_managed_externally: true

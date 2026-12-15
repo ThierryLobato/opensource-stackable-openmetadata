@@ -1,0 +1,124 @@
+dashboard_title: Sales revenue
+description: Revenue of the sales domain, from the metrics its products define.
+css: null
+slug: sales-revenue
+uuid: a8246f71-4b1c-5f01-9b63-7b71be82dc9d
+position:
+  DASHBOARD_VERSION_KEY: v2
+  ROOT_ID:
+    type: ROOT
+    id: ROOT_ID
+    children:
+    - GRID_ID
+  HEADER_ID:
+    type: HEADER
+    id: HEADER_ID
+    meta:
+      text: Sales revenue
+  GRID_ID:
+    type: GRID
+    id: GRID_ID
+    children:
+    - ROW-totals
+    - ROW-trends
+    parents:
+    - ROOT_ID
+  ROW-totals:
+    type: ROW
+    id: ROW-totals
+    children:
+    - CHART-net_revenue
+    - CHART-order_count
+    - CHART-average_order_value
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+  CHART-net_revenue:
+    type: CHART
+    id: CHART-net_revenue
+    children: []
+    meta:
+      chartId: 1
+      uuid: 79bfca91-be16-5539-9bf8-266796c2ed2b
+      sliceName: Net revenue
+      width: 4
+      height: 20
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-totals
+  CHART-order_count:
+    type: CHART
+    id: CHART-order_count
+    children: []
+    meta:
+      chartId: 2
+      uuid: 3d551df3-d098-519f-8113-724d3c730308
+      sliceName: Orders
+      width: 4
+      height: 20
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-totals
+  CHART-average_order_value:
+    type: CHART
+    id: CHART-average_order_value
+    children: []
+    meta:
+      chartId: 3
+      uuid: 8ca76aac-9fd1-54de-ad53-2b0423e9562c
+      sliceName: Average order value
+      width: 4
+      height: 20
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-totals
+  ROW-trends:
+    type: ROW
+    id: ROW-trends
+    children:
+    - CHART-net_revenue_per_day
+    - CHART-net_revenue_per_store
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+  CHART-net_revenue_per_day:
+    type: CHART
+    id: CHART-net_revenue_per_day
+    children: []
+    meta:
+      chartId: 4
+      uuid: 8d57db53-fa21-5bab-83fc-0c5c3f3d83bc
+      sliceName: Net revenue per day
+      width: 7
+      height: 50
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-trends
+  CHART-net_revenue_per_store:
+    type: CHART
+    id: CHART-net_revenue_per_store
+    children: []
+    meta:
+      chartId: 5
+      uuid: 27bb9813-ed66-5008-9be6-86bcfb0403b9
+      sliceName: Net revenue per store
+      width: 5
+      height: 50
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-trends
+metadata:
+  native_filter_configuration: []
+  cross_filters_enabled: true
+version: 1.0.0
+published: true
+is_managed_externally: true

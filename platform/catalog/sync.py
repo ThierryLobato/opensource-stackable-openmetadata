@@ -20,7 +20,7 @@ import requests
 import yaml
 from metadata.workflow.metadata import MetadataWorkflow
 
-from vend import idp, naming, semantic
+from vend import idp, naming, semantic, superset
 from vend.contract import CLASSIFICATIONS
 from vend.dependencies import foreign_refs
 from vend.product import Engine, Product, load_product, product_directories
@@ -183,6 +183,9 @@ ENGINE = "Engine"
 ORCHESTRATOR = "airflow"
 LANDING = "landing"
 APPS = "streamlit"
+BI = "superset"
+SUPERSET_BROWSER_URL = os.environ.get("SUPERSET_BROWSER_URL", "http://localhost:8088")
+SUPERSET_DASHBOARDS = PLATFORM / "superset" / "dashboards"
 DASHBOARD_BROWSER_URL = os.environ.get("DASHBOARD_BROWSER_URL", "http://localhost:8501")
 LANDING_BUCKET = os.environ.get("LANDING_BUCKET", "landing")
 # Where a person opens Airflow; the sync itself never calls it.
@@ -417,6 +420,35 @@ def publish_app(api: Api, definition: Path, products: list[Product]) -> int:
     return edges
 
 
+def publish_dashboard(api: Api, dashboard: superset.Dashboard) -> int:
+    """Show a Superset dashboard at the end of the lineage: table, metric, dashboard."""
+    body = {
+        "name": dashboard.slug,
+        "displayName": dashboard.title,
+        "description": dashboard.description,
+        "service": BI,
+        "sourceUrl": f"{SUPERSET_BROWSER_URL}/superset/dashboard/{dashboard.slug}/",
+    }
+    domains = {schema.removesuffix("__gold") for schema, _ in dashboard.tables}
+    if len(domains) == 1:
+        [domain] = domains
+        team = api.call("GET", f"/teams/name/{team_name(domain, 'owner')}")
+        body |= {"domains": [domain], "owners": [reference(team, "team")]}
+    entity = api.put("/dashboards", body)
+    sources = [
+        reference(api.call("GET", f"/tables/name/{SERVICE}.{CATALOG}.{schema}.{table}"), "table")
+        for schema, table in dashboard.tables
+    ] + [
+        reference(api.call("GET", f"/metrics/name/{name}"), "metric") for name in dashboard.metrics
+    ]
+    for source in sources:
+        api.put(
+            "/lineage",
+            {"edge": {"fromEntity": source, "toEntity": reference(entity, "dashboard")}},
+        )
+    return len(sources)
+
+
 def publish_metrics(api: Api, product: Product) -> set[str]:
     """Show the metrics of the product's semantic model, each computed from its table."""
     found = semantic.metrics(product)
@@ -628,6 +660,14 @@ def main() -> int:
             "description": "Streamlit apps that read gold tables as the person looking.",
         },
     )
+    api.put(
+        "/services/dashboardServices",
+        {
+            "name": BI,
+            "serviceType": "Superset",
+            "description": "Dashboards on the metrics the products define.",
+        },
+    )
     print(f"mirrored domains {', '.join(sorted(domains))} from the identity provider")
     failed = False
     metrics: set[str] = set()
@@ -658,6 +698,19 @@ def main() -> int:
             failed = True
             continue
         print(f"app {definition.parent.name}: reads {edges} tables")
+    try:
+        boards = superset.dashboards(SUPERSET_DASHBOARDS, products)
+    except Exception:
+        log.exception("the superset dashboards cannot be read")
+        return 1
+    for board in boards:
+        try:
+            edges = publish_dashboard(api, board)
+        except Exception:
+            log.exception("dashboard %s failed", board.slug)
+            failed = True
+            continue
+        print(f"dashboard {board.slug}: built on {edges} tables and metrics")
     return int(failed)
 
 

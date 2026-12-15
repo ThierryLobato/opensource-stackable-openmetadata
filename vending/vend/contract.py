@@ -23,6 +23,9 @@ MASKED_CLASSIFICATIONS = ("confidential", "restricted")
 
 class ContractProperty(_OdcsModel):
     name: str
+    description: str | None = None
+    logical_type: str | None = Field(default=None, alias="logicalType")
+    physical_type: str | None = Field(default=None, alias="physicalType")
     classification: str | None = None
     required: bool = False
     unique: bool = False

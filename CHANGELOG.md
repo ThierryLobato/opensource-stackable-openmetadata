@@ -20,6 +20,19 @@ and recreate the cluster; both throw the data away.
   checks it against the contract, and the catalog shows each metric with the table it is
   computed from. The five example products have one.
 
+- Apache Superset as an optional service (`COMPOSE_PROFILES=...,bi`). It logs people in
+  through the identity provider and sends every query to Trino with that person's own
+  token. Its datasets and metrics come from the contracts and the semantic models, with a
+  role per domain and an example dashboard. On Kubernetes the Stackable operator runs it.
+  OpenMetadata shows each dashboard after the tables and metrics it is built on.
+  **Fresh start**: the realm gets a client for Superset and Postgres a database; the
+  cluster also gets a port for it.
+
+### Changed
+
+- The local Postgres accepts 200 connections instead of 100; with every profile on, the
+  services' pools used them all.
+
 ### Fixed
 
 - The catalog sync no longer fails when it runs again before a product has run again; it

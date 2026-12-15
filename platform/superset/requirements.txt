@@ -1,0 +1,4 @@
+# What the Superset image lacks: the Trino driver, OIDC login and the Postgres driver.
+authlib==1.9.11
+psycopg2-binary==2.9.13
+trino==0.340.0

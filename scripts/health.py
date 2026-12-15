@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DBT_TARGETS = ("duckdb", "trino", "spark")
 # Example people: a consumer and an owner of sales, a consumer of finance, an administrator.
 PEOPLE = ("anna", "erin", "carol", "dave")
-SERVICE_ROLES = ("airflow", "lakekeeper", "keycloak", "openfga")
+SERVICE_ROLES = ("airflow", "lakekeeper", "keycloak", "openfga", "superset")
 # Secrets that Airflow and Trino have no business holding.
 FOREIGN_SECRETS = (
     "POSTGRES_PASSWORD",
@@ -29,6 +29,9 @@ FOREIGN_SECRETS = (
     "OPA_ADMIN_TOKEN",
     "OIDC_OPENMETADATA_ADMIN_SECRET",
     "OIDC_DASHBOARD_SECRET",
+    "OIDC_SUPERSET_SECRET",
+    "SUPERSET_SECRET_KEY",
+    "SUPERSET_DB_PASSWORD",
     "S3_ROOT_PASSWORD",
     "S3_LAKEKEEPER_SECRET",
     "S3_INGESTION_SECRET",
@@ -203,10 +206,15 @@ def dbt_check(target: str) -> Callable[[], bool]:
     return lambda: compose_ok("airflow-scheduler", "python", "-c", DBT_AS_DOMAIN, target)
 
 
-def probe(name: str, python: str = "python", env: dict[str, str] | None = None) -> bool:
-    """Run a script from scripts/probes inside Airflow and show what it reports."""
+def probe(
+    name: str,
+    python: str = "python",
+    env: dict[str, str] | None = None,
+    service: str = "airflow-scheduler",
+) -> bool:
+    """Run a script from scripts/probes inside a service and show what it reports."""
     script = (ROOT / "scripts" / "probes" / name).read_text()
-    result = compose("airflow-scheduler", python, "-", stdin=script, env=env)
+    result = compose(service, python, "-", stdin=script, env=env)
     report = result.stdout.strip() or (result.stderr.strip()[-500:] if result.returncode else "")
     if report:
         print(report)
@@ -343,6 +351,19 @@ def main() -> int:
             (
                 "least privilege: nobody becomes someone else in openmetadata",
                 lambda: nobody_picks_their_own_name(env),
+            )
+        )
+
+    if "bi" in env.get("COMPOSE_PROFILES", ""):
+        checks.append(("superset", lambda: http_ok("http://localhost:8088/health")))
+        checks.append(
+            (
+                "least privilege: superset asks trino as the person looking",
+                lambda: probe(
+                    "superset_access.py",
+                    env={"DEMO_USER_PASSWORD": env["DEMO_USER_PASSWORD"]},
+                    service="superset",
+                ),
             )
         )
 

@@ -35,6 +35,9 @@ and recreate the cluster; both throw the data away.
 
 ### Fixed
 
+- The Sales overview app keeps a person logged in. It could never renew a token, so it
+  asked for a new login every few minutes.
+
 - The catalog sync no longer fails when it runs again before a product has run again; it
   tried to record the same contract test outcome twice.
 

@@ -50,7 +50,12 @@ def _state_is_ours(state: str) -> bool:
 
 def _tokens(**form: str) -> dict:
     response = requests.post(
-        TOKEN_ENDPOINT, data={"client_id": CLIENT, "client_secret": SECRET, **form}, timeout=30
+        TOKEN_ENDPOINT,
+        data={"client_id": CLIENT, "client_secret": SECRET, **form},
+        # The identity provider names itself in a token after the address the browser
+        # used, and refreshes a token only for a request under that same name.
+        headers={"Host": urllib.parse.urlsplit(BROWSER_REALM).netloc},
+        timeout=30,
     )
     response.raise_for_status()
     tokens = response.json()

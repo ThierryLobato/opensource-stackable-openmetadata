@@ -703,7 +703,7 @@ kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs 
 | Postgres, object storage, Keycloak, OpenFGA, Lakekeeper | `deploy/stackable/platform.yaml` | plain manifests, same images and init scripts as compose |
 | OpenMetadata, Elasticsearch | `deploy/stackable/openmetadata.yaml` | plain manifests, same login as compose |
 | Streamlit app | `deploy/stackable/dashboard.yaml` | plain manifest; queries Trino as the person logged in |
-| Superset 6.1, as on compose | `deploy/stackable/superset.yaml` | Stackable operator with its own image; the configuration of compose is appended to the operator's, so login, roles and queries as the person are the same. A Job loads the datasets and dashboards. The operator requires a local administrator; its password is made anew on every run and kept nowhere, and there is no form to log in with it |
+| Superset 6.1, as on compose | `deploy/stackable/superset.yaml` | Stackable operator with its own image; the configuration of compose is appended to the operator's, so login, roles and queries as the person are the same. A Job loads the datasets and dashboards. The operator requires a local administrator; its password is made anew on every run and kept nowhere, there is no form to log in with it, and the Job switches the account off |
 | Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data to a ConfigMap, the service identities and landing zone keys to Secrets and Airflow connections, and the domain roles to Airflow |
 
 Secrets go from `.env` into a Kubernetes Secret and are never written into a manifest. The

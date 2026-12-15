@@ -10,7 +10,8 @@ spec:
     productVersion: 6.1.0
   clusterConfig:
     # The operator wants a local administrator. Nobody can log in as it: the login is
-    # the identity provider's, and its password is made anew on every run and kept nowhere.
+    # the identity provider's, its password is made anew on every run and kept nowhere,
+    # and the sync job switches the account off.
     credentialsSecret: superset-admin
     metadataDatabase:
       postgresql: {host: postgres, database: superset, credentialsSecretName: superset-db}
@@ -92,6 +93,8 @@ spec:
             - {name: OIDC_BROWSER_REALM_URL, value: "http://localhost:9082/realms/platform"}
             - {name: SUPERSET_TRINO_URI, value: "trino://trino-coordinator.platform.svc.cluster.local:8443/lake"}
             - {name: TRINO_CA, value: /opt/platform/tls/ca.crt}
+            # The name scripts/stackable.py gives the operator's administrator.
+            - {name: SUPERSET_LOCAL_ADMIN, value: operator-admin}
             - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_SUPERSET_SECRET}}}
             - {name: SUPERSET_SECRET_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_SECRET_KEY}}}
             - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_DB_PASSWORD}}}

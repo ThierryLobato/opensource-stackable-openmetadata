@@ -5,6 +5,7 @@ Runs inside Superset's own image, against Superset's own database. It asks Trino
 nothing: the columns come from the contracts.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -40,6 +41,7 @@ from trino.exceptions import HttpError  # noqa: E402
 DOMAIN_ROLE = "domain-"
 GOLD = "__gold"
 DASHBOARDS = Path(__file__).parent / "dashboards"
+LOCAL_ADMIN = os.environ.get("SUPERSET_LOCAL_ADMIN")
 
 
 def load(files: dict[str, str]) -> Database:
@@ -141,6 +143,16 @@ def remove_other_datasets(database: Database, kept: set[str]) -> None:
     db.session.commit()
 
 
+def switch_off(username: str) -> None:
+    """The Stackable operator insists on a local administrator. People come from the
+    identity provider, so nobody should be able to be that account."""
+    user = security_manager.find_user(username)
+    if user and user.active:
+        user.active = False
+        db.session.commit()
+        print(f"switched off the local account {username}")
+
+
 def domain_roles(database: Database) -> None:
     """A role per domain that shows the datasets in that domain's gold schema."""
     by_domain: dict[str, list[SqlaTable]] = {}
@@ -173,6 +185,8 @@ def main(source: Path) -> int:
     remove_other_datasets(database, datasets)
     show(DASHBOARDS)
     domain_roles(database)
+    if LOCAL_ADMIN:
+        switch_off(LOCAL_ADMIN)
     print(f"superset: {len(datasets)} datasets in place")
     return 0
 

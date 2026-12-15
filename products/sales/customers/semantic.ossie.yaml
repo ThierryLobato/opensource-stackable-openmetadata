@@ -1,0 +1,21 @@
+version: 0.3.0.dev0
+name: sales__customers
+description: The customers who placed an order.
+datasets:
+- name: customers__dim_customers
+  description: One row per customer.
+  source: lake.sales__gold.customers__dim_customers
+  primary_key:
+  - customer_id
+  fields:
+  - name: customer_id
+    expression:
+      sql: customer_id
+  - name: customer_name
+    expression:
+      sql: customer_name
+  metrics:
+  - name: customer_count
+    description: Number of customers.
+    expression:
+      sql: COUNT(customer_id)

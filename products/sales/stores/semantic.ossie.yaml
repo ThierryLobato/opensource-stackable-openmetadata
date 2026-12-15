@@ -1,0 +1,29 @@
+version: 0.3.0.dev0
+name: sales__stores
+description: The stores orders are taken in.
+datasets:
+- name: stores__dim_stores
+  description: One row per store.
+  source: lake.sales__gold.stores__dim_stores
+  primary_key:
+  - store_id
+  fields:
+  - name: store_id
+    expression:
+      sql: store_id
+  - name: store_name
+    expression:
+      sql: store_name
+  - name: opened_date
+    expression:
+      sql: opened_date
+    dimension:
+      is_time: true
+  - name: tax_rate
+    expression:
+      sql: tax_rate
+  metrics:
+  - name: store_count
+    description: Number of stores.
+    expression:
+      sql: COUNT(store_id)

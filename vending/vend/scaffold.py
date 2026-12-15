@@ -9,6 +9,7 @@ from jinja2 import ChoiceLoader, Environment, PackageLoader, StrictUndefined
 from vend import naming
 from vend.contract import SUPPORTED_API_VERSION
 from vend.product import PRODUCT_FILE, Engine
+from vend.semantic import SEMANTIC_FILE
 
 # Trino and Spark share templates written in the SQL both accept; only the lint dialect differs.
 TEMPLATE_DIR = {Engine.DUCKDB: "duckdb", Engine.TRINO: "ansi", Engine.SPARK: "ansi"}
@@ -91,6 +92,7 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
     files = {
         product_dir / "contract.odcs.yaml": render("contract.odcs.yaml.j2"),
         product_dir / PRODUCT_FILE: render("product.yml.j2"),
+        product_dir / SEMANTIC_FILE: render("semantic.ossie.yaml.j2"),
         models / "sources.yml": render("sources.yml.j2"),
         models / "schema.yml": render("schema.yml.j2"),
     }

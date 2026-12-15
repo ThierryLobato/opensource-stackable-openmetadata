@@ -1,0 +1,20 @@
+# What the gold tables mean, in the Apache Ossie format. A field is a column of the
+# contract under its own name; a metric is defined here once and nowhere else.
+version: "0.3.0.dev0"
+name: [[ domain ]]__[[ product ]]
+description: Describe what the tables of [[ product ]] are used to measure.
+datasets:
+[%- for resource in resources %]
+  - name: [[ product ]]__[[ kind ]]_[[ resource ]]
+    source: lake.[[ gold_schema ]].[[ product ]]__[[ kind ]]_[[ resource ]]
+    primary_key: [[[ keys[resource] ]]]
+    fields:
+      - name: [[ keys[resource] ]]
+        expression:
+          sql: [[ keys[resource] ]]
+    metrics:
+      - name: [[ product ]]_[[ resource ]]_count
+        description: Number of rows in [[ product ]]__[[ kind ]]_[[ resource ]].
+        expression:
+          sql: COUNT([[ keys[resource] ]])
+[%- endfor %]

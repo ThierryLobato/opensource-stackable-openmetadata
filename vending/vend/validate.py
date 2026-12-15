@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
-from vend import dependencies, naming
+from vend import dependencies, naming, semantic
 from vend.contract import CLASSIFICATIONS, SUPPORTED_API_VERSION
 from vend.product import Engine, Product, load_product, load_valid_products
 
@@ -269,6 +269,7 @@ def validate_product(
         + _model_issues(product, dbt_dir)
         + _landing_issues(product, dbt_dir)
         + _dependency_issues(product, dbt_dir)
+        + semantic.semantic_issues(product, load_valid_products(directory.parent.parent))
     )
     if domains is not None and product.domain not in domains:
         issues.append(

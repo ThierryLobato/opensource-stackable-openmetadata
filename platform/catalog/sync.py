@@ -20,7 +20,7 @@ import requests
 import yaml
 from metadata.workflow.metadata import MetadataWorkflow
 
-from vend import idp, naming
+from vend import idp, naming, semantic
 from vend.contract import CLASSIFICATIONS
 from vend.dependencies import foreign_refs
 from vend.product import Engine, Product, load_product, product_directories
@@ -149,6 +149,7 @@ class Api:
         json: object = None,
         data: bytes | None = None,
         content_type: str = "application/json",
+        accept: tuple[int, ...] = (),
     ) -> dict[str, Any]:
         response = self.session.request(
             method,
@@ -159,6 +160,8 @@ class Api:
             headers={"Content-Type": content_type},
             timeout=60,
         )
+        if response.status_code in accept:
+            return {}
         if not response.ok:
             raise RuntimeError(f"{method} {path}: {response.status_code} {response.text[:300]}")
         return response.json() if response.content else {}
@@ -414,6 +417,48 @@ def publish_app(api: Api, definition: Path, products: list[Product]) -> int:
     return edges
 
 
+def publish_metrics(api: Api, product: Product) -> set[str]:
+    """Show the metrics of the product's semantic model, each computed from its table."""
+    found = semantic.metrics(product)
+    if not found:
+        return set()
+    team = api.call("GET", f"/teams/name/{team_name(product.domain, 'owner')}")
+    for metric in found:
+        entity = api.put(
+            "/metrics",
+            {
+                "name": metric.name,
+                "description": metric.description or "",
+                "metricExpression": {"language": "SQL", "code": metric.expression},
+                "domains": [product.domain],
+                "owners": [reference(team, "team")],
+            },
+        )
+        if metric.table is None:
+            continue
+        table = api.call("GET", f"/tables/name/{SERVICE}.{metric.table}")
+        api.put(
+            "/lineage",
+            {
+                "edge": {
+                    "fromEntity": reference(table, "table"),
+                    "toEntity": reference(entity, "metric"),
+                }
+            },
+        )
+    return {metric.name for metric in found}
+
+
+def remove_other_metrics(api: Api, defined: set[str]) -> list[str]:
+    """Remove every metric no model defines: a metric has one definition, in a product."""
+    removed = []
+    for metric in api.call("GET", "/metrics", params={"limit": 1000})["data"]:
+        if metric["name"] not in defined:
+            api.call("DELETE", f"/metrics/{metric['id']}", params={"hardDelete": "true"})
+            removed.append(metric["name"])
+    return sorted(removed)
+
+
 def govern(api: Api, product: Product) -> int:
     """Set owner, domain, data product and contract; returns the number of tables found."""
     prefix = naming.model_name(product.name, "")
@@ -530,9 +575,13 @@ def govern(api: Api, product: Product) -> int:
         )
         recorded = api.call("GET", f"/dataContracts/{contract['id']}").get("latestResult", {})
         if outcome and recorded.get("timestamp") != outcome["timestamp"]:
-            api.put(
+            # 409: this outcome is already recorded, which the latest result does not
+            # always show.
+            api.call(
+                "PUT",
                 f"/dataContracts/{contract['id']}/results",
-                {"dataContractFQN": contract["fullyQualifiedName"], **outcome},
+                json={"dataContractFQN": contract["fullyQualifiedName"], **outcome},
+                accept=(409,),
             )
     for obj in product.contract.objects:
         if obj.table in tables:
@@ -581,12 +630,14 @@ def main() -> int:
     )
     print(f"mirrored domains {', '.join(sorted(domains))} from the identity provider")
     failed = False
+    metrics: set[str] = set()
     for product in products:
         try:
             if product.domain not in domains:
                 raise RuntimeError(f"domain {product.domain} is not in the identity provider")
             has_dbt = ingest_dbt(product)
             count = govern(api, product)
+            metrics |= publish_metrics(api, product)
         except Exception:
             log.exception("%s failed", product.dag_id)
             failed = True
@@ -595,6 +646,10 @@ def main() -> int:
         print(
             f"{product.dag_id}: {count} tables, dbt artifacts {'loaded' if has_dbt else 'absent'}"
         )
+    # Not after a failure: a product that failed would lose the metrics it still defines.
+    if not failed:
+        removed = remove_other_metrics(api, metrics)
+        print(f"metrics: {len(metrics)} defined, removed {', '.join(removed) or 'none'}")
     for definition in sorted((PLATFORM / "apps").glob("*/app.yml")):
         try:
             edges = publish_app(api, definition, products)

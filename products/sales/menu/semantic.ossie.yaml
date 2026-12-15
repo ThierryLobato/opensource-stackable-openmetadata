@@ -1,0 +1,30 @@
+version: 0.3.0.dev0
+name: sales__menu
+description: What is on the menu.
+datasets:
+- name: menu__dim_products
+  description: One row per stock keeping unit.
+  source: lake.sales__gold.menu__dim_products
+  primary_key:
+  - sku
+  fields:
+  - name: sku
+    expression:
+      sql: sku
+  - name: product_name
+    expression:
+      sql: product_name
+  - name: product_type
+    expression:
+      sql: product_type
+  - name: description
+    expression:
+      sql: description
+  - name: price
+    expression:
+      sql: price
+  metrics:
+  - name: product_count
+    description: Number of stock keeping units on the menu.
+    expression:
+      sql: COUNT(sku)

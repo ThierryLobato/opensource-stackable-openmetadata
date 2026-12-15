@@ -13,6 +13,7 @@ def test_plan_lists_every_file(tmp_path: Path, request_orders: scaffold.Scaffold
     assert files == {
         "products/sales/orders/contract.odcs.yaml",
         "products/sales/orders/product.yml",
+        "products/sales/orders/semantic.ossie.yaml",
         "dbt/models/sales/orders/sources.yml",
         "dbt/models/sales/orders/schema.yml",
         "dbt/models/sales/orders/bronze/orders__raw_orders.sql",

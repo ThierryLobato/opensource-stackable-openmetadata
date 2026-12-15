@@ -1,0 +1,78 @@
+version: 0.3.0.dev0
+name: sales__order_items
+description: The lines of the orders.
+datasets:
+- name: order_items__fct_items
+  description: One row per order line.
+  source: lake.sales__gold.order_items__fct_items
+  primary_key:
+  - item_id
+  fields:
+  - name: item_id
+    expression:
+      sql: item_id
+  - name: order_id
+    expression:
+      sql: order_id
+  - name: store_id
+    expression:
+      sql: store_id
+  - name: order_date
+    expression:
+      sql: order_date
+    dimension:
+      is_time: true
+  - name: sku
+    expression:
+      sql: sku
+  - name: product_name
+    expression:
+      sql: product_name
+  - name: product_type
+    expression:
+      sql: product_type
+  - name: list_price
+    expression:
+      sql: list_price
+  metrics:
+  - name: items_sold
+    description: Number of order lines.
+    expression:
+      sql: COUNT(item_id)
+  - name: list_value
+    description: Value of the lines at list price, in dollars; not what was charged.
+    expression:
+      sql: SUM(list_price)
+- name: orders__fct_orders
+  description: One row per order.
+  source: lake.sales__gold.orders__fct_orders
+  primary_key:
+  - order_id
+  fields:
+  - name: order_id
+    expression:
+      sql: order_id
+- name: menu__dim_products
+  description: One row per stock keeping unit.
+  source: lake.sales__gold.menu__dim_products
+  primary_key:
+  - sku
+  fields:
+  - name: sku
+    expression:
+      sql: sku
+relationships:
+- name: items_to_orders
+  from: order_items__fct_items
+  to: orders__fct_orders
+  from_columns:
+  - order_id
+  to_columns:
+  - order_id
+- name: items_to_products
+  from: order_items__fct_items
+  to: menu__dim_products
+  from_columns:
+  - sku
+  to_columns:
+  - sku

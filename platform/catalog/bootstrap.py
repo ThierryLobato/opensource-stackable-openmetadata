@@ -48,10 +48,12 @@ SYNC_RESOURCES = [
     "container",
     "dashboardService",
     "dashboard",
+    "metric",
 ]
 SYNC_OPERATIONS = ["Create", "EditAll", "ViewAll", "BulkCreate", "BulkUpdate"]
-# The ingestion removes what no longer exists in the lake, so it may delete these and only these.
-REMOVABLE_RESOURCES = ["database", "databaseSchema", "table", "storedProcedure"]
+# The ingestion removes what no longer exists in the lake, and the sync a metric that no
+# model defines any more, so it may delete these and only these.
+REMOVABLE_RESOURCES = ["database", "databaseSchema", "table", "storedProcedure", "metric"]
 
 
 def call(

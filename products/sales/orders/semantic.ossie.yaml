@@ -1,0 +1,119 @@
+version: 0.3.0.dev0
+name: sales__orders
+description: Orders and the revenue they add up to.
+datasets:
+- name: orders__fct_orders
+  description: One row per order.
+  source: lake.sales__gold.orders__fct_orders
+  primary_key:
+  - order_id
+  fields:
+  - name: order_id
+    expression:
+      sql: order_id
+  - name: customer_id
+    expression:
+      sql: customer_id
+  - name: store_id
+    expression:
+      sql: store_id
+  - name: ordered_at
+    expression:
+      sql: ordered_at
+    dimension:
+      is_time: true
+  - name: order_date
+    expression:
+      sql: order_date
+    dimension:
+      is_time: true
+  - name: subtotal
+    expression:
+      sql: subtotal
+  - name: tax_paid
+    expression:
+      sql: tax_paid
+  - name: order_total
+    expression:
+      sql: order_total
+- name: orders__fct_revenue_per_day
+  description: One row per store per day on which it took an order.
+  source: lake.sales__gold.orders__fct_revenue_per_day
+  fields:
+  - name: order_date
+    expression:
+      sql: order_date
+    dimension:
+      is_time: true
+  - name: store_id
+    expression:
+      sql: store_id
+  - name: order_count
+    expression:
+      sql: order_count
+  - name: net_revenue
+    expression:
+      sql: net_revenue
+  - name: gross_revenue
+    expression:
+      sql: gross_revenue
+  metrics:
+  - name: net_revenue
+    description: Revenue before tax, in dollars.
+    expression:
+      sql: SUM(net_revenue)
+  - name: gross_revenue
+    description: What was charged, tax included, in dollars.
+    expression:
+      sql: SUM(gross_revenue)
+  - name: order_count
+    description: Number of orders.
+    expression:
+      sql: SUM(order_count)
+  - name: average_order_value
+    description: Gross revenue per order, in dollars.
+    expression:
+      sql: SUM(gross_revenue) / NULLIF(SUM(order_count), 0)
+- name: stores__dim_stores
+  description: One row per store.
+  source: lake.sales__gold.stores__dim_stores
+  primary_key:
+  - store_id
+  fields:
+  - name: store_id
+    expression:
+      sql: store_id
+  - name: store_name
+    expression:
+      sql: store_name
+- name: customers__dim_customers
+  description: One row per customer.
+  source: lake.sales__gold.customers__dim_customers
+  primary_key:
+  - customer_id
+  fields:
+  - name: customer_id
+    expression:
+      sql: customer_id
+relationships:
+- name: orders_to_stores
+  from: orders__fct_orders
+  to: stores__dim_stores
+  from_columns:
+  - store_id
+  to_columns:
+  - store_id
+- name: orders_to_customers
+  from: orders__fct_orders
+  to: customers__dim_customers
+  from_columns:
+  - customer_id
+  to_columns:
+  - customer_id
+- name: revenue_per_day_to_stores
+  from: orders__fct_revenue_per_day
+  to: stores__dim_stores
+  from_columns:
+  - store_id
+  to_columns:
+  - store_id

@@ -15,6 +15,16 @@ and recreate the cluster; both throw the data away.
   provider: its groups, its two clients and the permission that lets the access sync read
   their secrets.
 
+- A product can say what its tables mean in `semantic.ossie.yaml`, in the Apache Ossie
+  format: metrics, dimensions and joins. `vend new` writes a first version, `vend validate`
+  checks it against the contract, and the catalog shows each metric with the table it is
+  computed from. The five example products have one.
+
+### Fixed
+
+- The catalog sync no longer fails when it runs again before a product has run again; it
+  tried to record the same contract test outcome twice.
+
 ## 0.1.0 - 2026-12-13
 
 The first release: everything up to this point.

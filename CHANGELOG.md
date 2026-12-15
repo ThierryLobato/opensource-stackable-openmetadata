@@ -9,6 +9,10 @@ and recreate the cluster; both throw the data away.
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-15
+
+A semantic model per product, Superset on top of it, and a command to add a domain.
+
 ### Added
 
 - `uv run poe add-domain <name>` (`vend domain`) creates a domain in the local identity

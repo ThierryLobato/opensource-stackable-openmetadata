@@ -103,6 +103,10 @@ def refresh_as_the_browser(cls: type, config: dict, refresh_token: str) -> dict:
         headers={"Host": urlsplit(BROWSER_REALM).netloc},
         timeout=30,
     )
+    if response.status_code == 400:
+        # The person's session at the identity provider has ended. Superset drops the
+        # token and asks for authorization again only when told so with this error.
+        raise cls.oauth2_exception(response.json().get("error_description", "token refused"))
     response.raise_for_status()
     return response.json()
 

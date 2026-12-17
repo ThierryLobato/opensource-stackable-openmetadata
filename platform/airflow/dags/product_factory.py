@@ -1,8 +1,7 @@
 """One DAG per data product, derived from products/<domain>/<product>/product.yml.
 
-Each DAG has the same four tasks: land the source data, load it into bronze with
-DuckDB, build silver and gold with dbt on the product's engine, and check the
-result against its contract.
+Each DAG has the same four tasks: land the source data, build bronze and then silver and
+gold with dbt on the product's engine, and check the result against its contract.
 
 A product that reads another product's tables has no schedule of its own: it starts
 once every product it reads has finished a run that passed its contract test.
@@ -122,13 +121,14 @@ def contract_command(product: Product) -> str:
             "json",
         ]
     )
-    # The test runs on a copy whose server is this environment's Trino and the product's
-    # own gold schema, whatever the contract says.
+    # The test runs on a copy whose server is this environment's Trino, the catalog of the
+    # product's engine and the product's own gold schema, whatever the contract says.
     here = shlex.join(
         [
             "python",
             str(PLATFORM / "access" / "contract_here.py"),
             str(product.contract_path),
+            product.spec.engine.catalog,
             product.schema("gold"),
         ]
     )
@@ -181,33 +181,49 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
             ),
             append_env=False,
         )
-        # Bronze reads the Parquet landing zone, which only DuckDB does well without a
-        # cluster, so it is the same for every product; the product's engine starts at silver.
-        # dbt runs as the product's domain, so the catalog refuses writes outside it.
-        domain = f"conn.domain_{product.domain}"
-        identity = {
-            "LAKE_CLIENT_ID": f"{{{{ {domain}.login }}}}",
-            "LAKE_CLIENT_SECRET": f"{{{{ {domain}.password }}}}",
-        }
+        # The product's own engine builds all three layers, as the product's domain: the
+        # catalog, or the warehouse for a product on Postgres, refuses writes outside it.
+        engine = product.spec.engine
+        if engine is Engine.POSTGRES:
+            domain = f"conn.warehouse_{product.domain}"
+            identity = {
+                "WAREHOUSE_HOST": f"{{{{ {domain}.host }}}}",
+                "WAREHOUSE_USER": f"{{{{ {domain}.login }}}}",
+                "WAREHOUSE_PASSWORD": f"{{{{ {domain}.password }}}}",
+            }
+        else:
+            domain = f"conn.domain_{product.domain}"
+            identity = {
+                "LAKE_CLIENT_ID": f"{{{{ {domain}.login }}}}",
+                "LAKE_CLIENT_SECRET": f"{{{{ {domain}.password }}}}",
+            }
+        # DuckDB and Spark run inside the task and read the landing zone themselves, with the
+        # read-only key of the product's domain, which only the bronze task receives. Trino
+        # and Postgres are servers that read it with a key of their own.
+        landing_key = (
+            {
+                "LANDING_READ_KEY": f"{{{{ {reader}.login }}}}",
+                "LANDING_READ_SECRET": f"{{{{ {reader}.password }}}}",
+                "LANDING_READ_TOKEN": f"{{{{ {reader}.extra_dejson.session_token }}}}",
+            }
+            if engine in (Engine.DUCKDB, Engine.SPARK)
+            else {}
+        )
+
+        def dbt(layers: tuple[str, ...]) -> str:
+            command = dbt_command(product, engine.value, layers)
+            return with_trino_token("TRINO_TOKEN", command) if engine is Engine.TRINO else command
+
         dbt_bronze = BashOperator(
             task_id="dbt_bronze",
-            bash_command=dbt_command(product, Engine.DUCKDB.value, ("bronze",)),
+            bash_command=dbt(("bronze",)),
             retries=1,
-            env=task_env(
-                **identity,
-                LANDING_READ_KEY=f"{{{{ {reader}.login }}}}",
-                LANDING_READ_SECRET=f"{{{{ {reader}.password }}}}",
-                LANDING_READ_TOKEN=f"{{{{ {reader}.extra_dejson.session_token }}}}",
-            ),
+            env=task_env(**identity, **landing_key),
             append_env=False,
         )
         dbt_build = BashOperator(
             task_id="dbt_build",
-            bash_command=with_trino_token(
-                "TRINO_TOKEN", dbt_command(product, product.spec.engine.value, ("silver", "gold"))
-            )
-            if product.spec.engine is Engine.TRINO
-            else dbt_command(product, product.spec.engine.value, ("silver", "gold")),
+            bash_command=dbt(("silver", "gold")),
             env=task_env(**identity),
             append_env=False,
             retries=1,

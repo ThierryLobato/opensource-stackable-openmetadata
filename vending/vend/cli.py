@@ -38,7 +38,7 @@ def new(
         ),
     ] = None,
     engine: Annotated[
-        Engine, typer.Option(help="Engine dbt builds silver and gold on.")
+        Engine, typer.Option(help="Engine dbt builds bronze, silver and gold on.")
     ] = Engine.DUCKDB,
     param: Annotated[
         list[str] | None, typer.Option(help="Query parameter as key=value; repeatable.")

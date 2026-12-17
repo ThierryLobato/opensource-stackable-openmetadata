@@ -11,9 +11,15 @@ from vend.contract import SUPPORTED_API_VERSION
 from vend.product import PRODUCT_FILE, Engine
 from vend.semantic import SEMANTIC_FILE
 
-# Trino and Spark share templates written in the SQL both accept; only the lint dialect differs.
-TEMPLATE_DIR = {Engine.DUCKDB: "duckdb", Engine.TRINO: "ansi", Engine.SPARK: "ansi"}
-SQLFLUFF_DIALECT = {Engine.DUCKDB: "duckdb", Engine.TRINO: "trino", Engine.SPARK: "sparksql"}
+# Every engine has its own bronze; Trino, Spark and Postgres share silver and gold, written in
+# the SQL all three accept, with only the lint dialect differing.
+SHARED_TEMPLATES = {Engine.TRINO: "ansi", Engine.SPARK: "ansi", Engine.POSTGRES: "ansi"}
+SQLFLUFF_DIALECT = {
+    Engine.DUCKDB: "duckdb",
+    Engine.TRINO: "trino",
+    Engine.SPARK: "sparksql",
+    Engine.POSTGRES: "postgres",
+}
 
 
 class Kind(StrEnum):
@@ -43,8 +49,9 @@ def _environment(engine: Engine) -> Environment:
     return Environment(
         loader=ChoiceLoader(
             [
-                PackageLoader("vend", f"templates/{TEMPLATE_DIR[engine]}"),
-                PackageLoader("vend", "templates/common"),
+                PackageLoader("vend", f"templates/{name}")
+                for name in (engine.value, SHARED_TEMPLATES.get(engine), "common")
+                if name
             ]
         ),
         variable_start_string="[[",
@@ -77,6 +84,7 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
         "keys": keys,
         "kind": request.kind.value,
         "engine": request.engine.value,
+        "catalog": request.engine.catalog,
         "params": request.params,
         "dialect": SQLFLUFF_DIALECT[request.engine],
         "api_version": SUPPORTED_API_VERSION,

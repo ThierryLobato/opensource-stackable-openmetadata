@@ -5,11 +5,13 @@ The pull request contains a data contract and a product definition; the platform
 ingestion, medallion layers, contract checks and metadata registration.
 
 **Every product chooses its own engine.** One line in the product definition, `engine:
-duckdb`, `trino` or `spark`, decides what builds its silver and gold tables, with Polars
-for models that are easier in Python. The choice stays with the team that owns the product
-and costs nothing downstream: every engine writes Iceberg tables to the same catalog, so
-products read each other, consumers query them and the catalog shows them the same way,
-whatever built them.
+duckdb`, `trino`, `spark` or `postgres`, decides what builds its bronze, silver and gold
+tables, with Polars for models that are easier in Python. The four are equals: each reads
+the landing zone itself and builds all three layers. The choice stays with the team that
+owns the product and costs nothing downstream: DuckDB, Trino and Spark write Iceberg tables
+to the same catalog, Postgres keeps its tables in a warehouse, and consumers query all of
+them through Trino under one set of rules. The catalog shows them the same way, whatever
+built them.
 
 **Status:** the vending machine works for products fed by a REST API, on each of those
 engines: `vend new` scaffolds a product and Airflow runs it end to end. Domains come from the identity provider and are enforced in the catalog, in Trino
@@ -73,7 +75,7 @@ That creates two things:
   (`semantic.ossie.yaml`: what the tables mean).
 - `dbt/models/sales/customers/`: a bronze, silver and gold model per resource.
 
-Options: `--engine trino|spark` builds silver and gold on that engine, `--polars` makes gold
+Options: `--engine trino|spark|postgres` builds the product on that engine, `--polars` makes gold
 a Polars Python model, `--key` names the identifying column (`--key products=sku` for one
 resource), `--kind dim` names the gold table `<product>__dim_<resource>` instead of
 `<product>__fct_<resource>` (a fact is something that happened, a dimension is what it
@@ -96,9 +98,9 @@ An app under `apps/` may read only products whose contract is `active`. Open a p
 `<domain>__<product>` with four tasks:
 
 1. `ingest`: dlt writes Parquet to the landing zone.
-2. `dbt_bronze`: DuckDB loads the landing zone into `lake.<domain>__bronze`, for every product.
-3. `dbt_build`: the product's engine builds `lake.<domain>__silver` and `lake.<domain>__gold`
-   and runs the tests.
+2. `dbt_bronze`: the product's engine loads the landing zone into `<domain>__bronze`.
+3. `dbt_build`: the same engine builds `<domain>__silver` and `<domain>__gold` and runs the
+   tests. The schemas are in the catalog `lake`, or in `warehouse` for a product on Postgres.
 4. `contract_test`: the gold tables are checked against the contract through Trino.
 
 How the data moves, the same for every product:
@@ -110,7 +112,7 @@ How the data moves, the same for every product:
   empty answer does not empty the product.
 - Every gold table has `_loaded_at`, the moment its load started, and the scaffolded
   contract has a rule that the newest load is less than two days old.
-- All three engines work in UTC.
+- All four engines work in UTC.
 - Gold is replaced before the contract test runs, so for the length of that task consumers
   can read a table that then fails its contract. What the contract calls required or unique
   already fails the build one step earlier.
@@ -129,27 +131,33 @@ engine: spark
 ```mermaid
 flowchart LR
     yml["product.yml<br/>engine: ..."]
-    subgraph engines["dbt builds silver and gold on the product's engine"]
+    subgraph engines["dbt builds bronze, silver and gold on the product's engine"]
         duckdb["DuckDB<br/>default"]
         polars["DuckDB with Polars<br/>Python models"]
         trino["Trino"]
         spark["Spark"]
+        postgres["Postgres"]
     end
     yml --> engines
-    iceberg[("one Iceberg catalog<br/>Lakekeeper")]
+    iceberg[("lake<br/>one Iceberg catalog, Lakekeeper")]
+    warehouse[("warehouse<br/>Postgres")]
     duckdb --> iceberg
     polars --> iceberg
     trino --> iceberg
     spark --> iceberg
+    postgres --> warehouse
     iceberg --> other["other products<br/>ref() across engines"]
     iceberg --> people["consumers<br/>through Trino"]
+    warehouse --> people
     iceberg --> catalog["OpenMetadata<br/>each table tagged with its engine"]
+    warehouse --> catalog
 ```
 
 What stays the same whatever a product picks: the contract and its test, the domain's
 identity and rights, the schemas `<domain>__bronze`, `__silver` and `__gold`, the order
-between products, and how the product shows up in OpenMetadata, where each table carries a
-tag with the engine that built it. What changes is one line and the SQL dialect of the
+between products, and how the product shows up in OpenMetadata: each table carries a tag
+with the engine that built it, each task of its pipeline names that engine, and the
+service a table is under says where it is stored (`lake` or `warehouse`), not what read it. What changes is one line and the SQL dialect of the
 models. `sales/order_items` shows it end to end: a Polars model on DuckDB that joins its own
 data to a table Spark built, read by consumers through Trino.
 
@@ -159,11 +167,22 @@ data to a table Spark built, read by consumers through Trino.
 | `duckdb` with `--polars` | The logic is easier in DataFrame code than in SQL. | Same as DuckDB. The model loads its inputs into memory. Column checks happen only in the contract test. |
 | `trino` | Queries are large or join many products; you want the engine consumers also query with. | No Python models. Shares the one Trino node with the contract tests. |
 | `spark` | You need Spark SQL or already have Spark logic. | Runs as a local session inside the Airflow worker: slow to start and no cluster behind it. |
+| `postgres` | The team knows Postgres, or its tools speak it. | Not in the lake: the tables are in the database `warehouse`. Reads only its own landing data; other products read it through Trino. Shares a server with the platform's own databases here. |
 
-Bronze is the one layer without a choice: DuckDB loads the landing zone for every product,
-and the product's engine starts at silver. SQL differs per engine. The scaffold writes
-Trino and Spark models in SQL both accept and marks each file with its lint dialect
-(`-- sqlfluff:dialect:trino`).
+Every engine reads the landing zone in its own way, which is the one place where they are
+not alike:
+
+| Engine | Reads landing | With whose key | New source field |
+|---|---|---|---|
+| `duckdb` | `read_parquet` over the folder | The domain's temporary read key | Arrives by itself |
+| `spark` | `parquet.<folder>` over s3a | The domain's temporary read key | Arrives by itself |
+| `postgres` | `landing.load()`, which copies the files into `<domain>__landing` with pg_parquet | The warehouse's own key; the function takes the domain from the role that logged in | Arrives by itself |
+| `trino` | A table in the catalog `landing`, declared from `sources.yml` on every run | Trino's own key; the policy engine allows a domain only its own folder | After `sources.yml` names it |
+
+SQL differs per engine. The scaffold writes bronze for the engine chosen, and silver and
+gold for Trino, Spark and Postgres in SQL all three accept, each file marked with its lint
+dialect (`-- sqlfluff:dialect:trino`). The choices behind this are in
+[docs/adr](docs/adr/README.md).
 
 One thing does depend on the engine. A product on Trino reads another domain's gold
 through the policy engine, so it gets that table masked and filtered; a product on DuckDB

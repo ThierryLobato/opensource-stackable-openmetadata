@@ -3,7 +3,10 @@ version: 2
 sources:
   - name: landing_menu
     description: Parquet files written by the ingestion task into the landing zone.
-    meta:
-      external_location: "read_parquet('s3://{{ env_var('LANDING_BUCKET') }}/sales/menu/{name}/*.parquet', filename = true, union_by_name = true)"
+    # Spark reads a folder of Parquet files as parquet.`<folder>`.
+    schema: parquet
+    quoting:
+      identifier: true
     tables:
       - name: products
+        identifier: "s3a://{{ env_var('LANDING_BUCKET') }}/sales/menu/products"

@@ -7,6 +7,7 @@ dependencies = [
     "dbt-core==1.12.8",
     "dbt-duckdb==1.11.1",
     "dbt-trino==1.12.0",
+    "dbt-postgres==1.11.0",
     "dbt-spark[session]==1.11.1",
     "duckdb==2.0.1",
     "polars==2.2.0",

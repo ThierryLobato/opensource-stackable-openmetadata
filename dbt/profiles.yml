@@ -4,7 +4,7 @@ lakehouse:
     duckdb:
       type: duckdb
       path: ":memory:"
-      # Every engine works in UTC, so a timestamp means the same on all three.
+      # Every engine works in UTC, so a timestamp means the same on all four.
       settings:
         TimeZone: UTC
       extensions: [httpfs, iceberg]
@@ -44,7 +44,7 @@ lakehouse:
       jwt_token: "{{ env_var('TRINO_TOKEN', '') }}"
       http_scheme: https
       cert: "{{ env_var('TRINO_CA', '') }}"
-      # Every engine works in UTC, so a timestamp means the same on all three.
+      # Every engine works in UTC, so a timestamp means the same on all four.
       timezone: UTC
       host: "{{ env_var('TRINO_HOST') }}"
       port: "{{ env_var('TRINO_PORT') | int }}"
@@ -70,3 +70,23 @@ lakehouse:
         spark.sql.catalog.lake.scope: lakekeeper
         spark.sql.catalog.lake.io-impl: org.apache.iceberg.aws.s3.S3FileIO
         spark.sql.defaultCatalog: lake
+        # Landing holds plain Parquet files, which Spark reads over s3a. Only the bronze task
+        # receives the read-only key of the product's own domain; elsewhere it stays empty.
+        spark.sql.parquet.mergeSchema: "true"
+        spark.hadoop.fs.s3a.aws.credentials.provider: org.apache.hadoop.fs.s3a.TemporaryAWSCredentialsProvider
+        spark.hadoop.fs.s3a.access.key: "{{ env_var('LANDING_READ_KEY', '') }}"
+        spark.hadoop.fs.s3a.secret.key: "{{ env_var('LANDING_READ_SECRET', '') }}"
+        spark.hadoop.fs.s3a.session.token: "{{ env_var('LANDING_READ_TOKEN', '') }}"
+        spark.hadoop.fs.s3a.endpoint: "{{ env_var('S3_ENDPOINT') }}"
+        spark.hadoop.fs.s3a.endpoint.region: "{{ env_var('S3_REGION') }}"
+        spark.hadoop.fs.s3a.path.style.access: "true"
+    postgres:
+      type: postgres
+      host: "{{ env_var('WAREHOUSE_HOST', 'postgres') }}"
+      port: 5432
+      # The role of the product's domain, which owns that domain's schemas and no others.
+      user: "{{ env_var('WAREHOUSE_USER', '') }}"
+      password: "{{ env_var('WAREHOUSE_PASSWORD', '') }}"
+      dbname: warehouse
+      schema: default
+      threads: 4

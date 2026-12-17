@@ -11,10 +11,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DBT_TARGETS = ("duckdb", "trino", "spark")
+DBT_TARGETS = ("duckdb", "trino", "spark", "postgres")
 # Example people: a consumer and an owner of sales, a consumer of finance, an administrator.
 PEOPLE = ("anna", "erin", "carol", "dave")
-SERVICE_ROLES = ("airflow", "lakekeeper", "keycloak", "openfga", "superset")
+SERVICE_ROLES = ("airflow", "lakekeeper", "keycloak", "openfga", "superset", "warehouse")
 # Secrets that Airflow and Trino have no business holding.
 FOREIGN_SECRETS = (
     "POSTGRES_PASSWORD",
@@ -36,7 +36,13 @@ FOREIGN_SECRETS = (
     "S3_LAKEKEEPER_SECRET",
     "S3_INGESTION_SECRET",
     "S3_LANDING_READER_SECRET",
+    "S3_WAREHOUSE_SECRET",
+    "WAREHOUSE_DB_PASSWORD",
+    "WAREHOUSE_ROLE_KEY",
+    "WAREHOUSE_CATALOG_PASSWORD",
 )
+# What Trino reads the landing zone and the warehouse with is Trino's alone.
+TRINO_SECRETS = ("S3_TRINO_SECRET", "WAREHOUSE_TRINO_PASSWORD")
 AIRFLOW_SERVICES = ("airflow-apiserver", "airflow-scheduler", "airflow-dag-processor")
 
 
@@ -118,14 +124,24 @@ def compose_ok(service: str, *command: str) -> bool:
 
 
 def roles_are_plain() -> bool:
-    """No service role may be a superuser or create roles or databases."""
+    """No service role is a superuser or creates databases; only the warehouse creates roles.
+
+    The owner of the warehouse gives every domain its role. Postgres lets it manage only the
+    roles it created itself, and the roles in the warehouse cannot create anything further.
+    """
     names = ", ".join(f"'{role}'" for role in SERVICE_ROLES)
     query = (
         f"SELECT count(*) FROM pg_roles WHERE rolname IN ({names}) "
-        "AND NOT (rolsuper OR rolcreaterole OR rolcreatedb)"
+        "AND NOT (rolsuper OR rolcreatedb) AND rolcreaterole = (rolname = 'warehouse')"
     )
-    result = compose("postgres", "psql", "-U", "postgres", "-tAc", query)
-    return result.stdout.strip() == str(len(SERVICE_ROLES))
+    plain = compose("postgres", "psql", "-U", "postgres", "-tAc", query)
+    inside = (
+        "SELECT count(*) FROM pg_roles WHERE (rolname ~ '^domain_' OR rolname IN "
+        "('landing_loader', 'trino_reader', 'catalog_reader')) "
+        "AND (rolsuper OR rolcreaterole OR rolcreatedb)"
+    )
+    elevated = compose("postgres", "psql", "-U", "postgres", "-tAc", inside)
+    return plain.stdout.strip() == str(len(SERVICE_ROLES)) and elevated.stdout.strip() == "0"
 
 
 def role_is_confined(role: str) -> Callable[[], bool]:
@@ -176,14 +192,16 @@ def holds_no_foreign_secret(service: str, env: dict[str, str]) -> Callable[[], b
         result = compose(service, "env")
         # People are logged in by the API server alone.
         login = () if service == "airflow-apiserver" else ("OIDC_AIRFLOW_SECRET",)
-        secrets = [env[name] for name in (*FOREIGN_SECRETS, *login) if env.get(name)]
+        trino = () if service == "trino" else TRINO_SECRETS
+        foreign = (*FOREIGN_SECRETS, *login, *trino)
+        secrets = [env[name] for name in foreign if env.get(name)]
         return result.returncode == 0 and not any(secret in result.stdout for secret in secrets)
 
     return check
 
 
-# dbt reaches the catalog as a domain, so the check borrows the first domain identity
-# Airflow holds. It stays inside the container; nothing is printed.
+# dbt reaches the catalog, and the warehouse, as a domain, so the check borrows the first
+# domain identity Airflow holds for each. It stays inside the container; nothing is printed.
 DBT_AS_DOMAIN = """
 import json, os, subprocess, sys
 
@@ -194,6 +212,11 @@ def connections(*arguments):
 name = next(c["conn_id"] for c in connections("list") if c["conn_id"].startswith("domain_"))
 identity = connections("get", name)[0]
 os.environ.update(LAKE_CLIENT_ID=identity["login"], LAKE_CLIENT_SECRET=identity["password"])
+name = next(c["conn_id"] for c in connections("list") if c["conn_id"].startswith("warehouse_"))
+role = connections("get", name)[0]
+os.environ.update(
+    WAREHOUSE_HOST=role["host"], WAREHOUSE_USER=role["login"], WAREHOUSE_PASSWORD=role["password"]
+)
 token = subprocess.run(
     ["python", "/opt/platform/access/access_token.py"], capture_output=True, text=True, check=True
 )

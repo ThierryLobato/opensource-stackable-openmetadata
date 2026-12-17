@@ -105,7 +105,7 @@ jobs:
           docker build -f platform/airflow/Dockerfile.stackable -t airflow-stackable:ci platform/airflow
       - name: dbt parses the project on every engine
         run: |
-          for target in duckdb trino spark; do
+          for target in duckdb trino spark postgres; do
             docker compose run --rm --no-deps -T airflow-dag-processor \
               bash -c "dbt parse --target $target --target-path /tmp/parse-$target"
           done

@@ -14,7 +14,7 @@ servers:
     type: trino
     host: trino
     port: 8443
-    catalog: lake
+    catalog: [[ catalog ]]
     schema: [[ gold_schema ]]
 schema:
 [%- for resource in resources %]

@@ -18,9 +18,12 @@ This script reads them and makes sure that:
 - every domain has keys for its own part of the landing zone, one to write and one to
   read. They are temporary: each round hands out fresh ones, so a domain that is gone or
   a sync that has stopped ends the access by itself;
+- every domain has a role in the warehouse, where the products on Postgres live, that owns
+  that domain's schemas and no others;
 - what the identity provider no longer says is withdrawn: memberships, roles of groups
-  that are gone, and connections of domains that are gone. Namespaces and their tables
-  are never dropped, they only become unreachable.
+  that are gone, connections of domains that are gone, and the login of their role in the
+  warehouse. Namespaces, schemas and their tables are never dropped, they only become
+  unreachable.
 
 A domain that fails does not stop the others, and nothing is withdrawn in a round in
 which a domain failed or in which most domains seem to have disappeared at once.
@@ -31,6 +34,8 @@ catalog's admin identity.
 """
 
 import argparse
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -42,8 +47,10 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+import psycopg
 import requests
 from botocore.exceptions import BotoCoreError, ClientError
+from psycopg import sql
 
 from vend import naming, policy
 
@@ -89,7 +96,13 @@ LANDING_KEYS = {
 }
 LANDING_KEY_SECONDS = int(os.environ.get("LANDING_KEY_SECONDS", "3600"))
 # Connections this script owns: one that no longer follows from the identity provider goes.
-OWNED_CONNECTIONS = ("domain_", "test_", "landing_")
+# The warehouse: its owner's login, and the key every domain role's password is derived from,
+# so a role has the same password on every round without it being kept anywhere.
+WAREHOUSE_HOST = os.environ.get("WAREHOUSE_HOST", "postgres")
+WAREHOUSE_DATABASE = "warehouse"
+WAREHOUSE_ROLE = re.compile(rf"^domain_(?P<domain>{naming.NAME})$")
+
+OWNED_CONNECTIONS = ("domain_", "test_", "landing_", "warehouse_")
 # The policy engine treats its data as absent when it is older than this many rounds.
 ROUND_SECONDS = int(os.environ.get("ACCESS_SYNC_SECONDS", "120"))
 VALID_ROUNDS = 5
@@ -100,6 +113,7 @@ SYNC_ERRORS = (
     subprocess.CalledProcessError,
     BotoCoreError,
     ClientError,
+    psycopg.Error,
 )
 
 
@@ -209,6 +223,7 @@ def load_policy_data(groups: dict[str, list[dict[str, str]]]) -> None:
         "classifications": policy.column_classifications(PRODUCTS),
         "row_filters": policy.row_filters(PRODUCTS),
         "broken": broken,
+        "landing_bucket": LANDING_BUCKET,
         "synced_at_ns": time.time_ns(),
         "valid_ns": VALID_ROUNDS * ROUND_SECONDS * 1_000_000_000,
     }
@@ -281,6 +296,74 @@ def landing_key(domain: str, kind: str) -> dict[str, str]:
         "password": key["SecretAccessKey"],
         "extra": json.dumps({"session_token": key["SessionToken"]}),
     }
+
+
+def warehouse() -> psycopg.Connection:
+    return psycopg.connect(
+        host=WAREHOUSE_HOST,
+        dbname=WAREHOUSE_DATABASE,
+        user=WAREHOUSE_DATABASE,
+        password=os.environ["WAREHOUSE_DB_PASSWORD"],
+        autocommit=True,
+    )
+
+
+def warehouse_role(domain: str) -> dict[str, str]:
+    """The domain's role in the warehouse and its schemas, as a connection."""
+    name = f"domain_{domain}"
+    password = hmac.new(
+        os.environ["WAREHOUSE_ROLE_KEY"].encode(), name.encode(), hashlib.sha256
+    ).hexdigest()
+    role = sql.Identifier(name)
+    landing = sql.Identifier(f"{domain}{naming.SEPARATOR}landing")
+    layers = {layer: sql.Identifier(naming.schema(domain, layer)) for layer in LAYERS}
+    with warehouse() as connection:
+        exists = connection.execute("SELECT FROM pg_roles WHERE rolname = %s", (name,)).fetchone()
+        if exists is None:
+            connection.execute(sql.SQL("CREATE ROLE {}").format(role))
+        statements = [
+            sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(role, sql.Literal(password)),
+            # Every engine works in UTC.
+            sql.SQL("ALTER ROLE {} SET timezone = 'UTC'").format(role),
+            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                sql.Identifier(WAREHOUSE_DATABASE), role
+            ),
+            # Needed to hand the role its schemas; the owner of the database logs in nowhere else.
+            sql.SQL("GRANT {} TO CURRENT_USER").format(role),
+            # Only the loading function writes here, with what it read from the domain's own
+            # part of the landing zone.
+            sql.SQL("CREATE SCHEMA IF NOT EXISTS {} AUTHORIZATION landing_loader").format(landing),
+            sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(landing, role),
+            sql.SQL("GRANT EXECUTE ON FUNCTION landing.load(text, text) TO {}").format(role),
+            *(
+                sql.SQL("CREATE SCHEMA IF NOT EXISTS {} AUTHORIZATION {}").format(schema, role)
+                for schema in layers.values()
+            ),
+            # The catalog lists what there is; people read gold through Trino, which keeps
+            # that right on tables dbt builds anew.
+            sql.SQL("GRANT USAGE ON SCHEMA {} TO catalog_reader").format(
+                sql.SQL(", ").join(layers.values())
+            ),
+            sql.SQL("GRANT USAGE ON SCHEMA {} TO trino_reader").format(layers["gold"]),
+            sql.SQL(
+                "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA {} "
+                "GRANT SELECT ON TABLES TO trino_reader"
+            ).format(role, layers["gold"]),
+        ]
+        for statement in statements:
+            connection.execute(statement)
+    return {"login": name, "password": password, "host": WAREHOUSE_HOST}
+
+
+def retire_warehouse_roles(current: set[str]) -> None:
+    """End the login of every domain role whose domain is gone; its tables stay."""
+    with warehouse() as connection:
+        roles = connection.execute("SELECT rolname FROM pg_roles WHERE rolcanlogin").fetchall()
+        for (name,) in roles:
+            match = WAREHOUSE_ROLE.match(name)
+            if match and match["domain"] not in current:
+                connection.execute(sql.SQL("ALTER ROLE {} NOLOGIN").format(sql.Identifier(name)))
+                print(f"warehouse: role {name} can no longer log in, its domain is gone")
 
 
 def kube() -> tuple[requests.Session, str]:
@@ -543,6 +626,8 @@ def sync_domain(
         else:
             identities[connection] = service
     landing = {f"landing_{domain}_{kind}": landing_key(domain, kind) for kind in LANDING_KEYS}
+    if "owner" in roles:
+        landing[f"warehouse_{domain}"] = warehouse_role(domain)
     print(f"domain {domain}: namespaces and roles {', '.join(sorted(roles))} in place")
     return identities, landing
 
@@ -608,13 +693,28 @@ def main() -> None:
         reader = identity(keycloak, client_id)
         if reader:
             identities[connection] = reader
+    if withdraw:
+        retire_warehouse_roles(set(domains(groups)))
     for name, role_id in roles_before.items():
         if withdraw and GROUP.match(name) and name not in groups:
             catalog.call("DELETE", f"/management/v1/role/{role_id}")
             print(f"catalog: removed role {name}, its group is gone")
-    connections = landing | {
-        name: {"login": who.client_id, "password": who.secret} for name, who in identities.items()
+    # The catalog lists what the warehouse holds, as a role that can read no table.
+    catalog_reader = {
+        "catalog_warehouse": {
+            "login": "catalog_reader",
+            "password": os.environ["WAREHOUSE_CATALOG_PASSWORD"],
+            "host": WAREHOUSE_HOST,
+        }
     }
+    connections = (
+        landing
+        | catalog_reader
+        | {
+            name: {"login": who.client_id, "password": who.secret}
+            for name, who in identities.items()
+        }
+    )
     if NAMESPACE:
         store_secrets(connections)
         print(f"kubernetes: stored identities {', '.join(sorted(connections)) or '(none)'}")

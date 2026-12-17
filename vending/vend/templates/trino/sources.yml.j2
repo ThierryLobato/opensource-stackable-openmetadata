@@ -1,0 +1,23 @@
+version: 2
+
+sources:
+  - name: landing_[[ product ]]
+    description: Parquet files written by the ingestion task into the landing zone.
+    # The tables are in Trino's catalog `landing`; landing_table() adds that, because a
+    # catalog named here would stop the products on Spark from loading the project.
+    schema: [[ domain ]]
+    tables:
+[%- for resource in resources %]
+      - name: [[ resource ]]
+        identifier: [[ product ]]__[[ resource ]]
+        meta:
+          location: "s3://{{ env_var('LANDING_BUCKET') }}/[[ landing_path ]]/[[ resource ]]"
+        # Trino reads only the columns named here: add the source's fields with their types.
+        columns:
+          - name: [[ keys[resource] ]]
+            data_type: varchar
+          - name: _dlt_load_id
+            data_type: varchar
+          - name: _dlt_id
+            data_type: varchar
+[%- endfor %]

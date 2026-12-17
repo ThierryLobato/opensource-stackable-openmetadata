@@ -3,7 +3,7 @@
 # The root key is used here and nowhere else. Safe to run again.
 set -eu
 mc alias set local http://s3:9000 "$S3_ROOT_USER" "$S3_ROOT_PASSWORD" >/dev/null
-mc mb --ignore-existing "local/$LAKE_BUCKET" "local/$LANDING_BUCKET"
+mc mb --ignore-existing "local/$LAKE_BUCKET" "local/$LANDING_BUCKET" local/metastore
 
 policy() {
   # policy <name> <bucket> <actions as a JSON list>
@@ -36,3 +36,22 @@ policy landing-read "$LANDING_BUCKET" '["s3:GetObject", "s3:ListBucket", "s3:Get
 identity lakekeeper "$S3_LAKEKEEPER_SECRET" lake-admin
 identity ingestion "$S3_INGESTION_SECRET" landing-write
 identity landing-reader "$S3_LANDING_READER_SECRET" landing-read
+# Postgres and Trino are servers: each reads landing with a key of its own, and which
+# domain's part a product may read is decided in front of them.
+identity warehouse "$S3_WAREHOUSE_SECRET" landing-read
+# Trino also keeps what it knows about its landing tables in a bucket of its own.
+cat > /tmp/trino-landing.json <<JSON
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow",
+     "Action": ["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"],
+     "Resource": ["arn:aws:s3:::$LANDING_BUCKET", "arn:aws:s3:::$LANDING_BUCKET/*"]},
+    {"Effect": "Allow",
+     "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:GetBucketLocation"],
+     "Resource": ["arn:aws:s3:::metastore", "arn:aws:s3:::metastore/*"]}
+  ]
+}
+JSON
+mc admin policy create local trino-landing /tmp/trino-landing.json
+identity trino "$S3_TRINO_SECRET" trino-landing

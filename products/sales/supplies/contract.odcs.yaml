@@ -1,0 +1,85 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: sales-supplies
+name: supplies
+version: 1.0.0
+status: active
+domain: sales
+description:
+  purpose: Every supply a menu item needs, with what it costs.
+  usage: Working out what goes into a stock keeping unit and what that costs to make.
+  limitations: Costs are the current ones, in dollars; cost history is not kept. The example loads the source's sample data.
+team:
+  name: sales
+support:
+- channel: sales-data
+  tool: email
+  url: mailto:sales-data@example.com
+customProperties:
+- property: exampleQuery
+  value: SELECT sku, supply_name, is_perishable FROM warehouse.sales__gold.supplies__dim_supplies
+servers:
+- server: trino
+  type: trino
+  host: trino
+  port: 8443
+  catalog: warehouse
+  schema: sales__gold
+schema:
+- name: supplies__dim_supplies
+  physicalName: supplies__dim_supplies
+  physicalType: table
+  description: One row per supply per stock keeping unit.
+  properties:
+  - name: supply_key
+    classification: internal
+    description: The supply and the stock keeping unit it goes into, as one key.
+    logicalType: string
+    physicalType: varchar
+    primaryKey: true
+    required: true
+    unique: true
+  - name: supply_id
+    classification: internal
+    description: Identifier of the supply; one supply goes into several items.
+    logicalType: string
+    physicalType: varchar
+    required: true
+  - name: sku
+    classification: internal
+    description: Stock keeping unit of the menu item the supply goes into.
+    logicalType: string
+    physicalType: varchar
+    required: true
+  - name: supply_name
+    classification: internal
+    description: Name of the supply.
+    logicalType: string
+    physicalType: varchar
+    required: true
+  - name: cost
+    classification: confidential
+    description: What one unit of the supply costs, in dollars.
+    logicalType: number
+    physicalType: decimal(18,2)
+    required: true
+  - name: is_perishable
+    classification: internal
+    description: Whether the supply spoils.
+    logicalType: boolean
+    physicalType: boolean
+    required: true
+  - name: _loaded_at
+    classification: internal
+    description: Moment the load this row came with started, in UTC.
+    logicalType: timestamp
+    physicalType: timestamp(6)
+    required: true
+  quality:
+  - type: library
+    metric: rowCount
+    mustBeGreaterThan: 0
+  - type: sql
+    description: The newest load is less than two days old
+    query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM supplies__dim_supplies
+    mustBeLessThan: 48

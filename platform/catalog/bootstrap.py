@@ -53,6 +53,7 @@ SYNC_RESOURCES = [
 SYNC_OPERATIONS = ["Create", "EditAll", "ViewAll", "BulkCreate", "BulkUpdate"]
 # The ingestion removes what no longer exists in the lake, and the sync a metric that no
 # model defines any more, so it may delete these and only these.
+FORMER_SERVICE = "trino"
 REMOVABLE_RESOURCES = ["database", "databaseSchema", "table", "storedProcedure", "metric"]
 
 
@@ -151,6 +152,23 @@ def store(token: str) -> None:
         )
 
 
+def remove_former_service(admin: str) -> None:
+    """The lake's tables used to sit under a service named after Trino; the sync moved them."""
+    try:
+        call(
+            f"/services/databaseServices/name/{FORMER_SERVICE}?hardDelete=true&recursive=true",
+            admin,
+            method="DELETE",
+        )
+    except RuntimeError as error:
+        if " 404 " not in str(error):
+            raise
+    else:
+        print(f"Removed the former database service '{FORMER_SERVICE}'.")
+
+
 if __name__ == "__main__":
-    store(sync_bot_token(admin_token()))
+    admin = admin_token()
+    store(sync_bot_token(admin))
+    remove_former_service(admin)
     print(f"Stored the {BOT} token as Airflow connection '{CONNECTION}'.")

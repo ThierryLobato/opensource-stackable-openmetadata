@@ -76,6 +76,12 @@ class Engine(StrEnum):
     DUCKDB = "duckdb"
     TRINO = "trino"
     SPARK = "spark"
+    POSTGRES = "postgres"
+
+    @property
+    def catalog(self) -> str:
+        """The Trino catalog in which people read what this engine builds."""
+        return "warehouse" if self is Engine.POSTGRES else "lake"
 
 
 class RestApiSource(BaseModel):
@@ -128,7 +134,7 @@ class ProductSpec(BaseModel):
     )
     engine: Engine = Field(
         default=Engine.DUCKDB,
-        description="Engine dbt builds silver and gold on. Bronze is always landed by DuckDB.",
+        description="Engine dbt builds bronze, silver and gold on.",
     )
     schedule: str | None = Field(
         default=None,

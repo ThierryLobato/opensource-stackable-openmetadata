@@ -1,7 +1,10 @@
--- Bronze takes every column that lands, so new source fields arrive without a model change.
+-- sqlfluff:dialect:trino
+{{ config(pre_hook="{{ declare_landing_table('landing_stores', 'stores') }}") }}
+
+-- Trino reads the columns that sources.yml declares for the landing table.
 SELECT
-    * EXCLUDE (filename),  -- noqa: AM04
-    filename AS _source_file,
+    landed.*,  -- noqa: AM04
+    landed."$path" AS _source_file,
     -- The load id is the moment the ingestion started, in seconds since 1970.
-    CAST(TO_TIMESTAMP(CAST(_dlt_load_id AS DOUBLE)) AS TIMESTAMP) AS _loaded_at
-FROM {{ source('landing_stores', 'stores') }}
+    CAST(FROM_UNIXTIME(CAST(landed._dlt_load_id AS DOUBLE)) AS TIMESTAMP(6)) AS _loaded_at
+FROM {{ landing_table('landing_stores', 'stores') }} AS landed

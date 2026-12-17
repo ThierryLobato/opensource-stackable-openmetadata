@@ -12,7 +12,6 @@ from vend import dependencies, naming, semantic
 from vend.contract import CLASSIFICATIONS, SUPPORTED_API_VERSION
 from vend.product import Engine, Product, load_product, load_valid_products
 
-CATALOG = "lake"
 CONTRACT_SERVER = "trino"
 _LAYER_SCHEMA = re.compile(rf"\b[a-z][a-z0-9_]*{naming.SEPARATOR}(?:{'|'.join(naming.LAYERS)})\b")
 _LANDING_BUCKET = "{{ env_var('LANDING_BUCKET') }}"
@@ -71,11 +70,12 @@ def _contract_issues(product: Product) -> list[str]:
 
     server = contract.server(CONTRACT_SERVER)
     gold = product.schema("gold")
+    catalog = product.spec.engine.catalog
     if server is None:
         issues.append(f"contract has no server named '{CONTRACT_SERVER}'")
-    elif (server.type, server.catalog, server.schema_name) != ("trino", CATALOG, gold):
+    elif (server.type, server.catalog, server.schema_name) != ("trino", catalog, gold):
         issues.append(
-            f"contract server '{CONTRACT_SERVER}' must be type trino, catalog {CATALOG}, "
+            f"contract server '{CONTRACT_SERVER}' must be type trino, catalog {catalog}, "
             f"schema {gold}"
         )
     # The contract's quality rules are SQL the platform runs; they stay inside the product's
@@ -100,7 +100,7 @@ def _landing_issues(product: Product, dbt_dir: Path) -> list[str]:
     issues = []
     models = dbt_dir / product.model_path
     for file in sorted(path for path in models.rglob("*") if path.is_file()):
-        text = file.read_text().replace(_LANDING_BUCKET, "<landing>")
+        text = file.read_text().replace(_LANDING_BUCKET, "<landing>").replace("s3a://", "s3://")
         for location in _LANDING_LOCATION.findall(text):
             if not location.startswith(own):
                 issues.append(

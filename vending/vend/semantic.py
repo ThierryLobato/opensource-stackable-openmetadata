@@ -20,7 +20,6 @@ from vend.contract import ContractObject
 from vend.product import Product
 
 SEMANTIC_FILE = "semantic.ossie.yaml"
-CATALOG = "lake"
 _VALIDATOR = Draft202012Validator(
     json.loads((Path(__file__).parent / "schemas" / "ossie-schema.json").read_text())
 )
@@ -42,7 +41,7 @@ def model_name(product: Product) -> str:
 
 
 def table_address(product: Product, table: ContractObject) -> str:
-    return f"{CATALOG}.{product.schema('gold')}.{table.table}"
+    return f"{product.spec.engine.catalog}.{product.schema('gold')}.{table.table}"
 
 
 def load(product: Product) -> dict | None:

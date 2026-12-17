@@ -108,7 +108,7 @@ def test_a_dashboard_knows_the_tables_and_metrics_its_charts_use(
     [dashboard] = superset.dashboards(tmp_path / "boards", [product])
 
     assert dashboard.slug == "orders"
-    assert dashboard.tables == (("sales__gold", "orders__fct_orders"),)
+    assert dashboard.tables == (("lake", "sales__gold", "orders__fct_orders"),)
     assert dashboard.metrics == ("orders_orders_count",)
 
 

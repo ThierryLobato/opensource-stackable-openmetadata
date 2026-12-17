@@ -6,7 +6,7 @@ description: Describe what the tables of [[ product ]] are used to measure.
 datasets:
 [%- for resource in resources %]
   - name: [[ product ]]__[[ kind ]]_[[ resource ]]
-    source: lake.[[ gold_schema ]].[[ product ]]__[[ kind ]]_[[ resource ]]
+    source: [[ catalog ]].[[ gold_schema ]].[[ product ]]__[[ kind ]]_[[ resource ]]
     primary_key: [[[ keys[resource] ]]]
     fields:
       - name: [[ keys[resource] ]]

@@ -13,6 +13,7 @@ platform := {
 	"classifications": {"sales__gold": {"customers": {"id": "internal", "name": "confidential"}}},
 	"row_filters": {"sales__gold": {"orders": "store_id"}},
 	"broken": {"sales__gold": ["returns__"]},
+	"landing_bucket": "landing",
 	"synced_at_ns": time.now_ns(),
 	"valid_ns": 600000000000,
 }
@@ -234,3 +235,67 @@ test_product_that_does_not_load_shows_consumers_no_rows if {
 	trino.rowFilters == {{"expression": "false"}} with input as broken_table("anna") with data.platform as platform
 	count(trino.rowFilters) == 0 with input as broken_table("service-account-svc-sales") with data.platform as platform
 }
+
+# ---- the warehouse ---------------------------------------------------------------
+
+warehouse_table(user, operation, schema) := object.union(
+	table(user, operation, schema),
+	{"action": {"resource": {"table": {"catalogName": "warehouse"}}}},
+)
+
+decided(request) if trino.allow with input as request with data.platform as platform
+
+test_consumer_reads_gold_in_the_warehouse if decided(warehouse_table("anna", "SelectFromColumns", "sales__gold"))
+
+test_consumer_of_other_domain_reads_nothing_in_the_warehouse if not decided(warehouse_table("carol", "SelectFromColumns", "sales__gold"))
+
+test_nobody_writes_the_warehouse_through_trino if {
+	not decided(warehouse_table("service-account-svc-sales", "CreateTable", "sales__gold"))
+	not decided(warehouse_table("service-account-svc-sales", "InsertIntoTable", "sales__gold"))
+}
+
+test_confidential_column_is_masked_in_the_warehouse if {
+	masked := {"context": {"identity": {"user": "anna"}}, "action": {"operation": "GetColumnMask", "resource": {"column": {
+		"catalogName": "warehouse", "schemaName": "sales__gold",
+		"tableName": "customers", "columnName": "name",
+	}}}}
+	trino.columnMask == {"expression": "NULL"} with input as masked with data.platform as platform
+}
+
+test_functions_of_the_warehouse_are_closed if {
+	some catalog in {"warehouse", "lake", "landing"}
+	not decided({
+		"context": {"identity": {"user": "service-account-svc-sales"}},
+		"action": {"operation": "ExecuteFunction", "resource": {"function": {"catalogName": catalog, "schemaName": "system", "functionName": "query"}}},
+	})
+}
+
+# ---- the landing zone ------------------------------------------------------------
+
+landing_table(user, operation, location) := {
+	"context": {"identity": {"user": user}},
+	"action": {"operation": operation, "resource": {"table": {
+		"catalogName": "landing", "schemaName": "sales", "tableName": "stores__stores",
+		"properties": {"external_location": location, "format": "PARQUET"},
+	}}},
+}
+
+test_owner_declares_and_reads_a_table_over_own_landing_folder if {
+	decided(landing_table("service-account-svc-sales", "CreateTable", "s3://landing/sales/stores/stores"))
+	decided(landing_table("service-account-svc-sales", "SelectFromColumns", ""))
+	decided(landing_table("service-account-svc-sales", "DropTable", ""))
+}
+
+test_owner_cannot_declare_a_table_over_another_domains_folder if {
+	not decided(landing_table("service-account-svc-sales", "CreateTable", "s3://landing/finance/ledger/entries"))
+	not decided(landing_table("service-account-svc-sales", "CreateTable", "s3://lake/sales/anything"))
+	not decided(landing_table("service-account-svc-sales", "CreateTable", "s3://landing/salesforce/x"))
+}
+
+test_consumers_and_other_domains_do_not_reach_landing if {
+	not decided(landing_table("anna", "SelectFromColumns", ""))
+	not decided(landing_table("carol", "SelectFromColumns", ""))
+	not decided(landing_table("anna", "CreateTable", "s3://landing/sales/stores/stores"))
+}
+
+test_nothing_is_written_through_a_landing_table if not decided(landing_table("service-account-svc-sales", "InsertIntoTable", ""))

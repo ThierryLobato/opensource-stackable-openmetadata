@@ -1,0 +1,9 @@
+version: 2
+
+sources:
+  - name: landing_supplies
+    description: Parquet files from the landing zone, copied into Postgres by landing.load().
+    schema: sales__landing
+    tables:
+      - name: supplies
+        identifier: supplies__supplies

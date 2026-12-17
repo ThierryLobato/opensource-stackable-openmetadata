@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: landing_[[ product ]]
+    description: Parquet files written by the ingestion task into the landing zone.
+    # Spark reads a folder of Parquet files as parquet.`<folder>`.
+    schema: parquet
+    quoting:
+      identifier: true
+    tables:
+[%- for resource in resources %]
+      - name: [[ resource ]]
+        identifier: "s3a://{{ env_var('LANDING_BUCKET') }}/[[ landing_path ]]/[[ resource ]]"
+[%- endfor %]

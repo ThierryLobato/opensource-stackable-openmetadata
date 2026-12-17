@@ -4,6 +4,7 @@
 # data.platform.classifications   schema -> table -> column -> classification, from the contracts
 # data.platform.row_filters       schema -> table -> column rows are filtered on, from the contracts
 # data.platform.broken            schema -> table prefixes of products whose definition does not load
+# data.platform.landing_bucket    the bucket the landing zone is in
 # data.platform.synced_at_ns      when the access sync wrote this data
 # data.platform.valid_ns          how long the data counts after that
 #
@@ -27,7 +28,15 @@ operation := input.action.operation
 
 resource := input.action.resource
 
-catalog := "lake"
+# The lake holds the products that write Iceberg; domains write there. The warehouse holds
+# the products on Postgres, which people read here and domains write in Postgres itself.
+# The rules for reading, masking and filtering are the same for both.
+lake := "lake"
+
+governed := {lake, "warehouse"}
+
+# The landing zone as tables, for the products on Trino to build bronze from.
+landing := "landing"
 
 masked_classifications := {"confidential", "restricted"}
 
@@ -83,36 +92,37 @@ allow if {
 	operation in {"ExecuteQuery", "FilterCatalogs", "SetSystemSessionProperty"}
 }
 
-# Functions of the lake catalog read tables on their own: table_changes returns a table's
-# rows without its column masks and row filters. Nobody needs them, so only functions
-# from elsewhere, the built-in ones, are open.
+# Functions of a catalog read tables on their own: table_changes returns a table's rows
+# without its column masks and row filters, and the warehouse's query function passes SQL
+# straight to Postgres. Nobody needs them, so only functions from elsewhere, the built-in
+# ones, are open.
 allow if {
 	count(groups) > 0
 	operation in {"ExecuteFunction", "FilterFunctions"}
-	object.get(resource, ["function", "catalogName"], "") != catalog
+	not object.get(resource, ["function", "catalogName"], "") in (governed | {landing})
 }
 
 allow if {
 	count(groups) > 0
 	operation in {"AccessCatalog", "ShowSchemas", "SetCatalogSessionProperty"}
-	object.get(resource, ["catalog", "name"], object.get(resource, ["catalogSessionProperty", "catalogName"], "")) == catalog
+	object.get(resource, ["catalog", "name"], object.get(resource, ["catalogSessionProperty", "catalogName"], "")) in governed
 }
 
 allow if {
 	operation in {"FilterSchemas", "ShowTables", "ShowFunctions"}
-	resource.schema.catalogName == catalog
+	resource.schema.catalogName in governed
 	can_describe(resource.schema.schemaName)
 }
 
 allow if {
 	operation in {"FilterTables", "ShowColumns", "FilterColumns", "ShowCreateTable"}
-	resource.table.catalogName == catalog
+	resource.table.catalogName in governed
 	can_describe(resource.table.schemaName)
 }
 
 allow if {
 	operation == "SelectFromColumns"
-	resource.table.catalogName == catalog
+	resource.table.catalogName in governed
 	can_read(resource.table.schemaName)
 	not describes_storage(resource.table)
 }
@@ -121,7 +131,7 @@ allow if {
 # rows a table holds and between which values, whatever the reader may see of the table.
 allow if {
 	operation == "SelectFromColumns"
-	resource.table.catalogName == catalog
+	resource.table.catalogName in governed
 	owns(resource.table.schemaName)
 }
 
@@ -160,7 +170,7 @@ write_operations := {
 
 allow if {
 	operation in write_operations
-	resource.table.catalogName == catalog
+	resource.table.catalogName == lake
 	owns(resource.table.schemaName)
 	target_is_own
 }
@@ -168,8 +178,44 @@ allow if {
 target_is_own if not input.action.targetResource
 
 target_is_own if {
-	input.action.targetResource.table.catalogName == catalog
+	input.action.targetResource.table.catalogName == lake
 	owns(input.action.targetResource.table.schemaName)
+}
+
+# ---- the landing zone ------------------------------------------------------------
+
+# A product on Trino declares a table over its own landing folder and reads it. Only the
+# owners of a domain do so, in the schema named after the domain, and only over a folder
+# in that domain's part of the landing zone. Nothing can be written through such a table:
+# the catalog itself is read-only.
+owns_landing(schema) if sprintf("domain-%s-owner", [schema]) in groups
+
+allow if {
+	count(groups) > 0
+	operation in {"AccessCatalog", "ShowSchemas"}
+	resource.catalog.name == landing
+}
+
+allow if {
+	operation in {"CreateSchema", "FilterSchemas", "ShowTables"}
+	resource.schema.catalogName == landing
+	owns_landing(resource.schema.schemaName)
+}
+
+allow if {
+	operation in {"DropTable", "FilterTables", "ShowColumns", "FilterColumns", "SelectFromColumns"}
+	resource.table.catalogName == landing
+	owns_landing(resource.table.schemaName)
+}
+
+allow if {
+	operation == "CreateTable"
+	resource.table.catalogName == landing
+	owns_landing(resource.table.schemaName)
+	startswith(
+		resource.table.properties.external_location,
+		sprintf("s3://%s/%s/", [platform.landing_bucket, resource.table.schemaName]),
+	)
 }
 
 # Everyone sees and stops only their own queries.
@@ -184,7 +230,7 @@ allow if {
 # part of the contract, and confidential or restricted ones need the matching group.
 columnMask := {"expression": "NULL"} if {
 	column := resource.column
-	column.catalogName == catalog
+	column.catalogName in governed
 	contains(column.schemaName, "__")
 	not owns(column.schemaName)
 	not tests(column.schemaName)
@@ -235,7 +281,7 @@ batchColumnMasks contains {"index": index, "viewExpression": mask} if {
 # any such group there are no rows.
 rowFilters contains {"expression": expression} if {
 	table := resource.table
-	table.catalogName == catalog
+	table.catalogName in governed
 	filter_column := platform.row_filters[table.schemaName][table.tableName]
 	not owns(table.schemaName)
 	not tests(table.schemaName)
@@ -249,7 +295,7 @@ rowFilters contains {"expression": expression} if {
 # owner only until it loads again.
 rowFilters contains {"expression": "false"} if {
 	table := resource.table
-	table.catalogName == catalog
+	table.catalogName in governed
 	not owns(table.schemaName)
 	some prefix in object.get(platform, ["broken", table.schemaName], [])
 	startswith(table.tableName, prefix)

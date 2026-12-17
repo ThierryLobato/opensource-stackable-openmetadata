@@ -9,16 +9,35 @@ and recreate the cluster; both throw the data away.
 
 ## Unreleased
 
+### Added
+
+- Postgres as a fourth engine. A product with `engine: postgres` is built by dbt-postgres in
+  a database `warehouse`, under a role of its own domain; people read it through the Trino
+  catalog `warehouse`, under the same policy as the lake. `sales/supplies` is the example.
+- Architecture decision records in `docs/adr`.
+
+### Changed
+
+- Every engine builds bronze itself; it was DuckDB's work for every product. Spark reads the
+  landing zone over s3a, Trino through a catalog `landing`, Postgres with pg_parquet. The
+  bronze of `sales/menu` and `sales/stores` moved to their own engine.
+- In OpenMetadata the lake's tables are under a service `lake` instead of `trino`, and a
+  pipeline's tasks name the engine. The catalog bootstrap removes the former service.
+- New settings in `.env.example`; `uv run poe env` adds them to an existing `.env`. Postgres
+  runs from an image of this repository, with the extension pg_parquet.
+- The Kubernetes manifests are a Kustomize base with an overlay per cluster
+  (`deploy/overlays/kind`). The bucket, warehouse and region names are written in the
+  manifests; `uv run poe stackable` stops when `.env` names others.
+
+### Known gaps
+
+- The Kubernetes manifests do not have the warehouse and the two Trino catalogs yet: on the
+  cluster the products on Trino and Postgres do not run.
+
 ### Fixed
 
 - Superset asks for authorization again once a person's session at the identity provider
   has ended. It kept showing an error from the identity provider instead.
-
-### Changed
-
-- The Kubernetes manifests are a Kustomize base with an overlay per cluster
-  (`deploy/overlays/kind`). The bucket, warehouse and region names are written in the
-  manifests; `uv run poe stackable` stops when `.env` names others.
 
 ## 0.2.0 - 2026-12-15
 

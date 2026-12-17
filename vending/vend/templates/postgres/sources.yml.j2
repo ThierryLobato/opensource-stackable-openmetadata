@@ -1,0 +1,11 @@
+version: 2
+
+sources:
+  - name: landing_[[ product ]]
+    description: Parquet files from the landing zone, copied into Postgres by landing.load().
+    schema: [[ domain ]]__landing
+    tables:
+[%- for resource in resources %]
+      - name: [[ resource ]]
+        identifier: [[ product ]]__[[ resource ]]
+[%- endfor %]

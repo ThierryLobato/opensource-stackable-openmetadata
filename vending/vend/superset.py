@@ -44,7 +44,9 @@ def database(uri: str, certificate: str) -> dict:
         # Every query is sent as the person looking, with that person's own token.
         "impersonate_user": True,
         "extra": {
-            "engine_params": {"connect_args": {"http_scheme": "https", "verify": certificate}}
+            # Datasets are in the lake or in the warehouse, two catalogs of the one Trino.
+            "allow_multi_catalog": True,
+            "engine_params": {"connect_args": {"http_scheme": "https", "verify": certificate}},
         },
         "uuid": identifier("database", DATABASE),
         "version": "1.0.0",
@@ -58,7 +60,7 @@ def dataset(product: Product, table: ContractObject, metrics: list[semantic.Metr
         "main_dttm_col": times[0] if times else None,
         "description": table.description,
         "schema": product.schema("gold"),
-        "catalog": semantic.CATALOG,
+        "catalog": product.spec.engine.catalog,
         "sql": None,
         "extra": json.dumps({"certification": None, "product": product.dag_id}),
         "columns": [
@@ -127,7 +129,7 @@ class Dashboard:
     slug: str
     title: str
     description: str
-    tables: tuple[tuple[str, str], ...]
+    tables: tuple[tuple[str, str, str], ...]
     metrics: tuple[str, ...]
 
 
@@ -150,7 +152,7 @@ def dashboards(directory: Path, products: Iterable[Product]) -> list[Dashboard]:
                     f"chart {chart['slice_name']}: no product stands behind its dataset"
                 )
             dataset = by_uuid[chart["dataset_uuid"]]
-            tables.add((dataset["schema"], dataset["table_name"]))
+            tables.add((dataset["catalog"], dataset["schema"], dataset["table_name"]))
             defined = {metric["metric_name"] for metric in dataset["metrics"]}
             params = chart.get("params") or {}
             used = [params.get("metric"), *(params.get("metrics") or [])]

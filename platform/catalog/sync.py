@@ -29,8 +29,12 @@ PLATFORM = Path(os.environ.get("PLATFORM_DIR", "/opt/platform"))
 TARGET = Path(os.environ.get("DBT_TARGET_DIR", PLATFORM / "dbt" / "target"))
 SERVER = os.environ["OPENMETADATA_URL"].rstrip("/")
 TOKEN = os.environ["OPENMETADATA_TOKEN"]
-SERVICE = "trino"
-CATALOG = "lake"
+# A service is named after where the data is, not after what reads it: `lake` for the Iceberg
+# tables every lake engine writes, `warehouse` for the products on Postgres. The name is also
+# the catalog people read it in through Trino, and the database inside the service.
+LAKE = Engine.DUCKDB.catalog
+WAREHOUSE = Engine.POSTGRES.catalog
+FORMER_SERVICE = "trino"
 LAYER_SCHEMAS = rf".*{naming.SEPARATOR}({'|'.join(naming.LAYERS)})$"
 
 log = logging.getLogger("catalog-sync")
@@ -77,8 +81,30 @@ def trino_token() -> str:
 def ingest_tables() -> None:
     run_workflow(
         {
+            "type": "postgres",
+            "serviceName": WAREHOUSE,
+            "serviceConnection": {
+                "config": {
+                    "type": "Postgres",
+                    "hostPort": f"{os.environ['WAREHOUSE_HOST']}:5432",
+                    # A role that sees which tables exist and can read none of them.
+                    "username": os.environ["WAREHOUSE_USER"],
+                    "authType": {"password": os.environ["WAREHOUSE_PASSWORD"]},
+                    "database": WAREHOUSE,
+                }
+            },
+            "sourceConfig": {
+                "config": {
+                    "type": "DatabaseMetadata",
+                    "schemaFilterPattern": {"includes": [LAYER_SCHEMAS]},
+                }
+            },
+        }
+    )
+    run_workflow(
+        {
             "type": "trino",
-            "serviceName": SERVICE,
+            "serviceName": LAKE,
             "serviceConnection": {
                 "config": {
                     "type": "Trino",
@@ -87,7 +113,7 @@ def ingest_tables() -> None:
                     "username": f"service-account-{os.environ['LAKE_CLIENT_ID']}",
                     "authType": {"jwt": trino_token()},
                     "verify": os.environ["TRINO_CA"],
-                    "catalog": CATALOG,
+                    "catalog": LAKE,
                 }
             },
             "sourceConfig": {
@@ -113,7 +139,7 @@ def ingest_dbt(product: Product) -> bool:
     run_workflow(
         {
             "type": "dbt",
-            "serviceName": SERVICE,
+            "serviceName": product.spec.engine.catalog,
             "sourceConfig": {
                 "config": {
                     "type": "DBT",
@@ -169,8 +195,8 @@ class Api:
     def put(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         return self.call("PUT", path, json=body)
 
-    def tables(self, schema: str) -> list[dict[str, Any]]:
-        fqn = f"{SERVICE}.{CATALOG}.{schema}"
+    def tables(self, catalog: str, schema: str) -> list[dict[str, Any]]:
+        fqn = f"{catalog}.{catalog}.{schema}"
         return self.call("GET", "/tables", params={"databaseSchema": fqn, "limit": 1000})["data"]
 
 
@@ -191,7 +217,12 @@ LANDING_BUCKET = os.environ.get("LANDING_BUCKET", "landing")
 # Where a person opens Airflow; the sync itself never calls it.
 AIRFLOW_BROWSER_URL = os.environ.get("AIRFLOW_BROWSER_URL", "http://localhost:8080")
 # The tasks the DAG factory gives every product, in order.
-PRODUCT_TASKS = ("ingest", "dbt_bronze", "dbt_build", "contract_test")
+PRODUCT_TASKS = {
+    "ingest": "Fetches the source data into the landing zone.",
+    "dbt_bronze": "dbt builds bronze on {engine}.",
+    "dbt_build": "dbt builds silver and gold on {engine}.",
+    "contract_test": "Checks the gold tables against the data contract.",
+}
 
 
 def team_name(domain: str, role: str) -> str:
@@ -405,7 +436,7 @@ def publish_app(api: Api, definition: Path, products: list[Product]) -> int:
     for path in app["reads"]:
         product = by_path[path]
         names = {obj.table for obj in product.contract.objects}
-        for table in api.tables(product.schema("gold")):
+        for table in api.tables(product.spec.engine.catalog, product.schema("gold")):
             if table["name"] in names:
                 api.put(
                     "/lineage",
@@ -429,15 +460,15 @@ def publish_dashboard(api: Api, dashboard: superset.Dashboard) -> int:
         "service": BI,
         "sourceUrl": f"{SUPERSET_BROWSER_URL}/superset/dashboard/{dashboard.slug}/",
     }
-    domains = {schema.removesuffix("__gold") for schema, _ in dashboard.tables}
+    domains = {schema.removesuffix("__gold") for _, schema, _ in dashboard.tables}
     if len(domains) == 1:
         [domain] = domains
         team = api.call("GET", f"/teams/name/{team_name(domain, 'owner')}")
         body |= {"domains": [domain], "owners": [reference(team, "team")]}
     entity = api.put("/dashboards", body)
     sources = [
-        reference(api.call("GET", f"/tables/name/{SERVICE}.{CATALOG}.{schema}.{table}"), "table")
-        for schema, table in dashboard.tables
+        reference(api.call("GET", f"/tables/name/{catalog}.{catalog}.{schema}.{table}"), "table")
+        for catalog, schema, table in dashboard.tables
     ] + [
         reference(api.call("GET", f"/metrics/name/{name}"), "metric") for name in dashboard.metrics
     ]
@@ -468,7 +499,8 @@ def publish_metrics(api: Api, product: Product) -> set[str]:
         )
         if metric.table is None:
             continue
-        table = api.call("GET", f"/tables/name/{SERVICE}.{metric.table}")
+        # The address starts with the catalog, which is also the name of the service.
+        table = api.call("GET", f"/tables/name/{metric.table.split('.')[0]}.{metric.table}")
         api.put(
             "/lineage",
             {
@@ -497,7 +529,7 @@ def govern(api: Api, product: Product) -> int:
     tables = {
         table["name"]: table
         for layer in naming.LAYERS
-        for table in api.tables(product.schema(layer))
+        for table in api.tables(product.spec.engine.catalog, product.schema(layer))
         if table["name"].startswith(prefix)
     }
     if not tables:
@@ -547,7 +579,11 @@ def govern(api: Api, product: Product) -> int:
             "service": ORCHESTRATOR,
             "sourceUrl": f"{AIRFLOW_BROWSER_URL}/dags/{product.dag_id}",
             "tasks": [
-                {"name": task, "downstreamTasks": list(PRODUCT_TASKS[index + 1 : index + 2])}
+                {
+                    "name": task,
+                    "description": PRODUCT_TASKS[task].format(engine=product.spec.engine.value),
+                    "downstreamTasks": list(PRODUCT_TASKS)[index + 1 : index + 2],
+                }
                 for index, task in enumerate(PRODUCT_TASKS)
             ],
             "domains": [product.domain],
@@ -631,9 +667,17 @@ def main() -> int:
         except Exception:
             log.exception("Skipping product in %s", directory)
 
-    ingest_tables()
-    print("cataloged tables from Trino")
     api = Api()
+    # The lake's tables used to sit under a service named after Trino. Its tables go here;
+    # the empty service itself is removed by the bootstrap, which may do that.
+    api.call(
+        "DELETE",
+        f"/databases/name/{FORMER_SERVICE}.{LAKE}",
+        params={"hardDelete": "true", "recursive": "true"},
+        accept=(404,),
+    )
+    ingest_tables()
+    print("cataloged the tables of the lake and the warehouse")
     domains = mirror_identity_provider(api)
     ensure_classification_tags(api)
     api.put(

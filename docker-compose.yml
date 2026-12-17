@@ -78,12 +78,20 @@ x-airflow-common: &airflow-common
 services:
   postgres:
     restart: unless-stopped
-    image: postgres:17
+    build: ./platform/postgres
+    image: opensource-stackable-openmetadata/postgres:local
     # Seven services share this one server and each keeps a pool open; with all profiles
     # on, the default of 100 runs out as soon as one of them restarts.
-    command: ["postgres", "-c", "max_connections=200"]
+    command:
+      ["postgres", "-c", "max_connections=200", "-c", "shared_preload_libraries=pg_parquet"]
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # The key the warehouse reads the landing zone with, for the products on Postgres.
+      AWS_ACCESS_KEY_ID: warehouse
+      AWS_SECRET_ACCESS_KEY: ${S3_WAREHOUSE_SECRET:-}
+      AWS_ENDPOINT_URL: http://s3:9000
+      AWS_REGION: ${S3_REGION}
+      AWS_ALLOW_HTTP: "true"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -94,10 +102,14 @@ services:
 
   postgres-init:
     restart: "on-failure:3"
-    image: postgres:17
+    image: opensource-stackable-openmetadata/postgres:local
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD}
-      DATABASES: airflow lakekeeper keycloak openfga superset
+      DATABASES: airflow lakekeeper keycloak openfga superset warehouse
+      WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
+      WAREHOUSE_TRINO_PASSWORD: ${WAREHOUSE_TRINO_PASSWORD:-}
+      WAREHOUSE_CATALOG_PASSWORD: ${WAREHOUSE_CATALOG_PASSWORD:-}
+      LANDING_BUCKET: ${LANDING_BUCKET}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-}
       OPENFGA_DB_PASSWORD: ${OPENFGA_DB_PASSWORD:-}
       AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:-}
@@ -105,6 +117,7 @@ services:
       SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD:-}
     volumes:
       - ./platform/postgres/init.sh:/init.sh:ro
+      - ./platform/postgres/warehouse.sql:/warehouse.sql:ro
     entrypoint: ["sh", "/init.sh"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -206,6 +219,8 @@ services:
       S3_LAKEKEEPER_SECRET: ${S3_LAKEKEEPER_SECRET:-}
       S3_INGESTION_SECRET: ${S3_INGESTION_SECRET:-}
       S3_LANDING_READER_SECRET: ${S3_LANDING_READER_SECRET:-}
+      S3_WAREHOUSE_SECRET: ${S3_WAREHOUSE_SECRET:-}
+      S3_TRINO_SECRET: ${S3_TRINO_SECRET:-}
     volumes:
       - ./platform/s3/init.sh:/init.sh:ro
     entrypoint: ["/bin/sh", "/init.sh"]
@@ -245,8 +260,13 @@ services:
       S3_REGION: ${S3_REGION}
       OIDC_TRINO_SECRET: ${OIDC_TRINO_SECRET:-}
       TRINO_SHARED_SECRET: ${TRINO_SHARED_SECRET:-}
+      LANDING_BUCKET: ${LANDING_BUCKET}
+      S3_TRINO_SECRET: ${S3_TRINO_SECRET:-}
+      WAREHOUSE_TRINO_PASSWORD: ${WAREHOUSE_TRINO_PASSWORD:-}
     volumes:
       - ./platform/trino/catalog/lake.properties:/etc/trino/catalog/lake.properties:ro
+      - ./platform/trino/catalog/landing.properties:/etc/trino/catalog/landing.properties:ro
+      - ./platform/trino/catalog/warehouse.properties:/etc/trino/catalog/warehouse.properties:ro
       - ./platform/trino/config.properties:/etc/trino/config.properties:ro
       - ./platform/trino/jvm.config:/etc/trino/jvm.config:ro
       - ./platform/trino/access-control.properties:/etc/trino/access-control.properties:ro
@@ -259,6 +279,8 @@ services:
       lakekeeper: {condition: service_healthy}
       tls-init: {condition: service_completed_successfully}
       opa: {condition: service_started}
+      s3-init: {condition: service_completed_successfully}
+      postgres-init: {condition: service_completed_successfully}
     ports:
       - "127.0.0.1:${TRINO_PORT:-8081}:8443"
 
@@ -313,6 +335,9 @@ services:
       S3_LAKEKEEPER_SECRET: ${S3_LAKEKEEPER_SECRET:-}
       S3_INGESTION_SECRET: ${S3_INGESTION_SECRET:-}
       S3_LANDING_READER_SECRET: ${S3_LANDING_READER_SECRET:-}
+      WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
+      WAREHOUSE_ROLE_KEY: ${WAREHOUSE_ROLE_KEY:-}
+      WAREHOUSE_CATALOG_PASSWORD: ${WAREHOUSE_CATALOG_PASSWORD:-}
       OPA_URL: http://opa:8181
       ACCESS_SYNC_SECONDS: ${ACCESS_SYNC_SECONDS:-120}
       OPA_ADMIN_TOKEN: ${OPA_ADMIN_TOKEN:-}
@@ -335,6 +360,9 @@ services:
       S3_LAKEKEEPER_SECRET: ${S3_LAKEKEEPER_SECRET:-}
       S3_INGESTION_SECRET: ${S3_INGESTION_SECRET:-}
       S3_LANDING_READER_SECRET: ${S3_LANDING_READER_SECRET:-}
+      WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
+      WAREHOUSE_ROLE_KEY: ${WAREHOUSE_ROLE_KEY:-}
+      WAREHOUSE_CATALOG_PASSWORD: ${WAREHOUSE_CATALOG_PASSWORD:-}
       OPA_URL: http://opa:8181
       ACCESS_SYNC_SECONDS: ${ACCESS_SYNC_SECONDS:-120}
       OPA_ADMIN_TOKEN: ${OPA_ADMIN_TOKEN:-}

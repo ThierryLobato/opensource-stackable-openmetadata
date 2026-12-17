@@ -14,7 +14,7 @@ import yaml
 
 
 def main() -> None:
-    source, schema = sys.argv[1:]
+    source, catalog, schema = sys.argv[1:]
     contract = yaml.safe_load(Path(source).read_text())
     contract["servers"] = [
         {
@@ -22,7 +22,7 @@ def main() -> None:
             "type": "trino",
             "host": os.environ["TRINO_HOST"],
             "port": int(os.environ["TRINO_PORT"]),
-            "catalog": "lake",
+            "catalog": catalog,
             "schema": schema,
         }
     ]

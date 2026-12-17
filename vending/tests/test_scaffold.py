@@ -66,23 +66,50 @@ def test_invalid_names_rejected(
 
 
 @pytest.mark.parametrize(
-    ("engine", "dialect"), [(Engine.TRINO, "trino"), (Engine.SPARK, "sparksql")]
+    ("engine", "dialect", "reads"),
+    [
+        (Engine.TRINO, "trino", "declare_landing_table('landing_orders', 'orders')"),
+        (Engine.SPARK, "sparksql", "_metadata.file_path"),
+        (Engine.POSTGRES, "postgres", "landing.load('orders', 'orders')"),
+    ],
 )
-def test_other_engines_share_bronze_and_set_their_lint_dialect(
-    tmp_path: Path, request_orders: scaffold.ScaffoldRequest, engine: Engine, dialect: str
+def test_other_engines_read_landing_their_own_way_and_set_their_lint_dialect(
+    tmp_path: Path,
+    request_orders: scaffold.ScaffoldRequest,
+    engine: Engine,
+    dialect: str,
+    reads: str,
 ) -> None:
     files = scaffold.plan(replace(request_orders, engine=engine), tmp_path)
-    duckdb = scaffold.plan(request_orders, tmp_path)
     models = tmp_path / "dbt" / "models" / "sales" / "orders"
-    bronze = models / "bronze" / "orders__raw_orders.sql"
-    assert files[bronze] == duckdb[bronze]
-    for layer, model in (("silver", "orders__orders"), ("gold", "orders__fct_orders")):
+    assert reads in files[models / "bronze" / "orders__raw_orders.sql"]
+    for layer, model in (
+        ("bronze", "orders__raw_orders"),
+        ("silver", "orders__orders"),
+        ("gold", "orders__fct_orders"),
+    ):
         sql = files[models / layer / f"{model}.sql"]
         assert sql.startswith(f"-- sqlfluff:dialect:{dialect}\n")
         assert "QUALIFY" not in sql
         assert "EXCLUDE" not in sql
     product = yaml.safe_load(files[tmp_path / "products/sales/orders/product.yml"])
     assert product["engine"] == engine.value
+
+
+def test_every_engine_names_its_own_landing_source(
+    tmp_path: Path, request_orders: scaffold.ScaffoldRequest
+) -> None:
+    sources = tmp_path / "dbt" / "models" / "sales" / "orders" / "sources.yml"
+    located = {
+        engine: yaml.safe_load(
+            scaffold.plan(replace(request_orders, engine=engine), tmp_path)[sources]
+        )["sources"][0]
+        for engine in Engine
+    }
+    assert "read_parquet" in located[Engine.DUCKDB]["meta"]["external_location"]
+    assert located[Engine.SPARK]["tables"][0]["identifier"].startswith("s3a://")
+    assert located[Engine.TRINO]["schema"] == "sales"
+    assert located[Engine.POSTGRES]["schema"] == "sales__landing"
 
 
 def test_polars_makes_gold_a_python_model(

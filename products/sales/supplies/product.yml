@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../../product.schema.json
+apiVersion: v1
+contract: contract.odcs.yaml
+engine: postgres
+schedule: "0 6 * * *"
+source:
+  type: rest_api
+  base_url: https://jaffle-shop.scalevector.ai/api/v1
+  resources:
+    - supplies

@@ -1,0 +1,34 @@
+version: 0.3.0.dev0
+name: sales__supplies
+description: What goes into the items on the menu.
+datasets:
+- name: supplies__dim_supplies
+  description: One row per supply per stock keeping unit.
+  source: warehouse.sales__gold.supplies__dim_supplies
+  primary_key:
+  - supply_key
+  fields:
+  - name: supply_key
+    expression:
+      sql: supply_key
+  - name: supply_id
+    expression:
+      sql: supply_id
+  - name: sku
+    expression:
+      sql: sku
+  - name: supply_name
+    expression:
+      sql: supply_name
+  - name: is_perishable
+    expression:
+      sql: is_perishable
+  metrics:
+  - name: supply_count
+    description: Number of supplies across all stock keeping units.
+    expression:
+      sql: COUNT(supply_key)
+  - name: perishable_supply_count
+    description: Number of supplies that spoil.
+    expression:
+      sql: SUM(CASE WHEN is_perishable THEN 1 ELSE 0 END)

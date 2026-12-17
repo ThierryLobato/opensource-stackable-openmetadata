@@ -25,3 +25,16 @@ SQL
   fi
   echo "database $name: owned by role $name"
 done
+
+# The warehouse is more than a database of its own: it gets the roles that read it and the
+# function that loads landing data into it.
+case " $DATABASES " in
+  *" warehouse "*)
+    psql -q -v ON_ERROR_STOP=1 -h postgres -U postgres -d warehouse \
+      -v bucket="${LANDING_BUCKET:?}" \
+      -v trino_password="${WAREHOUSE_TRINO_PASSWORD:?WAREHOUSE_TRINO_PASSWORD is not set, run: uv run poe env}" \
+      -v catalog_password="${WAREHOUSE_CATALOG_PASSWORD:?WAREHOUSE_CATALOG_PASSWORD is not set, run: uv run poe env}" \
+      -f /warehouse.sql
+    echo "warehouse: extension, roles and loading function in place"
+    ;;
+esac

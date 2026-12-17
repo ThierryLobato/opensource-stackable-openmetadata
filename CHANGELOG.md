@@ -14,6 +14,12 @@ and recreate the cluster; both throw the data away.
 - Superset asks for authorization again once a person's session at the identity provider
   has ended. It kept showing an error from the identity provider instead.
 
+### Changed
+
+- The Kubernetes manifests are a Kustomize base with an overlay per cluster
+  (`deploy/overlays/kind`). The bucket, warehouse and region names are written in the
+  manifests; `uv run poe stackable` stops when `.env` names others.
+
 ## 0.2.0 - 2026-12-15
 
 A semantic model per product, Superset on top of it, and a command to add a domain.

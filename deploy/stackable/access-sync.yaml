@@ -45,13 +45,13 @@ spec:
               env:
                 - {name: KUBERNETES_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
                 - {name: PYTHONPATH, value: /opt/platform/vending}
-                - {name: LAKE_WAREHOUSE, value: "${LAKE_WAREHOUSE}"}
-                - {name: LAKE_BUCKET, value: "${LAKE_BUCKET}"}
-                - {name: S3_REGION, value: "${S3_REGION}"}
+                - {name: LAKE_WAREHOUSE, value: "lake"}
+                - {name: LAKE_BUCKET, value: "lake"}
+                - {name: S3_REGION, value: "local-01"}
                 - {name: S3_ENDPOINT, value: "http://s3:9000"}
                 - {name: OIDC_PLATFORM_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_PLATFORM_ADMIN_SECRET}}}
                 - {name: S3_LAKEKEEPER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LAKEKEEPER_SECRET}}}
-                - {name: LANDING_BUCKET, value: "${LANDING_BUCKET}"}
+                - {name: LANDING_BUCKET, value: "landing"}
                 - {name: S3_INGESTION_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_INGESTION_SECRET}}}
                 - {name: S3_LANDING_READER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LANDING_READER_SECRET}}}
                 - {name: AIRFLOW__CORE__AUTH_MANAGER, value: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager}

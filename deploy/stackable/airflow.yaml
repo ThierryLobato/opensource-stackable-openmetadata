@@ -69,11 +69,11 @@ spec:
       DBT_TARGET_DIR: /opt/platform/work/target
       DBT_LOG_PATH: /tmp/dbt-logs
       LAKE_CATALOG_URI: http://lakekeeper:8181/catalog
-      LAKE_WAREHOUSE: "${LAKE_WAREHOUSE}"
+      LAKE_WAREHOUSE: "lake"
       LAKE_TOKEN_URI: http://keycloak:8080/realms/platform/protocol/openid-connect/token
       S3_ENDPOINT: http://s3:9000
-      S3_REGION: "${S3_REGION}"
-      LANDING_BUCKET: "${LANDING_BUCKET}"
+      S3_REGION: "local-01"
+      LANDING_BUCKET: "landing"
       TRINO_HOST: trino-coordinator.platform.svc.cluster.local
       TRINO_PORT: "8443"
       TRINO_CA: /opt/platform/tls/ca.crt

@@ -3,7 +3,7 @@
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests", "docker:pinDigests"],
   "schedule": ["before 6am on monday"],
   "lockFileMaintenance": {"enabled": true},
-  "kubernetes": {"managerFilePatterns": ["/^deploy/stackable/.+\\.yaml$/"]},
+  "kubernetes": {"managerFilePatterns": ["/^deploy/(stackable|overlays)/.+\\.yaml$/"]},
   "packageRules": [
     {
       "description": "Only the images this repository builds are pinned on digest; the rest follow their tag.",

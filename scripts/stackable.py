@@ -14,10 +14,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from string import Template
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFESTS = ROOT / "deploy" / "stackable"
+OVERLAY = ROOT / "deploy" / "overlays" / "kind"
 NAMESPACE = "platform"
 CLUSTER = "platform"
 STACKABLE = "26.11.0"
@@ -44,8 +43,13 @@ OPERATED = (
     "superset-node-default",
 )
 WAIT_SECONDS = 1500
-# Not secret, and needed as plain values inside the manifests.
-SETTINGS = ("LAKE_WAREHOUSE", "LAKE_BUCKET", "LANDING_BUCKET", "S3_REGION")
+# Not secret, and written as plain values in the manifests; .env has to agree with them.
+SETTINGS = {
+    "LAKE_WAREHOUSE": "lake",
+    "LAKE_BUCKET": "lake",
+    "LANDING_BUCKET": "landing",
+    "S3_REGION": "local-01",
+}
 
 
 def kubectl(*args: str, stdin: str | None = None) -> str:
@@ -70,11 +74,6 @@ def env_file() -> dict[str, str]:
     return {key.strip(): value.strip() for key, value in pairs}
 
 
-def apply_generated(*create: str) -> None:
-    """Create or update an object from a `kubectl create` command, without printing it."""
-    kubectl("apply", "-f", "-", stdin=kubectl("create", *create, "--dry-run=client", "-o", "yaml"))
-
-
 def apply_secret(name: str, values: dict[str, str]) -> None:
     """Create or update a Secret through standard input, so no value is on a command line."""
     secret = {
@@ -96,7 +95,7 @@ def run(*command: str) -> str:
 def cluster_with_operators() -> None:
     if CLUSTER not in run("kind", "get", "clusters").split():
         print("creating the kind cluster")
-        run("kind", "create", "cluster", "--config", str(MANIFESTS / "kind.yaml"))
+        run("kind", "create", "cluster", "--config", str(OVERLAY / "cluster.yaml"))
     # A cluster that was paused needs a moment before it answers again.
     deadline = time.monotonic() + 180
     while subprocess.run(
@@ -149,6 +148,9 @@ def main() -> None:
     if not (ROOT / ".env").exists():
         run(sys.executable, str(ROOT / "scripts" / "init_env.py"))
     env = env_file()
+    differing = [name for name, value in SETTINGS.items() if env[name] != value]
+    if differing:
+        sys.exit(f"the manifests in deploy/stackable fix {', '.join(differing)}; .env differs")
     cluster_with_operators()
     images()
     subprocess.run(["kubectl", "create", "namespace", NAMESPACE], capture_output=True, check=False)
@@ -179,9 +181,6 @@ def main() -> None:
             "adminUser.password": secrets.token_urlsafe(32),
         },
     )
-    apply_generated("configmap", "trino-policy", f"--from-file={ROOT / 'platform/opa/trino.rego'}")
-    kubectl("label", "--overwrite", "configmap", "trino-policy", "opa.stackable.tech/bundle=true")
-    settings = {name: env[name] for name in SETTINGS}
     # A finished Job cannot be changed in place, and the init scripts are safe to repeat.
     kubectl(
         "delete",
@@ -192,17 +191,8 @@ def main() -> None:
         "superset-sync",
         "--ignore-not-found",
     )
-    for manifest in (
-        "platform.yaml",
-        "access-sync.yaml",
-        "trino.yaml",
-        "airflow.yaml",
-        "openmetadata.yaml",
-        "dashboard.yaml",
-        "superset.yaml",
-    ):
-        text = Template((MANIFESTS / manifest).read_text()).safe_substitute(settings)
-        print(kubectl("apply", "-f", "-", stdin=text).strip())
+    built = kubectl("kustomize", "--load-restrictor", "LoadRestrictionsNone", str(OVERLAY))
+    print(kubectl("apply", "-f", "-", stdin=built).strip())
     wait_until_running()
 
 

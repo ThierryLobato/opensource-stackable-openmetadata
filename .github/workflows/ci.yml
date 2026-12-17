@@ -94,6 +94,11 @@ jobs:
         run: |
           uv run poe env
           docker compose --profile '*' config --quiet
+      - name: The cluster manifests build for every overlay
+        run: |
+          for overlay in deploy/overlays/*/; do
+            kubectl kustomize --load-restrictor LoadRestrictionsNone "$overlay" > /dev/null
+          done
       - name: Build the images
         run: |
           docker compose --profile '*' build

@@ -664,7 +664,7 @@ flowchart LR
 
 It needs Docker with 16 GB of memory and some 20 GB of free disk, and `kind`, `kubectl`
 and `stackablectl` on the path. It was built with kind 0.33, a cluster on Kubernetes 1.37
-(the node image is pinned in `deploy/stackable/kind.yaml`) and stackablectl 1.5. Stop the
+(the node image is pinned in `deploy/overlays/kind/cluster.yaml`) and stackablectl 1.5. Stop the
 compose stack first, because both use the same ports, and run from the repository root:
 
 ```bash
@@ -705,6 +705,9 @@ kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs 
 | Streamlit app | `deploy/stackable/dashboard.yaml` | plain manifest; queries Trino as the person logged in |
 | Superset 6.1, as on compose | `deploy/stackable/superset.yaml` | Stackable operator with its own image; the configuration of compose is appended to the operator's, so login, roles and queries as the person are the same. A Job loads the datasets and dashboards. The operator requires a local administrator; its password is made anew on every run and kept nowhere, there is no form to log in with it, and the Job switches the account off |
 | Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data to a ConfigMap, the service identities and landing zone keys to Secrets and Airflow connections, and the domain roles to Airflow |
+
+The manifests are a Kustomize base in `deploy/stackable`, the same for every cluster; what
+differs per cluster is an overlay under `deploy/overlays`, of which `kind` is the local one.
 
 Secrets go from `.env` into a Kubernetes Secret and are never written into a manifest. The
 pods read files straight from the repository, which kind mounts into its node, so this

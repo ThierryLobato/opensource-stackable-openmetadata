@@ -1,0 +1,23 @@
+# Everything the platform runs on a Kubernetes cluster, the same on every cluster.
+# What differs per cluster is in an overlay under deploy/overlays.
+# Build with: kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/overlays/<name>
+# The restriction is lifted because the configuration files are shared with compose and
+# live next to the service they configure, outside this directory.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - platform.yaml
+  - access-sync.yaml
+  - trino.yaml
+  - airflow.yaml
+  - openmetadata.yaml
+  - dashboard.yaml
+  - superset.yaml
+configMapGenerator:
+  # The access rules; the OPA operator loads every ConfigMap with this label.
+  - name: trino-policy
+    namespace: platform
+    files: [../../platform/opa/trino.rego]
+    options:
+      disableNameSuffixHash: true
+      labels: {opa.stackable.tech/bundle: "true"}

@@ -102,8 +102,8 @@ spec:
           image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
           command: [/bin/sh, /init.sh]
           env:
-            - {name: LAKE_BUCKET, value: "${LAKE_BUCKET}"}
-            - {name: LANDING_BUCKET, value: "${LANDING_BUCKET}"}
+            - {name: LAKE_BUCKET, value: "lake"}
+            - {name: LANDING_BUCKET, value: "landing"}
             - {name: S3_ROOT_USER, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ROOT_USER}}}
             - {name: S3_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ROOT_PASSWORD}}}
             - {name: S3_LAKEKEEPER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LAKEKEEPER_SECRET}}}

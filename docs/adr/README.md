@@ -1,0 +1,15 @@
+# Architecture decision records
+
+One record per choice that shapes the platform: what was decided, why, what it costs and
+which gap it leaves. A record is never rewritten once accepted; a later record supersedes it.
+
+| Nr | Decision | Status |
+|---|---|---|
+| [0001](0001-every-engine-builds-all-three-layers.md) | Every engine builds bronze, silver and gold | Accepted |
+| [0002](0002-postgres-as-a-fourth-engine.md) | Postgres as a fourth engine, in a `warehouse` database | Accepted |
+| [0003](0003-spark-reads-landing-over-s3a.md) | Spark reads landing over s3a with the domain's temporary key | Accepted |
+| [0004](0004-postgres-reads-landing-with-pg-parquet.md) | Postgres reads landing with pg_parquet | Accepted |
+| [0005](0005-trino-reads-landing-through-a-hive-catalog.md) | Trino reads landing through a Hive catalog | Accepted |
+| [0006](0006-people-read-postgres-products-through-trino.md) | People read Postgres products through Trino | Accepted |
+| [0007](0007-a-postgres-role-per-domain.md) | A Postgres role per domain | Accepted |
+| [0008](0008-engines-and-storage-in-the-catalog.md) | How engines and storage show in OpenMetadata | Accepted |

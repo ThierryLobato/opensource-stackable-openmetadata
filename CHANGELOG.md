@@ -23,6 +23,10 @@ and recreate the cluster; both throw the data away.
   differs from what its answers call for. The README's diagram and engine table are
   generated from the same data.
   Each engine also says how it stores its tables, and that Delta Lake is not offered.
+- Limits are part of the choice of engine. Each is a question about the product, and a yes
+  rules out the engines that cannot do it; the strengths then decide among the rest.
+- Every engine reads gold of another domain itself, with `ref()`, where that table is in
+  its own store. A domain `finance` shows it with one product per engine.
 - In OpenMetadata every engine has a page: the tag `Engine.<name>` says what the engine is
   good at and where it stops, and is on the pipeline of a product as well as on its tables.
   The services `lake` and `warehouse` say which engines build into them.
@@ -47,6 +51,15 @@ and recreate the cluster; both throw the data away.
 - The Kubernetes manifests are a Kustomize base with an overlay per cluster
   (`deploy/overlays/kind`). The bucket, warehouse and region names are written in the
   manifests; `uv run poe stackable` stops when `.env` names others.
+- **Security.** The consumer group of a domain no longer gives anything in the catalog. It
+  gave read on the whole gold schema, so a pipeline identity in that group could read every
+  table there straight from the lake, past the masks and row filters. A pipeline of another
+  domain now gets one table at a time, and only one it may see whole; the access sync
+  withdraws the old right in its first round.
+- `vend validate` no longer wants a product that reads another domain to be on Trino. It
+  wants the table to be in the store of the product's own engine.
+- The questions of `vend engine` have new names; `engine_choice` of the example products
+  was rewritten.
 
 ### Removed
 

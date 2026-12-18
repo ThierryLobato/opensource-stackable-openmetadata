@@ -22,7 +22,21 @@ Least privilege is a requirement of this project. What holds today, and is check
 
 - The catalog serves nothing without a token from the identity provider, and every action
   needs a grant. Each domain's pipelines run as that domain's own identity, which can read
-  and write its own three schemas and nothing else.
+  and write its own three schemas.
+- A pipeline reads a table of another domain straight from the lake or the warehouse only
+  where it may see all of it. Read that way a table comes whole, so the sync grants one
+  table at a time, read-only and in gold only, to a domain whose pipeline identity holds
+  every group that would show it the whole table through Trino as well: the consumer group
+  of the other domain, the group of each `confidential` or `restricted` column in the
+  table, and the group that lifts the table's row filter. A consumer group by itself gives
+  nothing in the catalog. Leaving a group ends the grant in the next round.
+  - Gap: a table that is built anew is a new table to the catalog and to Postgres, so a
+    reader in another domain gets it back in the round after the build, up to two minutes
+    later. The DAG of such a reader retries its build for that reason.
+  - Gap: a gold table can hold columns its contract does not name. Through Trino those are
+    masked; read directly they come along.
+  - Gap: a domain with a right to part of a table reads none of it directly. Only a
+    product on Trino reads it, masked and filtered.
 
 - Trino accepts queries only over TLS with a token from the identity provider. A policy
   engine (OPA) decides per user: owners work in their own domain, consumers read its gold
@@ -96,7 +110,7 @@ example realm that has the domains `sales` and `finance`.
 | In the identity provider | What the platform makes of it |
 |---|---|
 | group `domain-<domain>-owner` | schemas `<domain>__bronze`, `__silver`, `__gold`; a catalog role that may read and write them |
-| group `domain-<domain>-consumer` | a catalog role that may read `<domain>__gold` |
+| group `domain-<domain>-consumer` | reading `<domain>__gold` through Trino; nothing in the catalog |
 | client `svc-<domain>` | the identity the domain's DAGs run as, stored as an Airflow connection |
 | group `domain-<domain>-tester` and client `svc-<domain>-test` | the identity the domain's contract tests run as |
 

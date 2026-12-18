@@ -1,0 +1,9 @@
+version: 2
+
+sources:
+  - name: landing_prices_postgres
+    description: Parquet files from the landing zone, copied into Postgres by landing.load().
+    schema: finance__landing
+    tables:
+      - name: products
+        identifier: prices_postgres__products

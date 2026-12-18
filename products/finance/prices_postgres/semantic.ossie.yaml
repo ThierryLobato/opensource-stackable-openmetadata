@@ -1,0 +1,18 @@
+# What the gold tables mean, in the Apache Ossie format. A field is a column of the
+# contract under its own name; a metric is defined here once and nowhere else.
+version: "0.3.0.dev0"
+name: finance__prices_postgres
+description: Describe what the tables of prices_postgres are used to measure.
+datasets:
+  - name: prices_postgres__dim_products
+    source: warehouse.finance__gold.prices_postgres__dim_products
+    primary_key: ['sku']
+    fields:
+      - name: sku
+        expression:
+          sql: sku
+    metrics:
+      - name: prices_postgres_products_count
+        description: Number of rows in prices_postgres__dim_products.
+        expression:
+          sql: COUNT(sku)

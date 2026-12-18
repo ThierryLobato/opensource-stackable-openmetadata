@@ -20,25 +20,23 @@ def test_every_engine_has_as_many_strengths_as_the_others() -> None:
     counts = {len(profile.strengths) for profile in engine_tree.PROFILES.values()}
     assert set(engine_tree.PROFILES) == set(Engine)
     assert len(counts) == 1
-    assert all(profile.limits for profile in engine_tree.PROFILES.values())
+    assert all(engine_tree.limits_of(engine) for engine in Engine)
 
 
 @pytest.mark.parametrize("engine", list(Engine))
 def test_the_strengths_of_an_engine_lead_to_it(engine: Engine) -> None:
     said = {strength.key: True for strength in engine_tree.PROFILES[engine].strengths}
-    advice = engine_tree.advise(said)
-    assert advice.engines == (engine,)
-    assert not advice.by_rule
+    assert engine_tree.advise(said).engines == (engine,)
 
 
 def test_the_engine_with_the_most_strengths_wins() -> None:
-    advice = engine_tree.advise({"one_machine": True, "large_joins": True, "consumers_sql": True})
+    advice = engine_tree.advise({"no_server": True, "large_joins": True, "consumers_sql": True})
     assert advice.engines == (Engine.TRINO,)
-    assert [s.key for s in advice.matched[Engine.DUCKDB]] == ["one_machine"]
+    assert [s.key for s in advice.matched[Engine.DUCKDB]] == ["no_server"]
 
 
 def test_a_tie_names_every_engine_that_fits() -> None:
-    advice = engine_tree.advise({"one_machine": True, "in_postgres": True})
+    advice = engine_tree.advise({"no_server": True, "in_postgres": True})
     assert advice.engines == (Engine.DUCKDB, Engine.POSTGRES)
     assert "no single advice: DuckDB and Postgres fit equally" in engine_tree.explain(advice)
 
@@ -49,10 +47,29 @@ def test_no_statement_that_holds_gives_no_advice() -> None:
     assert "no advice" in engine_tree.explain(advice)
 
 
-def test_reading_another_domain_is_a_rule_not_a_count() -> None:
-    advice = engine_tree.advise({"other_domain": True, "in_postgres": True, "postgres_tools": True})
-    assert advice.engines == (Engine.TRINO,)
-    assert advice.by_rule
+def test_a_limit_rules_an_engine_out_whatever_its_strengths() -> None:
+    advice = engine_tree.advise({"always_readable": True, "no_server": True, "runs_often": True})
+    assert advice.engines == ()
+    assert [limit.key for limit in advice.ruled_out[Engine.DUCKDB]] == ["always_readable"]
+    assert "DuckDB: ruled out" in engine_tree.explain(advice)
+
+
+def test_no_engine_is_prescribed_for_reading_another_domain() -> None:
+    lake = engine_tree.advise({"other_domain_lake": True})
+    assert [e for e, limits in lake.ruled_out.items() if limits] == [Engine.POSTGRES]
+    warehouse = engine_tree.advise({"other_domain_warehouse": True})
+    assert warehouse.engines == (Engine.POSTGRES,)
+    partly = engine_tree.advise({"other_domain_partly": True})
+    assert partly.engines == (Engine.TRINO,)
+
+
+def test_questions_of_an_engine_that_is_ruled_out_are_not_asked() -> None:
+    said = {limit.key: limit.key == "in_the_lake" for limit in engine_tree.LIMITS}
+    asked = []
+    while question := engine_tree.next_question(said):
+        asked.append(question.key)
+        said[question.key] = False
+    assert "in_postgres" not in asked and "no_server" in asked
 
 
 def test_the_catalog_text_names_what_an_engine_is_good_at_and_its_limits() -> None:
@@ -60,7 +77,8 @@ def test_the_catalog_text_names_what_an_engine_is_good_at_and_its_limits() -> No
         text = engine_tree.describe(engine)
         assert "**Good at**" in text and "**Limits on this platform**" in text
         assert f"**Stores as**\n\n{profile.stores}." in text
-        assert profile.limits[0] in text
+        assert f"**Reads of another domain**\n\n{profile.reads_other_domain}." in text
+        assert engine_tree.limits_of(engine)[0].when in text
 
 
 def test_the_readme_has_the_tree_as_it_is_written_here() -> None:
@@ -94,7 +112,7 @@ def test_new_never_picks_an_engine_by_itself(tmp_path: Path) -> None:
     assert nothing.exit_code == 1
     assert "give --engine" in nothing.output
     tie = CliRunner().invoke(
-        app, [*NEW, *answers("one_machine", "spark_sql"), "--root", str(tmp_path)]
+        app, [*NEW, *answers("no_server", "spark_sql"), "--root", str(tmp_path)]
     )
     assert tie.exit_code == 1
     assert "choose one with --engine: duckdb, spark" in tie.output

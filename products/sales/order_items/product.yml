@@ -3,8 +3,7 @@ apiVersion: v1
 contract: contract.odcs.yaml
 engine: duckdb
 engine_choice:
-  other_domain: false
-  one_machine: true
+  no_server: true
   runs_often: true
 source:
   type: rest_api

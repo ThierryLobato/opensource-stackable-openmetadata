@@ -221,12 +221,16 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
             env=task_env(**identity, **landing_key),
             append_env=False,
         )
+        # A table that was just built anew is a new table to the catalog, and a reader in
+        # another domain gets it back in the next round of the access sync. Such a reader
+        # waits for that round instead of failing on it.
+        crosses_domains = any(p.domain != product.domain for p in upstream)
         dbt_build = BashOperator(
             task_id="dbt_build",
             bash_command=dbt(("silver", "gold")),
             env=task_env(**identity),
             append_env=False,
-            retries=1,
+            retries=3 if crosses_domains else 1,
         )
         tester = f"conn.test_{product.domain}"
         contract_test = BashOperator(

@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../../product.schema.json
+apiVersion: v1
+contract: contract.odcs.yaml
+engine: spark
+engine_choice:
+  other_domain_lake: true
+  spark_sql: true
+  spark_logic: true
+source:
+  type: rest_api
+  base_url: https://jaffle-shop.scalevector.ai/api/v1
+  resources:
+    - products
+  params:
+    page_size: "100"

@@ -79,10 +79,14 @@ WAREHOUSE = os.environ["LAKE_WAREHOUSE"]
 LAYERS = ("bronze", "silver", "gold")
 GROUP = re.compile(rf"^domain-(?P<domain>{naming.NAME})-(?P<role>owner|consumer)$")
 # What a role may do in which layer of its own domain.
-GRANTS = {
+# A consumer holds nothing in the catalog: people read through Trino, where the policy
+# engine masks and filters, and a pipeline of another domain gets a table at a time below.
+GRANTS: dict[str, dict[str, tuple[str, ...]]] = {
     "owner": {layer: ("describe", "select", "create", "modify") for layer in LAYERS},
-    "consumer": {"gold": ("describe", "select")},
+    "consumer": {},
 }
+# What a pipeline of another domain gets on a table it may read whole, and no more.
+SHARED = ("describe", "select")
 # The two identities of the landing zone, and what a domain's key of each kind may do in
 # the domain's own part. This script is the only holder of their secrets.
 LANDING_BUCKET = os.environ["LANDING_BUCKET"]
@@ -594,12 +598,19 @@ def sync_domain(
     }
     for role in roles:
         role_id = ensure_role(catalog, f"domain-{domain}-{role}")
-        for layer, actions in GRANTS[role].items():
-            grant(
-                catalog,
-                f"/management/v1/permissions/namespace/{namespaces[layer]}/assignments",
-                [{"type": action, "role": role_id} for action in actions],
-            )
+        for layer, namespace in namespaces.items():
+            path = f"/management/v1/permissions/namespace/{namespace}/assignments"
+            wanted = set(GRANTS[role].get(layer, ()))
+            grant(catalog, path, [{"type": action, "role": role_id} for action in wanted])
+            # A right this role had under an earlier version of these rules goes.
+            held = {
+                one["type"]
+                for one in catalog.call("GET", path)["assignments"]
+                if one.get("role") == role_id
+            }
+            for action in held - wanted:
+                catalog.call("POST", path, {"deletes": [{"type": action, "role": role_id}]})
+                print(f"domain {domain}: withdrew {action} on {layer} from role {role}")
         services = {
             f"oidc~{member['id']}": member["username"]
             for member in groups[f"domain-{domain}-{role}"]
@@ -630,6 +641,109 @@ def sync_domain(
         landing[f"warehouse_{domain}"] = warehouse_role(domain)
     print(f"domain {domain}: namespaces and roles {', '.join(sorted(roles))} in place")
     return identities, landing
+
+
+def pipeline_identities(
+    groups: dict[str, list[dict[str, str]]],
+) -> tuple[dict[str, set[str]], dict[str, str]]:
+    """Per domain the groups its pipeline identity is in, and that identity's id."""
+    held: dict[str, set[str]] = {}
+    ids: dict[str, str] = {}
+    for name, members in groups.items():
+        for member in members:
+            username = member["username"]
+            if username.startswith(f"{SERVICE_ACCOUNT}svc-") and not username.endswith("-test"):
+                domain = username.removeprefix(f"{SERVICE_ACCOUNT}svc-")
+                held.setdefault(domain, set()).add(name)
+                ids[domain] = f"oidc~{member['id']}"
+    return held, ids
+
+
+def share_lake_table(
+    catalog: Api, warehouse_id: str, table: policy.GoldTable, users: set[str], withdraw: bool
+) -> None:
+    """Make the pipelines that read a lake table directly exactly these."""
+    loaded = catalog.call(
+        "GET",
+        f"/catalog/v1/{warehouse_id}/namespaces/{table.schema}/tables/{table.table}",
+        ok=(404,),
+    )
+    # Not built yet. A table that is built anew is a new table to the catalog, so a reader
+    # gets it back in the round after the build.
+    table_id = loaded.get("metadata", {}).get("table-uuid")
+    if not table_id:
+        return
+    path = f"/management/v1/permissions/warehouse/{warehouse_id}/table/{table_id}/assignments"
+    held = {
+        (one["type"], one["user"])
+        for one in catalog.call("GET", path)["assignments"]
+        if one["type"] in SHARED and "user" in one
+    }
+    wanted = {(action, user) for user in users for action in SHARED}
+    grant(catalog, path, [{"type": action, "user": user} for action, user in wanted - held])
+    for action, user in (held - wanted) if withdraw else ():
+        catalog.call("POST", path, {"deletes": [{"type": action, "user": user}]})
+    if wanted - held or (withdraw and held - wanted):
+        print(
+            f"catalog: {table.schema}.{table.table} is read directly by "
+            f"{len(users)} other domain(s)"
+        )
+
+
+def share_warehouse_tables(shared: dict[policy.GoldTable, set[str]], withdraw: bool) -> None:
+    """The same for the tables in Postgres: a grant per table to the role of a domain."""
+    with warehouse() as connection:
+        for table, domains_ in shared.items():
+            name = sql.Identifier(table.schema, table.table)
+            exists = connection.execute(
+                "SELECT to_regclass(%s)", (f"{table.schema}.{table.table}",)
+            ).fetchone()
+            if exists is None or exists[0] is None:
+                continue
+            held = {
+                grantee
+                for (grantee,) in connection.execute(
+                    "SELECT grantee FROM information_schema.role_table_grants "
+                    "WHERE table_schema = %s AND table_name = %s AND privilege_type = 'SELECT'",
+                    (table.schema, table.table),
+                ).fetchall()
+                if WAREHOUSE_ROLE.match(grantee) and grantee != f"domain_{table.domain}"
+            }
+            wanted = {f"domain_{domain}" for domain in domains_}
+            known = {
+                role for (role,) in connection.execute("SELECT rolname FROM pg_roles").fetchall()
+            }
+            for role in (wanted - held) & known:
+                connection.execute(
+                    sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+                        sql.Identifier(table.schema), sql.Identifier(role)
+                    )
+                )
+                connection.execute(
+                    sql.SQL("GRANT SELECT ON {} TO {}").format(name, sql.Identifier(role))
+                )
+                print(f"warehouse: {table.schema}.{table.table} is read directly by {role}")
+            for role in (held - wanted) if withdraw else ():
+                connection.execute(
+                    sql.SQL("REVOKE SELECT ON {} FROM {}").format(name, sql.Identifier(role))
+                )
+                print(f"warehouse: {role} no longer reads {table.schema}.{table.table}")
+
+
+def share_tables(
+    catalog: Api, warehouse_id: str, groups: dict[str, list[dict[str, str]]], withdraw: bool
+) -> None:
+    """Let a pipeline read a table of another domain directly where it may see all of it."""
+    held, ids = pipeline_identities(groups)
+    in_warehouse: dict[policy.GoldTable, set[str]] = {}
+    for table in policy.gold_tables(PRODUCTS):
+        readers = policy.direct_readers(table, held)
+        if table.store == WAREHOUSE_DATABASE:
+            in_warehouse[table] = readers
+        else:
+            users = {ids[domain] for domain in readers}
+            share_lake_table(catalog, warehouse_id, table, users, withdraw)
+    share_warehouse_tables(in_warehouse, withdraw)
 
 
 def most_domains_gone(groups: dict[str, list[dict[str, str]]], roles: dict[str, str]) -> bool:
@@ -675,6 +789,11 @@ def main() -> None:
         identities |= found
         landing |= keys
     withdraw = withdraw and not failed
+    try:
+        share_tables(catalog, warehouse_id, groups, withdraw)
+    except SYNC_ERRORS as error:
+        failed.append("shared tables")
+        print(f"shared tables: failed, the rest goes on: {error}")
 
     # Trino reaches the catalog as one identity for all its users, so it holds rights on
     # the whole warehouse; what each user may do is decided by the policy engine.

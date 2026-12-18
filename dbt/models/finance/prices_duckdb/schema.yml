@@ -1,0 +1,17 @@
+version: 2
+
+models:
+  - name: prices_duckdb__raw_products
+    description: "products exactly as landed, one row per record per load."
+  - name: prices_duckdb__products
+    description: "One row per sku, latest load wins."
+    columns:
+      - name: sku
+        data_tests: [not_null, unique]
+  - name: prices_duckdb__dim_products
+    description: "The table the data contract describes."
+    columns:
+      - name: sku
+        data_tests: [not_null, unique]
+      - name: _loaded_at
+        data_tests: [not_null]

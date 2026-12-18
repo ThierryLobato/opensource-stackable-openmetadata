@@ -1,6 +1,7 @@
 # 0012 Engines are equals, chosen on what each is good at
 
-Status: Accepted (2026-12-18)
+Status: Accepted (2026-12-18); the rule for Trino is superseded by
+[0013](0013-every-engine-reads-another-domain-itself.md)
 
 Supersedes the order of questions in
 [0010](0010-a-decision-tree-for-the-engine.md) and adds to

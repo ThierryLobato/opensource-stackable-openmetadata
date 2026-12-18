@@ -17,3 +17,4 @@ which gap it leaves. A record is never rewritten once accepted; a later record s
 | [0010](0010-a-decision-tree-for-the-engine.md) | A decision tree advises the engine, the team decides | Accepted |
 | [0011](0011-polars-is-removed.md) | Polars is removed; four engines, all in SQL | Accepted |
 | [0012](0012-engines-are-chosen-on-their-strengths.md) | Engines are equals, chosen on what each is good at | Accepted |
+| [0013](0013-every-engine-reads-another-domain-itself.md) | Every engine reads another domain itself | Accepted |

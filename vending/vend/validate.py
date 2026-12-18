@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from vend import dependencies, engine_tree, naming, semantic
 from vend.contract import CLASSIFICATIONS, SUPPORTED_API_VERSION
-from vend.product import Engine, Product, load_product, load_valid_products
+from vend.product import Product, load_product, load_valid_products
 
 CONTRACT_SERVER = "trino"
 _LAYER_SCHEMA = re.compile(rf"\b[a-z][a-z0-9_]*{naming.SEPARATOR}(?:{'|'.join(naming.LAYERS)})\b")
@@ -196,11 +196,12 @@ def _dependency_issues(product: Product, dbt_dir: Path) -> list[str]:
             issues.append(
                 f"ref('{model}') reads inside product {owner}; read a table of its contract"
             )
-        if known[owner].domain != product.domain and product.spec.engine is not Engine.TRINO:
+        store = known[owner].spec.engine.catalog
+        if known[owner].domain != product.domain and store != product.spec.engine.catalog:
             issues.append(
-                f"ref('{model}') reads domain {known[owner].domain}; only a product on Trino "
-                "may read another domain, because only Trino applies that domain's column "
-                "masks and row filters"
+                f"ref('{model}') reads domain {known[owner].domain} in the {store}; a product "
+                f"on {product.spec.engine.value} reads another domain only in the "
+                f"{product.spec.engine.catalog}"
             )
     upstream = dependencies.upstream_products(product, products, dbt_dir)
     if upstream and product.spec.schedule:
@@ -261,11 +262,15 @@ def engine_warnings(directory: Path) -> list[str]:
     answers = product.spec.engine_choice
     if answers is None:
         return []
-    advised = engine_tree.advise(answers).engines
-    if not advised or product.spec.engine in advised:
+    engine = product.spec.engine
+    advice = engine_tree.advise(answers)
+    if advice.ruled_out[engine]:
+        why = "; ".join(limit.when for limit in advice.ruled_out[engine])
+        return [f"engine is {engine.value}, which the answers in engine_choice rule out: {why}"]
+    if not advice.engines or engine in advice.engines:
         return []
-    names = " or ".join(engine.value for engine in advised)
-    return [f"engine is {product.spec.engine.value}; the answers in engine_choice call for {names}"]
+    names = " or ".join(advised.value for advised in advice.engines)
+    return [f"engine is {engine.value}; the answers in engine_choice call for {names}"]
 
 
 def _engine_choice_issues(product: Product) -> list[str]:

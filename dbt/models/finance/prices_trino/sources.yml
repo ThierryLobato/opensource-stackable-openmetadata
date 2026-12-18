@@ -1,0 +1,21 @@
+version: 2
+
+sources:
+  - name: landing_prices_trino
+    description: Parquet files written by the ingestion task into the landing zone.
+    # The tables are in Trino's catalog `landing`; landing_table() adds that, because a
+    # catalog named here would stop the products on Spark from loading the project.
+    schema: finance
+    tables:
+      - name: products
+        identifier: prices_trino__products
+        meta:
+          location: "s3://{{ env_var('LANDING_BUCKET') }}/finance/prices_trino/products"
+        # Trino reads only the columns named here: add the source's fields with their types.
+        columns:
+          - name: sku
+            data_type: varchar
+          - name: _dlt_load_id
+            data_type: varchar
+          - name: _dlt_id
+            data_type: varchar

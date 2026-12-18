@@ -772,7 +772,9 @@
       "enabled": true,
       "serviceAccountClientId": "svc-finance",
       "groups": [
-        "/domain-finance-owner"
+        "/domain-finance-owner",
+        "/domain-sales-consumer",
+        "/domain-sales-confidential"
       ]
     },
     {

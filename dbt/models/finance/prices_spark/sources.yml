@@ -1,0 +1,12 @@
+version: 2
+
+sources:
+  - name: landing_prices_spark
+    description: Parquet files written by the ingestion task into the landing zone.
+    # Spark reads a folder of Parquet files as parquet.`<folder>`.
+    schema: parquet
+    quoting:
+      identifier: true
+    tables:
+      - name: products
+        identifier: "s3a://{{ env_var('LANDING_BUCKET') }}/finance/prices_spark/products"

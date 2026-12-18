@@ -38,6 +38,43 @@ spec:
     s3.region: "local-01"
     s3.path-style-access: "true"
 ---
+# The landing zone as tables, read-only: a product on Trino declares a table over its own
+# landing folder and builds bronze from it. What the tables are is kept as files in a bucket
+# of its own; production replaces that with a Hive Metastore service.
+apiVersion: trino.stackable.tech/v1alpha2
+kind: TrinoCatalog
+metadata: {name: landing, namespace: platform, labels: {trino: trino}}
+spec:
+  connector:
+    generic:
+      connectorName: hive
+      properties:
+        hive.metastore: {value: file}
+        hive.metastore.catalog.dir: {value: "s3://metastore/landing"}
+        hive.non-managed-table-creates-enabled: {value: "true"}
+        hive.non-managed-table-writes-enabled: {value: "false"}
+        hive.timestamp-precision: {value: MICROSECONDS}
+        fs.native-s3.enabled: {value: "true"}
+        s3.endpoint: {value: "http://s3:9000"}
+        s3.region: {value: "local-01"}
+        s3.path-style-access: {value: "true"}
+        s3.aws-access-key: {value: trino}
+        s3.aws-secret-key: {valueFromSecret: {name: platform-env, key: S3_TRINO_SECRET}}
+---
+# The products on Postgres, read-only: people read them here, under the same policy as the
+# lake. Trino's role in Postgres can read the gold schemas and nothing else.
+apiVersion: trino.stackable.tech/v1alpha2
+kind: TrinoCatalog
+metadata: {name: warehouse, namespace: platform, labels: {trino: trino}}
+spec:
+  connector:
+    generic:
+      connectorName: postgresql
+      properties:
+        connection-url: {value: "jdbc:postgresql://postgres:5432/warehouse"}
+        connection-user: {value: trino_reader}
+        connection-password: {valueFromSecret: {name: platform-env, key: WAREHOUSE_TRINO_PASSWORD}}
+---
 apiVersion: trino.stackable.tech/v1alpha1
 kind: TrinoCluster
 metadata: {name: trino, namespace: platform}

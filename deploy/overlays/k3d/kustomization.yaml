@@ -1,0 +1,5 @@
+# The local k3d cluster that scripts/stackable.py makes: the same manifests as on kind.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../stackable

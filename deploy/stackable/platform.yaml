@@ -14,9 +14,17 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: postgres:17
+          image: opensource-stackable-openmetadata/postgres:local
+          imagePullPolicy: Never
+          args: ["-c", "max_connections=200", "-c", "shared_preload_libraries=pg_parquet"]
           env:
             - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: POSTGRES_PASSWORD}}}
+            # The key the warehouse reads the landing zone with, for the products on Postgres.
+            - {name: AWS_ACCESS_KEY_ID, value: warehouse}
+            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: S3_WAREHOUSE_SECRET}}}
+            - {name: AWS_ENDPOINT_URL, value: "http://s3:9000"}
+            - {name: AWS_REGION, value: "local-01"}
+            - {name: AWS_ALLOW_HTTP, value: "true"}
           ports: [{containerPort: 5432}]
           readinessProbe: {exec: {command: [pg_isready, -U, postgres]}, periodSeconds: 3}
           resources: {requests: {memory: 128Mi}, limits: {memory: 512Mi}}
@@ -43,10 +51,15 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: init
-          image: postgres:17
+          image: opensource-stackable-openmetadata/postgres:local
+          imagePullPolicy: Never
           command: [sh, /init.sh]
           env:
-            - {name: DATABASES, value: lakekeeper keycloak openfga airflow openmetadata superset}
+            - {name: DATABASES, value: lakekeeper keycloak openfga airflow openmetadata superset warehouse}
+            - {name: LANDING_BUCKET, value: "landing"}
+            - {name: WAREHOUSE_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: WAREHOUSE_DB_PASSWORD}}}
+            - {name: WAREHOUSE_TRINO_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: WAREHOUSE_TRINO_PASSWORD}}}
+            - {name: WAREHOUSE_CATALOG_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: WAREHOUSE_CATALOG_PASSWORD}}}
             - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_DB_PASSWORD}}}
             - {name: OPENMETADATA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENMETADATA_DB_PASSWORD}}}
             - {name: AIRFLOW_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: AIRFLOW_DB_PASSWORD}}}
@@ -54,8 +67,12 @@ spec:
             - {name: LAKEKEEPER_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: LAKEKEEPER_DB_PASSWORD}}}
             - {name: KEYCLOAK_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: KEYCLOAK_DB_PASSWORD}}}
             - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENFGA_DB_PASSWORD}}}
-          volumeMounts: [{name: script, mountPath: /init.sh, readOnly: true}]
-      volumes: [{name: script, hostPath: {path: /repo/platform/postgres/init.sh, type: File}}]
+          volumeMounts:
+            - {name: script, mountPath: /init.sh, readOnly: true}
+            - {name: warehouse, mountPath: /warehouse.sql, readOnly: true}
+      volumes:
+        - {name: script, hostPath: {path: /repo/platform/postgres/init.sh, type: File}}
+        - {name: warehouse, hostPath: {path: /repo/platform/postgres/warehouse.sql, type: File}}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -109,6 +126,8 @@ spec:
             - {name: S3_LAKEKEEPER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LAKEKEEPER_SECRET}}}
             - {name: S3_INGESTION_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_INGESTION_SECRET}}}
             - {name: S3_LANDING_READER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LANDING_READER_SECRET}}}
+            - {name: S3_WAREHOUSE_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_WAREHOUSE_SECRET}}}
+            - {name: S3_TRINO_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_TRINO_SECRET}}}
           volumeMounts: [{name: script, mountPath: /init.sh, readOnly: true}]
       volumes: [{name: script, hostPath: {path: /repo/platform/s3/init.sh, type: File}}]
 ---

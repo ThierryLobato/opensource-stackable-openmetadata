@@ -15,6 +15,9 @@ and recreate the cluster; both throw the data away.
   a database `warehouse`, under a role of its own domain; people read it through the Trino
   catalog `warehouse`, under the same policy as the lake. `sales/supplies` is the example.
 - Architecture decision records in `docs/adr`.
+- A k3d overlay next to kind (`deploy/overlays/k3d`, `uv run poe k3d`).
+- The sales overview app and the Superset dashboard show the supplies product, read from
+  the warehouse through Trino.
 
 ### Changed
 
@@ -31,8 +34,9 @@ and recreate the cluster; both throw the data away.
 
 ### Known gaps
 
-- The Kubernetes manifests do not have the warehouse and the two Trino catalogs yet: on the
-  cluster the products on Trino and Postgres do not run.
+- The Kubernetes manifests have the warehouse and the two Trino catalogs, but they have not
+  run on a cluster yet: the products on Trino and Postgres are proven on compose only.
+- `uv run poe k3d` makes a k3d cluster; the platform has not run on it yet.
 
 ### Fixed
 

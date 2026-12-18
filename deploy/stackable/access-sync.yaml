@@ -54,6 +54,9 @@ spec:
                 - {name: LANDING_BUCKET, value: "landing"}
                 - {name: S3_INGESTION_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_INGESTION_SECRET}}}
                 - {name: S3_LANDING_READER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LANDING_READER_SECRET}}}
+                - {name: WAREHOUSE_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: WAREHOUSE_DB_PASSWORD}}}
+                - {name: WAREHOUSE_ROLE_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: WAREHOUSE_ROLE_KEY}}}
+                - {name: WAREHOUSE_CATALOG_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: WAREHOUSE_CATALOG_PASSWORD}}}
                 - {name: AIRFLOW__CORE__AUTH_MANAGER, value: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager}
                 - {name: AIRFLOW__CORE__LOAD_EXAMPLES, value: "false"}
                 - {name: METADATA_DATABASE_USERNAME, valueFrom: {secretKeyRef: {name: airflow-db, key: username}}}

@@ -1,10 +1,11 @@
-"""Bring the platform up on a local kind cluster, next to the Stackable operators.
+"""Bring the platform up on a local cluster, next to the Stackable operators.
 
-    uv run poe stackable
+    uv run poe stackable    on kind
+    uv run poe k3d          on k3d
 
-Needs Docker, kind, kubectl and stackablectl. Makes the cluster, installs the operators,
-builds the two images and applies the manifests, each only where it is missing or changed,
-then waits until everything runs. Safe to repeat.
+Needs Docker, kubectl, stackablectl and kind or k3d. Makes the cluster, installs the
+operators, builds the images and applies the manifests, each only where it is missing or
+changed, then waits until everything runs. Safe to repeat.
 Secrets go from .env into Kubernetes Secrets; they are never written into a manifest.
 """
 
@@ -16,12 +17,16 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OVERLAY = ROOT / "deploy" / "overlays" / "kind"
+OVERLAYS = ROOT / "deploy" / "overlays"
 NAMESPACE = "platform"
 CLUSTER = "platform"
 STACKABLE = "26.11.0"
 OPERATORS = ("commons", "secret", "listener", "opa", "trino", "airflow", "superset")
 IMAGES = {
+    "opensource-stackable-openmetadata/postgres:local": (
+        "platform/postgres",
+        "platform/postgres/Dockerfile",
+    ),
     "opensource-stackable-openmetadata/airflow-stackable:local": (
         "platform/airflow",
         "platform/airflow/Dockerfile.stackable",
@@ -92,10 +97,26 @@ def run(*command: str) -> str:
     return result.stdout
 
 
-def cluster_with_operators() -> None:
-    if CLUSTER not in run("kind", "get", "clusters").split():
-        print("creating the kind cluster")
-        run("kind", "create", "cluster", "--config", str(OVERLAY / "cluster.yaml"))
+def create_cluster(tool: str) -> None:
+    config = str(OVERLAYS / tool / "cluster.yaml")
+    if tool == "kind":
+        if CLUSTER not in run("kind", "get", "clusters").split():
+            print("creating the kind cluster")
+            run("kind", "create", "cluster", "--config", config)
+        return
+    if CLUSTER not in [
+        found["name"] for found in json.loads(run("k3d", "cluster", "list", "-o", "json"))
+    ]:
+        print("creating the k3d cluster")
+        # A path in the configuration file would have to be absolute, so the mount is here.
+        mount = f"{ROOT}:/repo:ro@server:0"
+        run("k3d", "cluster", "create", "--config", config, "--volume", mount)
+
+
+def cluster_with_operators(tool: str) -> None:
+    create_cluster(tool)
+    # Both tools name their context after themselves; the other one's may be the current.
+    run("kubectl", "config", "use-context", f"{tool}-{CLUSTER}")
     # A cluster that was paused needs a moment before it answers again.
     deadline = time.monotonic() + 180
     while subprocess.run(
@@ -113,11 +134,15 @@ def cluster_with_operators() -> None:
         run("stackablectl", "operator", "install", *missing)
 
 
-def images() -> None:
+def images(tool: str) -> None:
     for tag, (context, dockerfile) in IMAGES.items():
         print(f"building and loading {tag}")
         run("docker", "build", "-q", "-f", dockerfile, "-t", tag, context)
-        run("kind", "load", "docker-image", tag, "--name", CLUSTER)
+        if tool == "kind":
+            run("kind", "load", "docker-image", tag, "--name", CLUSTER)
+        else:
+            # Straight into the node; the default route keeps a second copy on the way.
+            run("k3d", "image", "import", tag, "--cluster", CLUSTER, "--mode", "direct")
 
 
 def lagging() -> list[str]:
@@ -145,14 +170,17 @@ def wait_until_running() -> None:
 
 
 def main() -> None:
+    tool = sys.argv[1] if len(sys.argv) > 1 else "kind"
+    if tool not in ("kind", "k3d"):
+        sys.exit("usage: stackable.py [kind|k3d]")
     if not (ROOT / ".env").exists():
         run(sys.executable, str(ROOT / "scripts" / "init_env.py"))
     env = env_file()
     differing = [name for name, value in SETTINGS.items() if env[name] != value]
     if differing:
         sys.exit(f"the manifests in deploy/stackable fix {', '.join(differing)}; .env differs")
-    cluster_with_operators()
-    images()
+    cluster_with_operators(tool)
+    images(tool)
     subprocess.run(["kubectl", "create", "namespace", NAMESPACE], capture_output=True, check=False)
     apply_secret("platform-env", env)
     apply_secret(
@@ -191,7 +219,7 @@ def main() -> None:
         "superset-sync",
         "--ignore-not-found",
     )
-    built = kubectl("kustomize", "--load-restrictor", "LoadRestrictionsNone", str(OVERLAY))
+    built = kubectl("kustomize", "--load-restrictor", "LoadRestrictionsNone", str(OVERLAYS / tool))
     print(kubectl("apply", "-f", "-", stdin=built).strip())
     wait_until_running()
 

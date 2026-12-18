@@ -1,0 +1,33 @@
+# One node, k3s in a Docker container. scripts/stackable.py adds the one thing that cannot
+# be written here: the repository, mounted read-only into the node at /repo, so the cluster
+# uses the same files as the compose stack. The ports are where the host reaches the
+# services, the same as on kind, so the compose stack and a kind cluster must be stopped.
+# They listen on this machine only: Keycloak speaks plain HTTP and nothing here is meant
+# for the network.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata: {name: platform}
+servers: 1
+image: rancher/k3s:v1.35.5-k3s1
+ports:
+  - {port: "127.0.0.1:8080:30880", nodeFilters: ["server:0:direct"]}
+  - {port: "127.0.0.1:8585:30885", nodeFilters: ["server:0:direct"]}
+  - {port: "127.0.0.1:8501:30851", nodeFilters: ["server:0:direct"]}
+  - {port: "127.0.0.1:9443:30843", nodeFilters: ["server:0:direct"]}
+  - {port: "127.0.0.1:9082:30882", nodeFilters: ["server:0:direct"]}
+  - {port: "127.0.0.1:8088:30888", nodeFilters: ["server:0:direct"]}
+options:
+  k3d:
+    # The services are reached on node ports; nothing needs k3d's proxy in front.
+    disableLoadbalancer: true
+  k3s:
+    extraArgs:
+      # What k3s brings for traffic from outside; the platform does not use either.
+      - {arg: --disable=traefik, nodeFilters: ["server:*"]}
+      - {arg: --disable=servicelb, nodeFilters: ["server:*"]}
+      # The node shares Docker's disk with everything else on this machine. Left alone, the
+      # kubelet reads a full disk as its own: it removes the images that were loaded by hand
+      # and puts pods off the node. kind switches both off for the same reason.
+      - {arg: "--kubelet-arg=image-gc-high-threshold=100", nodeFilters: ["server:*"]}
+      - arg: "--kubelet-arg=eviction-hard=imagefs.available<0%,nodefs.available<0%,nodefs.inodesFree<0%"
+        nodeFilters: ["server:*"]

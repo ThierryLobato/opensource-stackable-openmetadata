@@ -22,8 +22,11 @@ OpenMetadata up to date. Unpause it once in Airflow. For each product it sets:
 - descriptions, test results and lineage from the dbt artifacts, across engines and products;
 - a team as owner, the domain and a data product with the gold tables as output ports;
 - the data contract, imported from `contract.odcs.yaml`;
-- a tag `Engine.<engine>` on every table, because all engines write to the same lake and
-  OpenMetadata reads it through Trino only;
+- a tag `Engine.<engine>` on every table and on the product's pipeline. The tag is the
+  engine's page in the catalog: it says what the engine is good at and where it stops, and
+  lists everything that engine builds. The service a table is under says where it is
+  stored, not what built it: OpenMetadata reads the lake through Trino, having no
+  connector for Iceberg, so the service `lake` carries the type Trino;
 - the product's DAG as a pipeline under the service `airflow`, with its four tasks, a link
   to Airflow, and its name on every lineage edge into the product's tables;
 - the landing zone folders the DAG fills, as the start of the lineage into bronze;

@@ -36,7 +36,7 @@ class ScaffoldRequest:
     base_url: str
     resources: list[str]
     key: str
-    engine: Engine = Engine.DUCKDB
+    engine: Engine
     params: dict[str, str] = field(default_factory=dict)
     # Resources whose identifying column is not `key`.
     keys: dict[str, str] = field(default_factory=dict)

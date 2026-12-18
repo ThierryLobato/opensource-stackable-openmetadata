@@ -1,6 +1,7 @@
 # 0010 A decision tree advises the engine, the team decides
 
-Status: Accepted (2026-12-18)
+Status: Accepted (2026-12-18); the order of questions is superseded by
+[0012](0012-engines-are-chosen-on-their-strengths.md)
 
 ## Context
 

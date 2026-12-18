@@ -15,12 +15,16 @@ and recreate the cluster; both throw the data away.
   a database `warehouse`, under a role of its own domain; people read it through the Trino
   catalog `warehouse`, under the same policy as the lake. `sales/supplies` is the example.
 - Architecture decision records in `docs/adr`.
-- A decision tree for the engine. `vend engine` asks at most four questions and says which
-  engine follows, what it is good at and why the others did not come out; `vend engine
-  --compare` shows the four side by side. `vend new` without `--engine` asks the same
-  questions and records the answers in `product.yml` as `engine_choice`; `vend validate`
-  notes it when a product's engine differs from where its answers lead. The README's tree
-  and engine table are generated from the same data.
+- Advice on the engine, from what each engine is good at. Every engine has two strengths,
+  each a statement about the product; `vend engine` asks them and advises the engine with
+  the most that hold, showing the count for all four. `vend engine --compare` shows the
+  four side by side. `vend new` without `--engine` asks the same and records the answers
+  in `product.yml` as `engine_choice`; `vend validate` notes it when a product's engine
+  differs from what its answers call for. The README's diagram and engine table are
+  generated from the same data.
+- In OpenMetadata every engine has a page: the tag `Engine.<name>` says what the engine is
+  good at and where it stops, and is on the pipeline of a product as well as on its tables.
+  The services `lake` and `warehouse` say which engines build into them.
 - A k3d overlay next to kind (`deploy/overlays/k3d`, `uv run poe k3d`).
 - The sales overview app and the Superset dashboard show the supplies product, read from
   the warehouse through Trino.
@@ -29,8 +33,9 @@ and recreate the cluster; both throw the data away.
 
 - The README is the start only: the catalog, access, architecture, Kubernetes, the
   semantic model and development each have a page under `docs/`.
-- `vend new` without `--engine` no longer picks DuckDB silently: it asks, or without a
-  terminal wants `--engine` or `--answer`.
+- No engine is the default. `engine` is required in `product.yml`, and `vend new` without
+  `--engine` asks, or without a terminal wants `--engine` or answers that lead to one
+  engine. Where two engines fit equally there is no advice and the team chooses.
 - Every engine builds bronze itself; it was DuckDB's work for every product. Spark reads the
   landing zone over s3a, Trino through a catalog `landing`, Postgres with pg_parquet. The
   bronze of `sales/menu` and `sales/stores` moved to their own engine.

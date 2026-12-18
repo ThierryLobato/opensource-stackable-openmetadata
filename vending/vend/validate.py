@@ -261,13 +261,11 @@ def engine_warnings(directory: Path) -> list[str]:
     answers = product.spec.engine_choice
     if answers is None:
         return []
-    advised = engine_tree.advise(answers).engine
-    if advised is product.spec.engine:
+    advised = engine_tree.advise(answers).engines
+    if not advised or product.spec.engine in advised:
         return []
-    return [
-        f"engine is {product.spec.engine.value}; the answers in engine_choice lead to "
-        f"{advised.value}"
-    ]
+    names = " or ".join(engine.value for engine in advised)
+    return [f"engine is {product.spec.engine.value}; the answers in engine_choice call for {names}"]
 
 
 def _engine_choice_issues(product: Product) -> list[str]:

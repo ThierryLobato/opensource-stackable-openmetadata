@@ -4,7 +4,8 @@ contract: contract.odcs.yaml
 engine: postgres
 engine_choice:
   other_domain: false
-  postgres: true
+  in_postgres: true
+  postgres_tools: true
 schedule: "0 6 * * *"
 source:
   type: rest_api

@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -78,8 +77,10 @@ def test_invalid_directory_name_reported(repo: Path, product_dir: Path) -> None:
 
 @pytest.mark.parametrize("engine", list(Engine))
 def test_scaffold_of_every_engine_is_valid(tmp_path: Path, engine: Engine) -> None:
-    request = scaffold.ScaffoldRequest("sales", "stores", "https://example.test", ["stores"], "id")
-    scaffold.create(replace(request, engine=engine), tmp_path)
+    request = scaffold.ScaffoldRequest(
+        "sales", "stores", "https://example.test", ["stores"], "id", engine
+    )
+    scaffold.create(request, tmp_path)
     product_dir = tmp_path / "products" / "sales" / "stores"
     assert issues(tmp_path, product_dir) == []
 

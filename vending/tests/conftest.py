@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from vend import scaffold
+from vend.product import Engine
 
 
 @pytest.fixture
@@ -13,6 +14,7 @@ def request_orders() -> scaffold.ScaffoldRequest:
         base_url="https://example.test/api",
         resources=["orders"],
         key="id",
+        engine=Engine.DUCKDB,
     )
 
 

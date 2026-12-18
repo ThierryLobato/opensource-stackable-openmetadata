@@ -4,14 +4,19 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from vend.product import Engine, ProductSpec, load_product, product_directories
+from vend.product import ProductSpec, load_product, product_directories
 
 SOURCE = {"type": "rest_api", "base_url": "https://example.test", "resources": ["orders"]}
+SPEC = {"apiVersion": "v1", "engine": "duckdb", "source": SOURCE}
+
+
+def test_no_engine_is_the_default() -> None:
+    with pytest.raises(ValidationError, match="engine"):
+        ProductSpec.model_validate({"apiVersion": "v1", "source": SOURCE})
 
 
 def test_defaults() -> None:
-    spec = ProductSpec.model_validate({"apiVersion": "v1", "source": SOURCE})
-    assert spec.engine is Engine.DUCKDB
+    spec = ProductSpec.model_validate(SPEC)
     assert spec.schedule is None
     assert spec.contract == "contract.odcs.yaml"
 
@@ -21,7 +26,7 @@ def test_defaults() -> None:
     ["0 6 * * *", "@daily", "*/15 8-18 * * mon-fri", "0 0 1,15 jan-jun 0", "5 4 * * 7"],
 )
 def test_schedule_accepted(schedule: str) -> None:
-    spec = ProductSpec.model_validate({"apiVersion": "v1", "source": SOURCE, "schedule": schedule})
+    spec = ProductSpec.model_validate({**SPEC, "schedule": schedule})
     assert spec.schedule == schedule
 
 
@@ -56,7 +61,7 @@ def test_schedule_accepted(schedule: str) -> None:
 )
 def test_invalid_spec_rejected(override: dict) -> None:
     with pytest.raises(ValidationError):
-        ProductSpec.model_validate({"apiVersion": "v1", "source": SOURCE, **override})
+        ProductSpec.model_validate({**SPEC, **override})
 
 
 def test_load_product_derives_identity_from_path(product_dir: Path) -> None:
@@ -79,6 +84,6 @@ def test_committed_json_schema_is_current() -> None:
 
 def test_product_file_states_its_format_version() -> None:
     with pytest.raises(ValidationError):
-        ProductSpec.model_validate({"source": SOURCE})
+        ProductSpec.model_validate({"engine": "duckdb", "source": SOURCE})
     with pytest.raises(ValidationError):
-        ProductSpec.model_validate({"apiVersion": "v2", "source": SOURCE})
+        ProductSpec.model_validate({"apiVersion": "v2", "engine": "duckdb", "source": SOURCE})

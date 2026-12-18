@@ -35,7 +35,11 @@ _YES_NO = {"yes": True, "no": False}
 
 
 def _advice(answer: list[str] | None) -> engine_tree.Advice:
-    """Walk the engine tree with the answers given, asking for the ones that are missing."""
+    """Weigh the engines with the answers given, asking for the ones that are missing.
+
+    Without a terminal a question that got no answer counts as a no, as long as at least
+    one answer was given.
+    """
     answers: dict[str, bool] = {}
     for item in answer or []:
         key, _, value = item.partition("=")
@@ -47,16 +51,32 @@ def _advice(answer: list[str] | None) -> engine_tree.Advice:
             )
             raise typer.Exit(1)
         answers[key] = _YES_NO[value]
-    while question := engine_tree.next_question(answers):
-        if not sys.stdin.isatty():
-            typer.echo(
-                f"error: no answer to '{question.key}' ({question.text}); "
-                f"give --answer {question.key}=yes or --answer {question.key}=no",
-                err=True,
-            )
-            raise typer.Exit(1)
-        answers[question.key] = typer.confirm(question.text, default=False)
+    if sys.stdin.isatty():
+        while question := engine_tree.next_question(answers):
+            answers[question.key] = typer.confirm(question.question, default=False)
+    elif not answers:
+        typer.echo(
+            "error: nothing to go on; give --engine, or answers such as "
+            f"--answer {engine_tree.KEYS[1]}=yes. Questions: {', '.join(engine_tree.KEYS)}",
+            err=True,
+        )
+        raise typer.Exit(1)
     return engine_tree.advise(answers)
+
+
+def _chosen(advice: engine_tree.Advice) -> Engine:
+    """The engine the advice names, or the team's pick where it names none or several."""
+    if len(advice.engines) == 1:
+        return advice.engines[0]
+    names = [e.value for e in (advice.engines or tuple(Engine))]
+    if not sys.stdin.isatty():
+        typer.echo(f"error: choose one with --engine: {', '.join(names)}", err=True)
+        raise typer.Exit(1)
+    picked = typer.prompt(f"Which engine ({', '.join(names)})")
+    if picked not in names:
+        typer.echo(f"error: '{picked}' is not one of {', '.join(names)}", err=True)
+        raise typer.Exit(1)
+    return Engine(picked)
 
 
 @app.command()
@@ -76,7 +96,7 @@ def new(
         Engine | None,
         typer.Option(
             help="Engine dbt builds bronze, silver and gold on. Left out, the questions of "
-            "`vend engine` decide."
+            "`vend engine` advise one."
         ),
     ] = None,
     answer: Answers = None,
@@ -103,14 +123,12 @@ def new(
         )
         raise typer.Exit(1)
     choice: dict[str, bool] = {}
-    if engine is None:
+    if engine is None or answer:
         advice = _advice(answer)
-        engine, choice = advice.engine, advice.answers
+        choice = advice.answers
         typer.echo(engine_tree.explain(advice))
         typer.echo("")
-    elif answer:
-        typer.echo("error: give --engine or --answer, not both", err=True)
-        raise typer.Exit(1)
+        engine = engine or _chosen(advice)
     request = scaffold.ScaffoldRequest(
         domain,
         product,
@@ -142,7 +160,7 @@ def engine(
         bool, typer.Option("--markdown", help="Print the tree as the README has it.")
     ] = False,
 ) -> None:
-    """Advise an engine for a product: a few questions, and why the answer follows."""
+    """Advise an engine for a product: what it needs, set against what each engine is good at."""
     if markdown:
         typer.echo(engine_tree.markdown())
     elif compare:

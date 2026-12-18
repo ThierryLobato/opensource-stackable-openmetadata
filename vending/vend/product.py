@@ -133,8 +133,7 @@ class ProductSpec(BaseModel):
         description="Path of the ODCS data contract, relative to this file.",
     )
     engine: Engine = Field(
-        default=Engine.DUCKDB,
-        description="Engine dbt builds bronze, silver and gold on.",
+        description="Engine dbt builds bronze, silver and gold on. None is the default.",
     )
     engine_choice: dict[str, bool] | None = Field(
         default=None,

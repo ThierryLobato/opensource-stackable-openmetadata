@@ -1,8 +1,12 @@
-"""Which engine fits a product: the questions, and what each engine is good and bad at.
+"""Which engine fits a product: what each engine is good at, asked as questions.
 
 The one place this is written down. The command line asks these questions, `vend validate`
-compares a product's recorded answers with its engine, and the README is generated from it.
-The tree advises; the team that owns the product decides.
+compares a product's recorded answers with its engine, the catalog shows every engine with
+the same text, and the README is generated from it.
+
+The four engines are equals: none is the fallback. Every engine has strengths, each strength
+is a statement about a product, and the engine with the most statements that hold is the
+advice. The tree advises; the team that owns the product decides.
 """
 
 from dataclasses import dataclass
@@ -11,76 +15,57 @@ from vend.product import Engine
 
 
 @dataclass(frozen=True)
-class Question:
+class Strength:
     key: str
-    text: str
-    # Where a yes leads, and why; `otherwise` says what a no means for that engine.
-    engine: Engine
-    because: str
-    otherwise: str
+    # A statement about the product, as a question with yes or no for an answer.
+    question: str
+    # What the engine brings when the answer is yes.
+    gain: str
 
 
 @dataclass(frozen=True)
 class Profile:
     title: str
-    summary: str
-    strengths: tuple[str, ...]
+    strengths: tuple[Strength, ...]
     limits: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class Advice:
-    engine: Engine
-    because: str
-    # The questions that were needed, in order, with their answers.
-    path: tuple[tuple[Question, bool], ...]
+    # The engines with the most strengths that hold: one, several on a tie, none when no
+    # statement holds.
+    engines: tuple[Engine, ...]
+    # Per engine, the strengths the answers call for.
+    matched: dict[Engine, tuple[Strength, ...]]
+    # The rule decided, not the count.
+    by_rule: bool
+    answers: dict[str, bool]
 
-    @property
-    def answers(self) -> dict[str, bool]:
-        return {question.key: answer for question, answer in self.path}
 
-
-# In order: the first yes decides. The first is a rule of the platform, the others preferences.
-QUESTIONS = (
-    Question(
-        "other_domain",
-        "Does the product read gold tables of another domain?",
-        Engine.TRINO,
-        "only Trino reads another domain's data through the policy engine, masked and filtered",
-        "it reads no other domain, so nothing has to be masked on the way in",
-    ),
-    Question(
-        "postgres",
-        "Must the tables be in Postgres, or do the team's tools speak Postgres?",
-        Engine.POSTGRES,
-        "the tables are then where the team and its tools already work",
-        "nothing asks for the tables to be in Postgres",
-    ),
-    Question(
-        "spark",
-        "Is there Spark logic to reuse, or does the product need Spark SQL?",
-        Engine.SPARK,
-        "existing Spark logic runs as it is",
-        "there is no Spark logic to reuse",
-    ),
-    Question(
-        "large",
-        "Is the data too large for one machine, or does it join many products?",
-        Engine.TRINO,
-        "Trino is built for large queries and joins over many products",
-        "the data fits on one machine",
-    ),
+# Not a strength to weigh but a rule of the platform: the other engines read another
+# domain's tables through the catalog, whole, so `vend validate` refuses them there.
+RULE = Strength(
+    "other_domain",
+    "Does the product read gold tables of another domain?",
+    "the only engine that reads another domain's data through the policy engine, "
+    "masked and filtered",
 )
-DEFAULT = Engine.DUCKDB
-DEFAULT_BECAUSE = "no question asked for more than the fastest and simplest engine"
+RULE_ENGINE = Engine.TRINO
 
 PROFILES = {
     Engine.DUCKDB: Profile(
         "DuckDB",
-        "fastest start, no cluster",
         (
-            "Fastest start: runs inside the task, no cluster to wait for.",
-            "Writes Iceberg to the lake, so every other engine reads its tables.",
+            Strength(
+                "one_machine",
+                "Does the data of the product fit on one machine?",
+                "runs inside the task itself: no cluster to wait for or to share",
+            ),
+            Strength(
+                "runs_often",
+                "Does the product run often, so that seconds of start-up count?",
+                "the fastest start of the four",
+            ),
         ),
         (
             "The data has to fit on one machine.",
@@ -91,24 +76,36 @@ PROFILES = {
     ),
     Engine.TRINO: Profile(
         "Trino",
-        "large joins, masked reads across domains",
         (
-            "Large queries and joins over many products.",
-            "The engine consumers query with: what the product builds is what they run.",
-            "The only engine that reads another domain's gold masked and filtered.",
+            Strength(
+                "large_joins",
+                "Does the product join large tables or many products?",
+                "built for large queries and joins over many tables",
+            ),
+            Strength(
+                "consumers_sql",
+                "Should consumers be able to run the product's SQL as it is?",
+                "the engine consumers query with: what the product builds is what they run",
+            ),
         ),
         (
-            "No Python models.",
             "Shares the one Trino node with the contract tests.",
             "A new source field arrives in bronze only after `sources.yml` names it.",
         ),
     ),
     Engine.SPARK: Profile(
         "Spark",
-        "Spark SQL, existing Spark logic",
         (
-            "Spark SQL, and Spark logic a team already has runs as it is.",
-            "Writes Iceberg to the lake, so every other engine reads its tables.",
+            Strength(
+                "spark_logic",
+                "Is there Spark logic the product should reuse?",
+                "Spark logic a team already has runs as it is",
+            ),
+            Strength(
+                "spark_sql",
+                "Does the product need Spark SQL, or does the team work in Spark?",
+                "Spark SQL with its functions, for a team that knows them",
+            ),
         ),
         (
             "Runs as a local session inside the Airflow worker: slow to start and no cluster "
@@ -117,11 +114,17 @@ PROFILES = {
     ),
     Engine.POSTGRES: Profile(
         "Postgres",
-        "known by every team, tools connect directly",
         (
-            "Known by most teams, and their tools speak it.",
-            "A role of its own per domain: the database itself keeps domains apart.",
-            "Loading takes the domain from the role that logged in, not from an argument.",
+            Strength(
+                "in_postgres",
+                "Must the tables of the product be in a Postgres database?",
+                "the tables are in Postgres itself, under a role of the product's own domain",
+            ),
+            Strength(
+                "postgres_tools",
+                "Do the team or its tools work in Postgres?",
+                "known by most teams, and their tools connect to it directly",
+            ),
         ),
         (
             "Not in the lake: the tables are in the database `warehouse`.",
@@ -131,63 +134,69 @@ PROFILES = {
     ),
 }
 
+QUESTIONS = (RULE, *(strength for profile in PROFILES.values() for strength in profile.strengths))
 KEYS = tuple(question.key for question in QUESTIONS)
 
 
 def advise(answers: dict[str, bool]) -> Advice:
-    """Walk the tree. A question that has no answer counts as a no."""
-    path: list[tuple[Question, bool]] = []
-    for question in QUESTIONS:
-        answer = answers.get(question.key, False)
-        path.append((question, answer))
-        if answer:
-            return Advice(question.engine, question.because, tuple(path))
-    return Advice(DEFAULT, DEFAULT_BECAUSE, tuple(path))
+    """The engines whose strengths the answers call for most. No answer counts as a no."""
+    matched = {
+        engine: tuple(s for s in profile.strengths if answers.get(s.key, False))
+        for engine, profile in PROFILES.items()
+    }
+    known = {key: answer for key, answer in answers.items() if key in KEYS}
+    if answers.get(RULE.key, False):
+        return Advice((RULE_ENGINE,), matched, True, known)
+    most = max(len(strengths) for strengths in matched.values())
+    engines = tuple(e for e, strengths in matched.items() if most and len(strengths) == most)
+    return Advice(engines, matched, False, known)
 
 
-def next_question(answers: dict[str, bool]) -> Question | None:
-    """The first question the advice still depends on, or none when it is settled."""
-    for question in QUESTIONS:
-        if question.key not in answers:
-            return question
-        if answers[question.key]:
-            return None
-    return None
+def next_question(answers: dict[str, bool]) -> Strength | None:
+    """The first question without an answer, or none when the advice is settled."""
+    if answers.get(RULE.key, False):
+        return None
+    return next((question for question in QUESTIONS if question.key not in answers), None)
 
 
-def not_chosen(advice: Advice) -> dict[Engine, str]:
-    """For every other engine, why these answers did not lead to it."""
-    said = advice.answers
-    reasons: dict[Engine, str] = {}
-    for engine in Engine:
-        if engine is advice.engine:
-            continue
-        mine = [q for q in QUESTIONS if q.engine is engine]
-        answered = [question.otherwise for question in mine if question.key in said]
-        if not mine:
-            reasons[engine] = "the choice when no question asks for another engine"
-        elif answered:
-            reasons[engine] = "; ".join(answered)
-        else:
-            reasons[engine] = "not asked: an earlier answer decided"
-    return reasons
+def _sentence(text: str) -> str:
+    return f"{text[0].upper()}{text[1:]}."
+
+
+def gains(engine: Engine) -> list[str]:
+    """What an engine brings, the rule that names it included."""
+    found = [strength.gain for strength in PROFILES[engine].strengths]
+    return [*found, RULE.gain] if engine is RULE_ENGINE else found
+
+
+def describe(engine: Engine) -> str:
+    """What an engine is good at and where it stops, as the catalog shows it."""
+    good = "\n".join(f"- {_sentence(gain)}" for gain in gains(engine))
+    limits = "\n".join(f"- {limit}" for limit in PROFILES[engine].limits)
+    return f"**Good at**\n\n{good}\n\n**Limits on this platform**\n\n{limits}"
 
 
 def explain(advice: Advice) -> str:
     """The advice as text for the command line."""
-    profile = PROFILES[advice.engine]
-    lines = [f"advice: {profile.title} ({advice.because})", "", "how the answers led there:"]
-    lines += [
-        f"  {'yes' if answer else 'no ':3}  {question.text}" for question, answer in advice.path
-    ]
-    lines += ["", f"what {profile.title} is good at:"]
-    lines += [f"  + {strength}" for strength in profile.strengths]
-    lines += ["its limits here:"]
-    lines += [f"  - {limit}" for limit in profile.limits]
-    lines += ["", "why not another engine:"]
-    lines += [f"  {PROFILES[e].title}: {why}" for e, why in not_chosen(advice).items()]
-    option = f"--engine {advice.engine.value}"
-    lines += ["", f"the choice stays yours: any engine can be given with --engine ({option})"]
+    titles = [PROFILES[engine].title for engine in advice.engines]
+    if advice.by_rule:
+        lines = [f"advice: {titles[0]}, by rule: {RULE.gain}"]
+    elif len(titles) == 1:
+        lines = [f"advice: {titles[0]}"]
+    elif titles:
+        lines = [f"no single advice: {' and '.join(titles)} fit equally; the team chooses"]
+    else:
+        lines = ["no advice: none of the statements holds for this product; the team chooses"]
+    lines += ["", "what the answers call for, per engine:"]
+    for engine, profile in PROFILES.items():
+        mark = "*" if engine in advice.engines else " "
+        count = f"{len(advice.matched[engine])} of {len(profile.strengths)}"
+        lines.append(f" {mark} {profile.title}: {count}")
+        lines += [f"       + {strength.gain}" for strength in advice.matched[engine]]
+    for engine in advice.engines:
+        lines += ["", f"the limits of {PROFILES[engine].title} here:"]
+        lines += [f"  - {limit}" for limit in PROFILES[engine].limits]
+    lines += ["", "the choice stays with the team: --engine takes any of the four"]
     return "\n".join(lines)
 
 
@@ -196,13 +205,13 @@ def compare() -> str:
     lines: list[str] = []
     for engine, profile in PROFILES.items():
         lines += [f"{profile.title} (engine: {engine.value})"]
-        lines += [f"  + {strength}" for strength in profile.strengths]
+        lines += [f"  + {gain}" for gain in gains(engine)]
         lines += [f"  - {limit}" for limit in profile.limits]
         lines += [""]
     return "\n".join(lines).rstrip()
 
 
-def _wrapped(text: str, width: int = 28) -> str:
+def _wrapped(text: str, width: int = 30) -> str:
     lines, line = [], ""
     for word in text.split():
         if line and len(line) + len(word) + 1 > width:
@@ -214,43 +223,28 @@ def _wrapped(text: str, width: int = 28) -> str:
 
 
 def mermaid() -> str:
-    lines = ["flowchart TD"]
-    for number, question in enumerate(QUESTIONS, start=1):
-        profile = PROFILES[question.engine]
-        leaf = f"{profile.title}<br/>{_wrapped(question.because)}"
-        lines.append(f'    q{number}{{"{_wrapped(question.text)}"}} -- yes --> e{number}["{leaf}"]')
-        last = number == len(QUESTIONS)
-        target = "e0" if last else f"q{number + 1}"
-        lines.append(f"    q{number} -- no --> {target}")
-    default = PROFILES[DEFAULT]
-    lines.append(f'    e0["{default.title}<br/>{_wrapped(default.summary)}"]')
+    lines = [
+        "flowchart LR",
+        f'    rule{{"{_wrapped(RULE.question)}"}}',
+        '    count["Which of these hold for the product?<br/>The engine with the most wins"]',
+        f"    rule -- yes, by rule --> {RULE_ENGINE.value}",
+        "    rule -- no --> count",
+    ]
+    for engine, profile in PROFILES.items():
+        for strength in profile.strengths:
+            lines.append(f'    count --> {strength.key}["{_wrapped(strength.question)}"]')
+            lines.append(f"    {strength.key} -- yes --> {engine.value}")
+    lines += [f'    {engine.value}(["{profile.title}"])' for engine, profile in PROFILES.items()]
     return "\n".join(lines)
 
 
 def markdown() -> str:
     """The section of the README that is generated from this file."""
-    rows = ["| Engine | Good at | Limits here |", "|---|---|---|"]
+    rows = ["| Engine | Choose it when | It then brings | Limits here |", "|---|---|---|---|"]
     for engine, profile in PROFILES.items():
-        good = " ".join(profile.strengths)
-        limits = " ".join(profile.limits)
-        rows.append(f"| `{engine.value}` | {good} | {limits} |")
-    questions = [
-        f"{number}. {question.text} Yes: **{PROFILES[question.engine].title}**, "
-        f"because {question.because}."
-        for number, question in enumerate(QUESTIONS, start=1)
-    ]
-    return "\n".join(
-        [
-            "```mermaid",
-            mermaid(),
-            "```",
-            "",
-            "The first question answered with yes decides:",
-            "",
-            *questions,
-            "",
-            f"No to all of them: **{PROFILES[DEFAULT].title}**, because {DEFAULT_BECAUSE}.",
-            "",
-            *rows,
-        ]
-    )
+        strengths = [*profile.strengths, *([RULE] if engine is RULE_ENGINE else [])]
+        when = "<br/>".join(strength.question for strength in strengths)
+        brings = "<br/>".join(_sentence(strength.gain) for strength in strengths)
+        limits = "<br/>".join(profile.limits)
+        rows.append(f"| `{engine.value}` | {when} | {brings} | {limits} |")
+    return "\n".join(["```mermaid", mermaid(), "```", "", *rows])

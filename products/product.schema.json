@@ -66,8 +66,7 @@
     },
     "engine": {
       "$ref": "#/$defs/Engine",
-      "default": "duckdb",
-      "description": "Engine dbt builds bronze, silver and gold on."
+      "description": "Engine dbt builds bronze, silver and gold on. None is the default."
     },
     "engine_choice": {
       "anyOf": [
@@ -104,6 +103,7 @@
   },
   "required": [
     "apiVersion",
+    "engine",
     "source"
   ],
   "title": "ProductSpec",

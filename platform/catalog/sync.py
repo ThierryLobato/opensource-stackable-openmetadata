@@ -20,7 +20,7 @@ import requests
 import yaml
 from metadata.workflow.metadata import MetadataWorkflow
 
-from vend import idp, naming, semantic, superset
+from vend import engine_tree, idp, naming, semantic, superset
 from vend.contract import CLASSIFICATIONS
 from vend.dependencies import foreign_refs
 from vend.product import Engine, Product, load_product, product_directories
@@ -280,7 +280,17 @@ def ensure_tags(api: Api, classification: str, description: str, tags: dict[str,
         {"name": classification, "description": description, "mutuallyExclusive": True},
     )
     for name, meaning in tags.items():
-        api.put("/tags", {"classification": classification, "name": name, "description": meaning})
+        tag = api.put(
+            "/tags", {"classification": classification, "name": name, "description": meaning}
+        )
+        # A PUT by a bot leaves a description that is already there; a patch replaces it.
+        if tag.get("description") != meaning:
+            api.call(
+                "PATCH",
+                f"/tags/{tag['id']}",
+                json=[{"op": "add", "path": "/description", "value": meaning}],
+                content_type="application/json-patch+json",
+            )
 
 
 def ensure_classification_tags(api: Api) -> None:
@@ -293,9 +303,37 @@ def ensure_classification_tags(api: Api) -> None:
     ensure_tags(
         api,
         ENGINE,
-        "The engine that builds a table, as its product states.",
-        {engine.value: f"Built by dbt on {engine.value}." for engine in Engine},
+        "The engine that builds a product: on its tables and on its pipeline. The four are "
+        "equals; each tag says what its engine is good at and where it stops.",
+        {engine.value: engine_tree.describe(engine) for engine in Engine},
     )
+
+
+# What a service holds, not what read it: OpenMetadata reads the lake through Trino because
+# it has no connector for Iceberg, which is why that service carries the type Trino.
+STORES = {
+    LAKE: "The lake: Iceberg tables in one catalog. Read here through Trino, which is why the "
+    "service has that type; it says nothing about what built a table.",
+    WAREHOUSE: "The warehouse: tables in a Postgres database.",
+}
+
+
+def describe_stores(api: Api) -> None:
+    """Say on each database service which engines build into it."""
+    for store, text in STORES.items():
+        service = api.call("GET", f"/services/databaseServices/name/{store}", accept=(404,))
+        if not service:
+            continue
+        builders = [f"`Engine.{e.value}`" for e in Engine if e.catalog == store]
+        description = (
+            f"{text} Built by {', '.join(builders)}: the tag Engine on a table says which."
+        )
+        api.call(
+            "PATCH",
+            f"/services/databaseServices/{service['id']}",
+            json=[{"op": "add", "path": "/description", "value": description}],
+            content_type="application/json-patch+json",
+        )
 
 
 def label(classification: str, name: str) -> dict[str, str]:
@@ -590,6 +628,19 @@ def govern(api: Api, product: Product) -> int:
             "owners": owners,
         },
     )
+    built = api.call("GET", f"/pipelines/{pipeline['id']}", params={"fields": "tags"})
+    api.call(
+        "PATCH",
+        f"/pipelines/{pipeline['id']}",
+        json=[
+            {
+                "op": "add",
+                "path": "/tags",
+                "value": [*without(built.get("tags", []), ENGINE), engine],
+            }
+        ],
+        content_type="application/json-patch+json",
+    )
     api.put(f"/dataProducts/{name}/assets/add", {"assets": [reference(pipeline, "pipeline")]})
     for table in tables.values():
         attribute_lineage(api, table, pipeline)
@@ -680,6 +731,7 @@ def main() -> int:
     print("cataloged the tables of the lake and the warehouse")
     domains = mirror_identity_provider(api)
     ensure_classification_tags(api)
+    describe_stores(api)
     api.put(
         "/services/pipelineServices",
         {

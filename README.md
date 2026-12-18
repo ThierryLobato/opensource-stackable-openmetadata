@@ -6,7 +6,7 @@ ingestion, medallion layers, contract checks and metadata registration.
 
 **Every product chooses its own engine.** One line in the product definition, `engine:
 duckdb`, `trino`, `spark` or `postgres`, decides what builds its bronze, silver and gold
-tables, with Polars for models that are easier in Python. The four are equals: each reads
+tables. The four are equals: each reads
 the landing zone itself and builds all three layers. The choice stays with the team that
 owns the product and costs nothing downstream: DuckDB, Trino and Spark write Iceberg tables
 to the same catalog, Postgres keeps its tables in a warehouse, and consumers query all of
@@ -77,7 +77,7 @@ creates two things:
 - `dbt/models/sales/customers/`: a bronze, silver and gold model per resource.
 
 Options: `--engine duckdb|trino|spark|postgres` names the engine and skips the questions,
-`--polars` makes gold a Polars Python model, `--key` names the identifying column (`--key products=sku` for one
+`--key` names the identifying column (`--key products=sku` for one
 resource), `--kind dim` names the gold table `<product>__dim_<resource>` instead of
 `<product>__fct_<resource>` (a fact is something that happened, a dimension is what it
 happened to) and `--param key=value` adds a query parameter for the source API.
@@ -134,7 +134,6 @@ flowchart LR
     yml["product.yml<br/>engine: ..."]
     subgraph engines["dbt builds bronze, silver and gold on the product's engine"]
         duckdb["DuckDB<br/>default"]
-        polars["DuckDB with Polars<br/>Python models"]
         trino["Trino"]
         spark["Spark"]
         postgres["Postgres"]
@@ -143,7 +142,6 @@ flowchart LR
     iceberg[("lake<br/>one Iceberg catalog, Lakekeeper")]
     warehouse[("warehouse<br/>Postgres")]
     duckdb --> iceberg
-    polars --> iceberg
     trino --> iceberg
     spark --> iceberg
     postgres --> warehouse
@@ -159,12 +157,12 @@ identity and rights, the schemas `<domain>__bronze`, `__silver` and `__gold`, th
 between products, and how the product shows up in OpenMetadata: each table carries a tag
 with the engine that built it, each task of its pipeline names that engine, and the
 service a table is under says where it is stored (`lake` or `warehouse`), not what read it. What changes is one line and the SQL dialect of the
-models. `sales/order_items` shows it end to end: a Polars model on DuckDB that joins its own
-data to a table Spark built, read by consumers through Trino.
+models. `sales/order_items` shows it end to end: a model on DuckDB that joins its own data to a
+table Spark built, read by consumers through Trino.
 
 #### Which engine
 
-Four engines are a choice only when there is a way to make it. `vend` asks at most five
+Four engines are a choice only when there is a way to make it. `vend` asks at most four
 questions and says which engine follows, why, what that engine is good at and why the
 others did not come out:
 
@@ -190,9 +188,7 @@ flowchart TD
     q3{"Is there Spark logic to<br/>reuse, or does the product<br/>need Spark SQL?"} -- yes --> e3["Spark<br/>existing Spark logic runs as<br/>it is"]
     q3 -- no --> q4
     q4{"Is the data too large for<br/>one machine, or does it join<br/>many products?"} -- yes --> e4["Trino<br/>Trino is built for large<br/>queries and joins over many<br/>products"]
-    q4 -- no --> q5
-    q5{"Is the logic easier in<br/>DataFrame code than in SQL?"} -- yes --> e5["DuckDB with Polars<br/>dbt-duckdb runs Polars<br/>models next to SQL models"]
-    q5 -- no --> e0
+    q4 -- no --> e0
     e0["DuckDB<br/>fastest start, no cluster"]
 ```
 
@@ -202,13 +198,12 @@ The first question answered with yes decides:
 2. Must the tables be in Postgres, or do the team's tools speak Postgres? Yes: **Postgres**, because the tables are then where the team and its tools already work.
 3. Is there Spark logic to reuse, or does the product need Spark SQL? Yes: **Spark**, because existing Spark logic runs as it is.
 4. Is the data too large for one machine, or does it join many products? Yes: **Trino**, because Trino is built for large queries and joins over many products.
-5. Is the logic easier in DataFrame code than in SQL? Yes: **DuckDB with a Polars model**, because dbt-duckdb runs Polars models next to SQL models.
 
 No to all of them: **DuckDB**, because no question asked for more than the fastest and simplest engine.
 
 | Engine | Good at | Limits here |
 |---|---|---|
-| `duckdb` | Fastest start: runs inside the task, no cluster to wait for. Polars models (`--polars`) for logic that is easier in DataFrame code. Writes Iceberg to the lake, so every other engine reads its tables. | The data has to fit on one machine. Every run rebuilds the table: drop, then create. Readers can briefly miss it, and a build that fails after the drop leaves no table until the next run that succeeds. No incremental models. A Polars model loads its inputs into memory, and its columns are checked only in the contract test. |
+| `duckdb` | Fastest start: runs inside the task, no cluster to wait for. Writes Iceberg to the lake, so every other engine reads its tables. | The data has to fit on one machine. Every run rebuilds the table: drop, then create. Readers can briefly miss it, and a build that fails after the drop leaves no table until the next run that succeeds. No incremental models. |
 | `trino` | Large queries and joins over many products. The engine consumers query with: what the product builds is what they run. The only engine that reads another domain's gold masked and filtered. | No Python models. Shares the one Trino node with the contract tests. A new source field arrives in bronze only after `sources.yml` names it. |
 | `spark` | Spark SQL, and Spark logic a team already has runs as it is. Writes Iceberg to the lake, so every other engine reads its tables. | Runs as a local session inside the Airflow worker: slow to start and no cluster behind it. |
 | `postgres` | Known by most teams, and their tools speak it. A role of its own per domain: the database itself keeps domains apart. Loading takes the domain from the role that logged in, not from an argument. | Not in the lake: the tables are in the database `warehouse`. Reads only its own landing data; other products read it through Trino. Shares a server with the platform's own databases here. |
@@ -242,7 +237,7 @@ only a product on Trino read another domain. Within a domain there is no differe
 | `sales/customers` | duckdb | a dimension with a confidential column |
 | `sales/stores` | trino | a dimension, silver and gold built by Trino |
 | `sales/menu` | spark | a dimension, silver and gold built by Spark |
-| `sales/order_items` | duckdb + polars | a Polars model that joins its own lines to the orders and to the Spark-built menu |
+| `sales/order_items` | duckdb | a fact that joins its own lines to the orders and to the Spark-built menu |
 
 All five contracts are `active`. A new product starts as `draft`; before its status moves
 on, `vend validate` wants the contract to say what a consumer needs: purpose, limitations,

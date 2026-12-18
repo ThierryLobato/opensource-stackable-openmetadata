@@ -1,8 +1,0 @@
-import polars as pl
-
-
-def model(dbt, session):
-    # Python models ignore the project-wide materialization, so it is set here.
-    dbt.config(materialized="iceberg_table")
-    [[ resource ]]: pl.DataFrame = dbt.ref("[[ product ]]__[[ resource ]]").pl()
-    return [[ resource ]]

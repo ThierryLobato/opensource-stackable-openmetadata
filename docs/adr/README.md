@@ -15,3 +15,4 @@ which gap it leaves. A record is never rewritten once accepted; a later record s
 | [0008](0008-engines-and-storage-in-the-catalog.md) | How engines and storage show in OpenMetadata | Accepted |
 | [0009](0009-k3d-next-to-kind.md) | k3d as a second local cluster, next to kind | Accepted |
 | [0010](0010-a-decision-tree-for-the-engine.md) | A decision tree advises the engine, the team decides | Accepted |
+| [0011](0011-polars-is-removed.md) | Polars is removed; four engines, all in SQL | Accepted |

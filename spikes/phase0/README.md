@@ -6,9 +6,8 @@ What it shows:
 
 1. dbt-duckdb, dbt-trino and dbt-spark each write an Iceberg table into the same
    Lakekeeper REST catalog, and each engine reads the tables written by the others.
-2. A dbt Python model using Polars reads a Spark-written table and writes Iceberg.
-3. An ODCS v3.1.0 contract lints and passes `datacontract test` against Trino.
-4. OpenMetadata catalogs the tables through its Trino connector, links the dbt
+2. An ODCS v3.1.0 contract lints and passes `datacontract test` against Trino.
+3. OpenMetadata catalogs the tables through its Trino connector, links the dbt
    artifacts of all three engines into one lineage graph, and imports the contract.
 
 ## Run it
@@ -39,7 +38,7 @@ docker compose exec runner bash -c "cd dbt && dbt build --target duckdb --select
 docker compose exec -e DATACONTRACT_TRINO_USERNAME=contract -e DATACONTRACT_TRINO_PASSWORD= runner bash -c "cd contract && datacontract test duck_orders.odcs.yaml --server trino"
 ```
 
-The order matters: the models form the chain duckdb -> trino -> spark -> polars.
+The order matters: the models form the chain duckdb -> trino -> spark.
 
 ## OpenMetadata
 

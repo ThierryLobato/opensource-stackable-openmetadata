@@ -10,7 +10,6 @@ dependencies = [
     "dbt-postgres==1.11.0",
     "dbt-spark[session]==1.11.1",
     "duckdb==2.0.1",
-    "polars==2.2.0",
     "pyspark==4.1.4",
     "datacontract-cli[trino]==1.2.12",
     "dlt[filesystem,parquet]==1.33.0",

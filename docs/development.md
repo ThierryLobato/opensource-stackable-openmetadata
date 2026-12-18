@@ -22,4 +22,4 @@ with the catalog profile. Trino is limited to 2 GB, Keycloak to 1 GB, Elasticsea
 OpenMetadata to 2 GB and the Airflow scheduler, in which the tasks run, to 4 GB. Airflow runs
 two tasks at once (`AIRFLOW_PARALLELISM` in `.env`); without that, four products at once
 filled a Docker of 8 GB. The Airflow image is 4.7 GB because it carries dbt with three
-adapters, DuckDB, Polars, PySpark, a JVM and the Iceberg jars.
+adapters, DuckDB, PySpark, a JVM and the Iceberg jars.

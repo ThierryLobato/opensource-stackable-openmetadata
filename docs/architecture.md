@@ -22,7 +22,7 @@ flowchart TB
     subgraph run["Apache Airflow: one DAG per product"]
         ingest["ingest<br/>dlt"]
         bronze["dbt_bronze<br/>DuckDB"]
-        build["dbt_build, silver and gold<br/>DuckDB, Trino or Spark<br/>Polars in Python models"]
+        build["dbt_build, silver and gold<br/>DuckDB, Trino, Spark or Postgres"]
         test["contract_test<br/>datacontract-cli"]
         ingest --> bronze --> build --> test
     end
@@ -80,7 +80,7 @@ contract, app and the lineage between them is visible there.
 | Ingestion | dlt |
 | Table format and catalog | Apache Iceberg, Lakekeeper (REST catalog) |
 | Transformation | dbt Core 1.x with dbt-duckdb, dbt-trino and dbt-spark |
-| Engines | DuckDB (default), Trino, Spark, Polars (inside dbt Python models) |
+| Engines | DuckDB, Trino, Spark, Postgres |
 | Data contracts | Open Data Contract Standard v3.1.0, datacontract-cli |
 | Metadata | OpenMetadata, fed through its Trino connector |
 | Identity | Keycloak (OpenID Connect) |

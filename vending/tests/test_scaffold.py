@@ -112,22 +112,6 @@ def test_every_engine_names_its_own_landing_source(
     assert located[Engine.POSTGRES]["schema"] == "sales__landing"
 
 
-def test_polars_makes_gold_a_python_model(
-    tmp_path: Path, request_orders: scaffold.ScaffoldRequest
-) -> None:
-    files = scaffold.plan(replace(request_orders, polars=True), tmp_path)
-    gold = tmp_path / "dbt" / "models" / "sales" / "orders" / "gold"
-    assert gold / "orders__fct_orders.sql" not in files
-    model = files[gold / "orders__fct_orders.py"]
-    assert 'dbt.config(materialized="iceberg_table")' in model
-    compile(model, "orders__fct_orders.py", "exec")
-
-
-def test_polars_requires_duckdb(tmp_path: Path, request_orders: scaffold.ScaffoldRequest) -> None:
-    with pytest.raises(ValueError, match="Polars"):
-        scaffold.plan(replace(request_orders, engine=Engine.TRINO, polars=True), tmp_path)
-
-
 def test_params_end_up_in_product_file(
     tmp_path: Path, request_orders: scaffold.ScaffoldRequest
 ) -> None:

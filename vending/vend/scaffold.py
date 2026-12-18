@@ -38,7 +38,6 @@ class ScaffoldRequest:
     key: str
     engine: Engine = Engine.DUCKDB
     params: dict[str, str] = field(default_factory=dict)
-    polars: bool = False
     # Resources whose identifying column is not `key`.
     keys: dict[str, str] = field(default_factory=dict)
     kind: Kind = Kind.FCT
@@ -70,8 +69,6 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
     for kind, name in (("domain", request.domain), ("product", request.product)):
         if not naming.is_valid_name(name):
             raise ValueError(f"{kind} '{name}' must be lowercase snake_case without '__'")
-    if request.polars and request.engine is not Engine.DUCKDB:
-        raise ValueError("a Polars model runs inside dbt-duckdb; use it with engine duckdb")
     unknown = sorted(set(request.keys) - set(request.resources))
     if unknown:
         raise ValueError(f"--key names a resource that is not loaded: {', '.join(unknown)}")
@@ -114,9 +111,8 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
             "gold": naming.model_name(request.product, f"{request.kind.value}_{resource}"),
         }
         for layer, model in names.items():
-            suffix = "py" if request.polars and layer == "gold" else "sql"
-            files[models / layer / f"{model}.{suffix}"] = render(
-                f"{layer}.{suffix}.j2", resource=resource, key=keys[resource]
+            files[models / layer / f"{model}.sql"] = render(
+                f"{layer}.sql.j2", resource=resource, key=keys[resource]
             )
     return files
 

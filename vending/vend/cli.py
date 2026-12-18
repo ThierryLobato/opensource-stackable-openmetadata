@@ -83,9 +83,6 @@ def new(
     param: Annotated[
         list[str] | None, typer.Option(help="Query parameter as key=value; repeatable.")
     ] = None,
-    polars: Annotated[
-        bool, typer.Option("--polars", help="Make gold a Polars Python model (duckdb only).")
-    ] = False,
     kind: Annotated[
         scaffold.Kind,
         typer.Option(help="What gold holds: fct for what happened, dim for what it happened to."),
@@ -108,7 +105,7 @@ def new(
     choice: dict[str, bool] = {}
     if engine is None:
         advice = _advice(answer)
-        engine, polars, choice = advice.engine, polars or advice.polars, advice.answers
+        engine, choice = advice.engine, advice.answers
         typer.echo(engine_tree.explain(advice))
         typer.echo("")
     elif answer:
@@ -122,7 +119,6 @@ def new(
         shared[0] if shared else "id",
         engine,
         params,
-        polars,
         keys,
         kind,
         choice,

@@ -13,19 +13,17 @@ NEW = ["new", "sales", "returns", "--base-url", "https://example.com/api", "--re
 
 
 @pytest.mark.parametrize(
-    ("answers", "engine", "polars"),
+    ("answers", "engine"),
     [
-        ({}, Engine.DUCKDB, False),
-        ({"other_domain": True, "postgres": True}, Engine.TRINO, False),
-        ({"postgres": True, "spark": True}, Engine.POSTGRES, False),
-        ({"spark": True}, Engine.SPARK, False),
-        ({"large": True}, Engine.TRINO, False),
-        ({"dataframe": True}, Engine.DUCKDB, True),
+        ({}, Engine.DUCKDB),
+        ({"other_domain": True, "postgres": True}, Engine.TRINO),
+        ({"postgres": True, "spark": True}, Engine.POSTGRES),
+        ({"spark": True}, Engine.SPARK),
+        ({"large": True}, Engine.TRINO),
     ],
 )
-def test_the_first_yes_decides(answers: dict[str, bool], engine: Engine, polars: bool) -> None:
-    advice = engine_tree.advise(answers)
-    assert (advice.engine, advice.polars) == (engine, polars)
+def test_the_first_yes_decides(answers: dict[str, bool], engine: Engine) -> None:
+    assert engine_tree.advise(answers).engine is engine
 
 
 def test_the_path_stops_at_the_question_that_decided() -> None:

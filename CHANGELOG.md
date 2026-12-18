@@ -15,7 +15,7 @@ and recreate the cluster; both throw the data away.
   a database `warehouse`, under a role of its own domain; people read it through the Trino
   catalog `warehouse`, under the same policy as the lake. `sales/supplies` is the example.
 - Architecture decision records in `docs/adr`.
-- A decision tree for the engine. `vend engine` asks at most five questions and says which
+- A decision tree for the engine. `vend engine` asks at most four questions and says which
   engine follows, what it is good at and why the others did not come out; `vend engine
   --compare` shows the four side by side. `vend new` without `--engine` asks the same
   questions and records the answers in `product.yml` as `engine_choice`; `vend validate`
@@ -41,6 +41,13 @@ and recreate the cluster; both throw the data away.
 - The Kubernetes manifests are a Kustomize base with an overlay per cluster
   (`deploy/overlays/kind`). The bucket, warehouse and region names are written in the
   manifests; `uv run poe stackable` stops when `.env` names others.
+
+### Removed
+
+- Polars. `vend new --polars` and the Polars gold template are gone, and the image no longer
+  carries the library. A Polars model ran inside dbt-duckdb, so it was never an engine of
+  its own beside the four. The gold table of `sales/order_items` is now built in SQL on
+  DuckDB, with the same columns.
 
 ### Known gaps
 

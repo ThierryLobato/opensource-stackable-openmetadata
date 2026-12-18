@@ -1,6 +1,6 @@
 # 0008 How engines and storage show in OpenMetadata
 
-Status: Accepted (2026-12-17)
+Status: Superseded by [0014](0014-a-database-service-per-engine.md); was Accepted (2026-12-17)
 
 ## Context
 

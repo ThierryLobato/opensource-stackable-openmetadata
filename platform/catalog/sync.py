@@ -34,7 +34,19 @@ TOKEN = os.environ["OPENMETADATA_TOKEN"]
 # the catalog people read it in through Trino, and the database inside the service.
 LAKE = Engine.DUCKDB.catalog
 WAREHOUSE = Engine.POSTGRES.catalog
-FORMER_SERVICE = "trino"
+# A service was a store before it was an engine. Their tables go here; the empty services
+# are removed by the bootstrap, which may do that.
+FORMER_SERVICES = (LAKE, WAREHOUSE)
+# Which engine builds the tables of which product, by the prefix of their names.
+BUILDERS: dict[str, Engine] = {}
+
+
+def table_address(schema: str, table: str) -> str:
+    """Where the catalog keeps a table: under its engine, then under where it is stored."""
+    engine = BUILDERS[table.split(naming.SEPARATOR, 1)[0]]
+    return f"{engine.value}.{engine.catalog}.{schema}.{table}"
+
+
 LAYER_SCHEMAS = rf".*{naming.SEPARATOR}({'|'.join(naming.LAYERS)})$"
 
 log = logging.getLogger("catalog-sync")
@@ -79,51 +91,50 @@ def trino_token() -> str:
 
 
 def ingest_tables() -> None:
-    run_workflow(
-        {
-            "type": "postgres",
-            "serviceName": WAREHOUSE,
-            "serviceConnection": {
-                "config": {
-                    "type": "Postgres",
-                    "hostPort": f"{os.environ['WAREHOUSE_HOST']}:5432",
-                    # A role that sees which tables exist and can read none of them.
-                    "username": os.environ["WAREHOUSE_USER"],
-                    "authType": {"password": os.environ["WAREHOUSE_PASSWORD"]},
-                    "database": WAREHOUSE,
-                }
-            },
-            "sourceConfig": {
-                "config": {
-                    "type": "DatabaseMetadata",
-                    "schemaFilterPattern": {"includes": [LAYER_SCHEMAS]},
-                }
-            },
-        }
-    )
-    run_workflow(
-        {
-            "type": "trino",
-            "serviceName": LAKE,
-            "serviceConnection": {
-                "config": {
-                    "type": "Trino",
-                    "hostPort": f"{os.environ['TRINO_HOST']}:{os.environ['TRINO_PORT']}",
-                    # Must be the name in the token; any other name is impersonation.
-                    "username": f"service-account-{os.environ['LAKE_CLIENT_ID']}",
-                    "authType": {"jwt": trino_token()},
-                    "verify": os.environ["TRINO_CA"],
-                    "catalog": LAKE,
-                }
-            },
-            "sourceConfig": {
-                "config": {
-                    "type": "DatabaseMetadata",
-                    "schemaFilterPattern": {"includes": [LAYER_SCHEMAS]},
-                }
-            },
-        }
-    )
+    """One database service per engine, each with the tables that engine builds.
+
+    The service says who built a table, the database below it where the table is stored:
+    `lake` or `warehouse`. The three lake engines are read through Trino, a table belonging
+    to the engine of the product its name starts with.
+    """
+    built: dict[Engine, list[str]] = {}
+    for product, engine in sorted(BUILDERS.items()):
+        built.setdefault(engine, []).append(f"^{naming.model_name(product, '')}.*")
+    schemas = {"schemaFilterPattern": {"includes": [LAYER_SCHEMAS]}}
+    for engine, tables in built.items():
+        if engine is Engine.POSTGRES:
+            connection = {
+                "type": "Postgres",
+                "hostPort": f"{os.environ['WAREHOUSE_HOST']}:5432",
+                # A role that sees which tables exist and can read none of them.
+                "username": os.environ["WAREHOUSE_USER"],
+                "authType": {"password": os.environ["WAREHOUSE_PASSWORD"]},
+                "database": WAREHOUSE,
+            }
+        else:
+            connection = {
+                "type": "Trino",
+                "hostPort": f"{os.environ['TRINO_HOST']}:{os.environ['TRINO_PORT']}",
+                # Must be the name in the token; any other name is impersonation.
+                "username": f"service-account-{os.environ['LAKE_CLIENT_ID']}",
+                "authType": {"jwt": trino_token()},
+                "verify": os.environ["TRINO_CA"],
+                "catalog": LAKE,
+            }
+        run_workflow(
+            {
+                "type": connection["type"].lower(),
+                "serviceName": engine.value,
+                "serviceConnection": {"config": connection},
+                "sourceConfig": {
+                    "config": {
+                        "type": "DatabaseMetadata",
+                        **schemas,
+                        "tableFilterPattern": {"includes": tables},
+                    }
+                },
+            }
+        )
 
 
 def ingest_dbt(product: Product) -> bool:
@@ -139,7 +150,7 @@ def ingest_dbt(product: Product) -> bool:
     run_workflow(
         {
             "type": "dbt",
-            "serviceName": product.spec.engine.catalog,
+            "serviceName": product.spec.engine.value,
             "sourceConfig": {
                 "config": {
                     "type": "DBT",
@@ -195,8 +206,8 @@ class Api:
     def put(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         return self.call("PUT", path, json=body)
 
-    def tables(self, catalog: str, schema: str) -> list[dict[str, Any]]:
-        fqn = f"{catalog}.{catalog}.{schema}"
+    def tables(self, engine: Engine, schema: str) -> list[dict[str, Any]]:
+        fqn = f"{engine.value}.{engine.catalog}.{schema}"
         return self.call("GET", "/tables", params={"databaseSchema": fqn, "limit": 1000})["data"]
 
 
@@ -309,31 +320,42 @@ def ensure_classification_tags(api: Api) -> None:
     )
 
 
-# What a service holds, not what read it: OpenMetadata reads the lake through Trino because
-# it has no connector for Iceberg, which is why that service carries the type Trino.
 STORES = {
-    LAKE: "The lake: Iceberg tables in one catalog. Read here through Trino, which is why the "
-    "service has that type; it says nothing about what built a table.",
+    LAKE: "The lake: Iceberg tables on Parquet files, in one catalog.",
     WAREHOUSE: "The warehouse: tables in a Postgres database.",
 }
+# OpenMetadata reads the lake through Trino, so the services of the lake engines carry that
+# type. What built the tables is the name of the service.
+READ_THROUGH = "OpenMetadata reads these tables through Trino, whatever built them."
 
 
-def describe_stores(api: Api) -> None:
-    """Say on each database service which engines build into it."""
-    for store, text in STORES.items():
-        service = api.call("GET", f"/services/databaseServices/name/{store}", accept=(404,))
+def describe_engines(api: Api) -> None:
+    """Say on each service what its engine is, and on its database where the tables are."""
+    for engine in Engine:
+        service = api.call("GET", f"/services/databaseServices/name/{engine.value}", accept=(404,))
         if not service:
             continue
-        builders = [f"`Engine.{e.value}`" for e in Engine if e.catalog == store]
-        description = (
-            f"{text} Built by {', '.join(builders)}: the tag Engine on a table says which."
+        title = engine_tree.PROFILES[engine].title
+        note = "" if engine in (Engine.TRINO, Engine.POSTGRES) else f"\n\n{READ_THROUGH}"
+        texts = {
+            f"/services/databaseServices/{service['id']}": (
+                f"Every table dbt builds on {title}.\n\n{engine_tree.describe(engine)}{note}"
+            )
+        }
+        database = api.call(
+            "GET", f"/databases/name/{engine.value}.{engine.catalog}", accept=(404,)
         )
-        api.call(
-            "PATCH",
-            f"/services/databaseServices/{service['id']}",
-            json=[{"op": "add", "path": "/description", "value": description}],
-            content_type="application/json-patch+json",
-        )
+        if database:
+            texts[f"/databases/{database['id']}"] = (
+                f"{STORES[engine.catalog]} Here: the tables in it that {title} built."
+            )
+        for path, text in texts.items():
+            api.call(
+                "PATCH",
+                path,
+                json=[{"op": "add", "path": "/description", "value": text}],
+                content_type="application/json-patch+json",
+            )
 
 
 def label(classification: str, name: str) -> dict[str, str]:
@@ -474,7 +496,7 @@ def publish_app(api: Api, definition: Path, products: list[Product]) -> int:
     for path in app["reads"]:
         product = by_path[path]
         names = {obj.table for obj in product.contract.objects}
-        for table in api.tables(product.spec.engine.catalog, product.schema("gold")):
+        for table in api.tables(product.spec.engine, product.schema("gold")):
             if table["name"] in names:
                 api.put(
                     "/lineage",
@@ -505,8 +527,8 @@ def publish_dashboard(api: Api, dashboard: superset.Dashboard) -> int:
         body |= {"domains": [domain], "owners": [reference(team, "team")]}
     entity = api.put("/dashboards", body)
     sources = [
-        reference(api.call("GET", f"/tables/name/{catalog}.{catalog}.{schema}.{table}"), "table")
-        for catalog, schema, table in dashboard.tables
+        reference(api.call("GET", f"/tables/name/{table_address(schema, table)}"), "table")
+        for _, schema, table in dashboard.tables
     ] + [
         reference(api.call("GET", f"/metrics/name/{name}"), "metric") for name in dashboard.metrics
     ]
@@ -537,8 +559,8 @@ def publish_metrics(api: Api, product: Product) -> set[str]:
         )
         if metric.table is None:
             continue
-        # The address starts with the catalog, which is also the name of the service.
-        table = api.call("GET", f"/tables/name/{metric.table.split('.')[0]}.{metric.table}")
+        _, schema, name = metric.table.split(".")
+        table = api.call("GET", f"/tables/name/{table_address(schema, name)}")
         api.put(
             "/lineage",
             {
@@ -567,7 +589,7 @@ def govern(api: Api, product: Product) -> int:
     tables = {
         table["name"]: table
         for layer in naming.LAYERS
-        for table in api.tables(product.spec.engine.catalog, product.schema(layer))
+        for table in api.tables(product.spec.engine, product.schema(layer))
         if table["name"].startswith(prefix)
     }
     if not tables:
@@ -719,19 +741,19 @@ def main() -> int:
             log.exception("Skipping product in %s", directory)
 
     api = Api()
-    # The lake's tables used to sit under a service named after Trino. Its tables go here;
-    # the empty service itself is removed by the bootstrap, which may do that.
-    api.call(
-        "DELETE",
-        f"/databases/name/{FORMER_SERVICE}.{LAKE}",
-        params={"hardDelete": "true", "recursive": "true"},
-        accept=(404,),
-    )
+    BUILDERS.update({product.name: product.spec.engine for product in products})
+    for former in FORMER_SERVICES:
+        api.call(
+            "DELETE",
+            f"/databases/name/{former}.{former}",
+            params={"hardDelete": "true", "recursive": "true"},
+            accept=(404,),
+        )
     ingest_tables()
-    print("cataloged the tables of the lake and the warehouse")
+    print("cataloged the tables of every engine")
     domains = mirror_identity_provider(api)
     ensure_classification_tags(api)
-    describe_stores(api)
+    describe_engines(api)
     api.put(
         "/services/pipelineServices",
         {

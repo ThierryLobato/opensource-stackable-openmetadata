@@ -6,16 +6,19 @@ ingestion, medallion layers, contract checks and metadata registration.
 
 **Every product chooses its own engine.** One line in the product definition, `engine:
 duckdb`, `trino`, `spark` or `postgres`, decides what builds its bronze, silver and gold
-tables. The four are equals: each reads
-the landing zone itself and builds all three layers. The choice stays with the team that
-owns the product and costs nothing downstream: DuckDB, Trino and Spark write Iceberg tables
-to the same catalog, Postgres keeps its tables in a warehouse, and consumers query all of
-them through Trino under one set of rules. The catalog shows them the same way, whatever
-built them.
+tables. The four are equals: none is the default and none is prescribed. Each reads the
+landing zone itself, builds all three layers, reads other products and reads gold of
+another domain. The choice stays with the team that owns the product and costs nothing
+downstream: DuckDB, Trino and Spark write Iceberg tables to the same catalog, Postgres
+keeps its tables in a warehouse, and consumers query all of them through Trino under one
+set of rules. In OpenMetadata every engine is a database service of its own, so a table
+shows both what built it and where it is stored.
 
 **Status:** the vending machine works for products fed by a REST API, on each of those
-engines: `vend new` scaffolds a product and Airflow runs it end to end. Domains come from the identity provider and are enforced in the catalog, in Trino
-(per domain, column and row) and in Airflow. OpenMetadata is the shell around it: tables,
+engines: `vend new` scaffolds a product and Airflow runs it end to end. There are two
+domains, `sales` and `finance`, and ten products. Domains come from the identity provider
+and are enforced in the catalog and the warehouse (per table), in Trino (per domain,
+column and row) and in Airflow. OpenMetadata is the shell around it: tables,
 lineage, pipelines, contracts and apps. It runs with Docker Compose, and on a local
 Kubernetes cluster with [Stackable](docs/kubernetes.md). It is built for local
 development, not hardened for production; [Access and secrets](docs/access.md) and
@@ -48,7 +51,8 @@ everything. The first build downloads about 4 GB. `uv run poe` lists every task.
 | Airflow | http://localhost:8080 | log in through Keycloak, see [Access and secrets](docs/access.md) |
 | Sales overview | http://localhost:8501 | a Streamlit app on gold tables; log in through Keycloak, see [Apps](docs/access.md#apps) |
 | Superset | http://localhost:8088 | optional; dashboards on the metrics the products define, see [Dashboards: Superset](docs/access.md#dashboards-superset) |
-| Trino | https://localhost:8081 | catalog `lake`; needs a token, see [Access and secrets](docs/access.md) |
+| Trino | https://localhost:8081 | catalogs `lake` and `warehouse`; needs a token, see [Access and secrets](docs/access.md) |
+| OpenMetadata | http://localhost:8585 | optional; start it as [The catalog](docs/catalog.md) says, log in through Keycloak |
 | Keycloak | http://localhost:8082 | `admin` / `KEYCLOAK_ADMIN_PASSWORD` in `.env` |
 | Lakekeeper | http://localhost:8181 | Iceberg REST catalog |
 | Object storage console | http://localhost:9001 | user `root`, password `S3_ROOT_PASSWORD` in `.env` |
@@ -95,7 +99,8 @@ checks every product: the definition, the contract, the naming rules and that ea
 table has a gold model. It also holds a product to what its contract says: every column the
 contract calls required or unique has that dbt test on the gold model, and once the
 contract's status is past `draft` the gold model names its columns instead of selecting `*`.
-An app under `apps/` may read only products whose contract is `active`. Open a pull request; once merged, Airflow shows a DAG named
+An app under `apps/` may read only products whose contract is `active`. Open a pull
+request; once merged, Airflow shows a DAG named
 `<domain>__<product>` with four tasks:
 
 1. `ingest`: dlt writes Parquet to the landing zone.
@@ -117,8 +122,9 @@ How the data moves, the same for every product:
 - Gold is replaced before the contract test runs, so for the length of that task consumers
   can read a table that then fails its contract. What the contract calls required or unique
   already fails the build one step earlier.
-- A product reads another product only through a table of that product's contract, and
-  another domain only when it runs on Trino, where that domain's masks and row filters apply.
+- A product reads another product only through a table of that product's contract. That
+  holds across domains too, on every engine; see
+  [what an engine reads of another domain](#which-engine).
 
 ### Choose your engine
 
@@ -148,17 +154,18 @@ flowchart LR
     iceberg --> other["other products<br/>ref() across engines"]
     iceberg --> people["consumers<br/>through Trino"]
     warehouse --> people
-    iceberg --> catalog["OpenMetadata<br/>each table tagged with its engine"]
+    iceberg --> catalog["OpenMetadata<br/>a database service per engine"]
     warehouse --> catalog
 ```
 
 What stays the same whatever a product picks: the contract and its test, the domain's
 identity and rights, the schemas `<domain>__bronze`, `__silver` and `__gold`, the order
-between products, and how the product shows up in OpenMetadata: each table carries a tag
-with the engine that built it, each task of its pipeline names that engine, and the
-service a table is under says where it is stored (`lake` or `warehouse`), not what read it. What changes is one line and the SQL dialect of the
-models. `sales/order_items` shows it end to end: a model on DuckDB that joins its own data to a
-table Spark built, read by consumers through Trino.
+between products, and how the product shows up in OpenMetadata. There each engine is a
+database service (`duckdb`, `trino`, `spark`, `postgres`) holding the tables it builds,
+and under it a database that says where they are stored (`lake` or `warehouse`). A table
+and its pipeline also carry the tag of their engine. What changes is one line and the SQL
+dialect of the models. `sales/order_items` shows it end to end: a model on DuckDB that
+joins its own data to a table Spark built, read by consumers through Trino.
 
 #### Which engine
 
@@ -285,8 +292,8 @@ according to the identity provider. Within a domain there is no difference.
 | `finance/prices_duckdb`, `prices_trino`, `prices_spark` | one each | the same product on three engines; each reads the menu of `sales` from the lake |
 | `finance/prices_postgres` | postgres | reads the supplies of `sales` from the warehouse |
 
-The contracts of `sales` are `active`; those of `finance` are drafts. A new product starts as `draft`; before its status moves
-on, `vend validate` wants the contract to say what a consumer needs: purpose, limitations,
+The contracts of `sales` are `active`; those of `finance` are drafts. A new product starts
+as `draft`; before its status moves on, `vend validate` wants the contract to say what a consumer needs: purpose, limitations,
 the grain of each table, a support channel and one example query.
 
 ### Order between products
@@ -300,7 +307,9 @@ declared: the order follows from the refs in the dbt models, and `uv run vend li
 - `vend validate` also rejects products that read each other in a circle, refs to models
   that belong to no product, and two products with the same name.
 
-`sales/order_items` reads `sales/menu`, so a run of `sales__menu` starts `sales__order_items`.
+`sales/order_items` reads `sales/menu`, so a run of `sales__menu` starts
+`sales__order_items`. The same holds across domains: the three `finance` products in the
+lake start after `sales__menu`, and `finance__prices_postgres` after `sales__supplies`.
 
 ## Documentation
 

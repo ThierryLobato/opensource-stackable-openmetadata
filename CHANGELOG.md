@@ -29,7 +29,9 @@ and recreate the cluster; both throw the data away.
   its own store. A domain `finance` shows it with one product per engine.
 - In OpenMetadata every engine has a page: the tag `Engine.<name>` says what the engine is
   good at and where it stops, and is on the pipeline of a product as well as on its tables.
-  The services `lake` and `warehouse` say which engines build into them.
+  Every engine is also a database service of its own (`duckdb`, `trino`, `spark`,
+  `postgres`) with the tables it builds, and under it a database that says where they are
+  stored (`lake` or `warehouse`).
 - A k3d overlay next to kind (`deploy/overlays/k3d`, `uv run poe k3d`).
 - The sales overview app and the Superset dashboard show the supplies product, read from
   the warehouse through Trino.
@@ -44,7 +46,9 @@ and recreate the cluster; both throw the data away.
 - Every engine builds bronze itself; it was DuckDB's work for every product. Spark reads the
   landing zone over s3a, Trino through a catalog `landing`, Postgres with pg_parquet. The
   bronze of `sales/menu` and `sales/stores` moved to their own engine.
-- In OpenMetadata the lake's tables are under a service `lake` instead of `trino`, and a
+- In OpenMetadata a table is under the service of the engine that built it, at
+  `<engine>.<store>.<schema>.<table>`; the catalog bootstrap removes the services `lake`
+  and `warehouse` that were there in between. A
   pipeline's tasks name the engine. The catalog bootstrap removes the former service.
 - New settings in `.env.example`; `uv run poe env` adds them to an existing `.env`. Postgres
   runs from an image of this repository, with the extension pg_parquet.

@@ -18,15 +18,19 @@ the next catalog sync then puts them in the teams of their groups.
 After every product run that passed its contract test, the DAG `catalog_sync` brings
 OpenMetadata up to date. Unpause it once in Airflow. For each product it sets:
 
-- the tables of all three layers, read through Trino;
+- the tables of all three layers, under a database service named after the engine that
+  built them: `duckdb`, `trino`, `spark` or `postgres`. Below the service is a database
+  that says where the tables are stored, `lake` or `warehouse`, so the address of a table
+  reads `<engine>.<store>.<schema>.<table>`. The page of a service says what its engine is
+  good at and where it stops;
 - descriptions, test results and lineage from the dbt artifacts, across engines and products;
 - a team as owner, the domain and a data product with the gold tables as output ports;
 - the data contract, imported from `contract.odcs.yaml`;
-- a tag `Engine.<engine>` on every table and on the product's pipeline. The tag is the
-  engine's page in the catalog: it says what the engine is good at and where it stops, and
-  lists everything that engine builds. The service a table is under says where it is
-  stored, not what built it: OpenMetadata reads the lake through Trino, having no
-  connector for Iceberg, so the service `lake` carries the type Trino;
+- a tag `Engine.<engine>` on every table and on the product's pipeline, with the same
+  text, so that the pipelines of an engine are found with its tables. OpenMetadata reads
+  the lake through Trino, having no connector for Iceberg, DuckDB or Spark: the services
+  `duckdb` and `spark` therefore carry the type Trino. Their name says what built the
+  tables;
 - the product's DAG as a pipeline under the service `airflow`, with its four tasks, a link
   to Airflow, and its name on every lineage edge into the product's tables;
 - the landing zone folders the DAG fills, as the start of the lineage into bronze;

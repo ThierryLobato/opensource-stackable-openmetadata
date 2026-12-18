@@ -22,6 +22,7 @@ and recreate the cluster; both throw the data away.
   in `product.yml` as `engine_choice`; `vend validate` notes it when a product's engine
   differs from what its answers call for. The README's diagram and engine table are
   generated from the same data.
+  Each engine also says how it stores its tables, and that Delta Lake is not offered.
 - In OpenMetadata every engine has a page: the tag `Engine.<name>` says what the engine is
   good at and where it stops, and is on the pipeline of a product as well as on its tables.
   The services `lake` and `warehouse` say which engines build into them.

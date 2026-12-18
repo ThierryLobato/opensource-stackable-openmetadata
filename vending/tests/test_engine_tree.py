@@ -59,6 +59,7 @@ def test_the_catalog_text_names_what_an_engine_is_good_at_and_its_limits() -> No
     for engine, profile in engine_tree.PROFILES.items():
         text = engine_tree.describe(engine)
         assert "**Good at**" in text and "**Limits on this platform**" in text
+        assert f"**Stores as**\n\n{profile.stores}." in text
         assert profile.limits[0] in text
 
 
@@ -112,3 +113,10 @@ def test_the_team_may_choose_against_the_advice_and_validate_notes_it(tmp_path: 
     definition.write_text(definition.read_text().replace("large_joins:", "nonsense:"))
     issues = validate_product(directory, tmp_path / "dbt", lint=False)
     assert any("engine_choice has no question named nonsense" in issue for issue in issues)
+
+
+def test_the_comparison_says_how_each_engine_stores_and_that_delta_is_not_offered() -> None:
+    shown = engine_tree.compare()
+    assert shown.count("stores as: Iceberg tables on Parquet files") == 3
+    assert "stores as: Tables of Postgres itself" in shown
+    assert "Delta Lake is not offered" in shown

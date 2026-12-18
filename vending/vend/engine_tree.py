@@ -26,6 +26,8 @@ class Strength:
 @dataclass(frozen=True)
 class Profile:
     title: str
+    # Where the tables end up and in which format.
+    stores: str
     strengths: tuple[Strength, ...]
     limits: tuple[str, ...]
 
@@ -52,9 +54,17 @@ RULE = Strength(
 )
 RULE_ENGINE = Engine.TRINO
 
+LAKE_FORMAT = "Iceberg tables on Parquet files, in the lake"
+# Asked for often enough to answer where the choice is made.
+NOT_OFFERED = (
+    "Delta Lake is not offered: the catalog of the lake speaks Iceberg only, and of the four "
+    "engines only Spark and Trino write Delta in full. Both formats keep the data in Parquet."
+)
+
 PROFILES = {
     Engine.DUCKDB: Profile(
         "DuckDB",
+        LAKE_FORMAT,
         (
             Strength(
                 "one_machine",
@@ -76,6 +86,7 @@ PROFILES = {
     ),
     Engine.TRINO: Profile(
         "Trino",
+        LAKE_FORMAT,
         (
             Strength(
                 "large_joins",
@@ -95,6 +106,7 @@ PROFILES = {
     ),
     Engine.SPARK: Profile(
         "Spark",
+        LAKE_FORMAT,
         (
             Strength(
                 "spark_logic",
@@ -114,6 +126,7 @@ PROFILES = {
     ),
     Engine.POSTGRES: Profile(
         "Postgres",
+        "Tables of Postgres itself, in the database `warehouse`",
         (
             Strength(
                 "in_postgres",
@@ -173,7 +186,10 @@ def describe(engine: Engine) -> str:
     """What an engine is good at and where it stops, as the catalog shows it."""
     good = "\n".join(f"- {_sentence(gain)}" for gain in gains(engine))
     limits = "\n".join(f"- {limit}" for limit in PROFILES[engine].limits)
-    return f"**Good at**\n\n{good}\n\n**Limits on this platform**\n\n{limits}"
+    return (
+        f"**Stores as**\n\n{PROFILES[engine].stores}.\n\n**Good at**\n\n{good}\n\n"
+        f"**Limits on this platform**\n\n{limits}"
+    )
 
 
 def explain(advice: Advice) -> str:
@@ -205,10 +221,11 @@ def compare() -> str:
     lines: list[str] = []
     for engine, profile in PROFILES.items():
         lines += [f"{profile.title} (engine: {engine.value})"]
+        lines += [f"  stores as: {profile.stores}"]
         lines += [f"  + {gain}" for gain in gains(engine)]
         lines += [f"  - {limit}" for limit in profile.limits]
         lines += [""]
-    return "\n".join(lines).rstrip()
+    return "\n".join([*lines, NOT_OFFERED])
 
 
 def _wrapped(text: str, width: int = 30) -> str:
@@ -240,11 +257,14 @@ def mermaid() -> str:
 
 def markdown() -> str:
     """The section of the README that is generated from this file."""
-    rows = ["| Engine | Choose it when | It then brings | Limits here |", "|---|---|---|---|"]
+    rows = [
+        "| Engine | Stores as | Choose it when | It then brings | Limits here |",
+        "|---|---|---|---|---|",
+    ]
     for engine, profile in PROFILES.items():
         strengths = [*profile.strengths, *([RULE] if engine is RULE_ENGINE else [])]
         when = "<br/>".join(strength.question for strength in strengths)
         brings = "<br/>".join(_sentence(strength.gain) for strength in strengths)
         limits = "<br/>".join(profile.limits)
-        rows.append(f"| `{engine.value}` | {when} | {brings} | {limits} |")
-    return "\n".join(["```mermaid", mermaid(), "```", "", *rows])
+        rows.append(f"| `{engine.value}` | {profile.stores} | {when} | {brings} | {limits} |")
+    return "\n".join(["```mermaid", mermaid(), "```", "", *rows, "", NOT_OFFERED])

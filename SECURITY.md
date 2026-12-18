@@ -23,7 +23,7 @@ It is not hardened for production, and some things are known not to hold:
 - On the local Kubernetes setup, one Secret holds every secret of the stack, pods read
   files from the repository through the node, and there are no network policies.
 
-The README lists these where they apply. A report that one of them exists is not news; a
+The README and the pages under `docs/` list these where they apply. A report that one of them exists is not news; a
 way around a control that is supposed to hold is.
 
 ## What is supposed to hold

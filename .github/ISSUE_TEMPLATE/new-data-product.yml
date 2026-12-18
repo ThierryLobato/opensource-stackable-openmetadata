@@ -36,7 +36,7 @@ body:
     id: engine
     attributes:
       label: Engine
-      description: See "Choose your engine" in the README. DuckDB is the default.
+      description: See "Choose your engine" in the README; `uv run vend engine` advises one.
       options: [duckdb, trino, spark]
     validations:
       required: true

@@ -29,7 +29,7 @@ uv run poe up
 uv run vend new <domain> <product> --base-url <url> --resource <name>
 ```
 
-writes the contract, the product definition and the dbt models. Edit them, then:
+asks which engine fits (or takes `--engine`), and writes the contract, the product definition and the dbt models. Edit them, then:
 
 ```bash
 uv run poe validate
@@ -59,7 +59,7 @@ help first.
 
 - **Least privilege.** A new component gets its own identity with the narrowest rights it
   can work with, from the first commit. If something does not hold yet, say so in the pull
-  request and in the README; an unnamed gap is worse than a known one.
+  request and in the documentation; an unnamed gap is worse than a known one.
 - **Domains come from the identity provider.** Nothing else decides who belongs to a domain.
 - **No secrets in the repository.** `.env` is generated and ignored; manifests and compose
   files only refer to it.

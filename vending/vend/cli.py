@@ -2,13 +2,14 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from pydantic import ValidationError
 
-from vend import codeowners, dependencies, idp, idp_admin, scaffold
+from vend import codeowners, dependencies, engine_tree, idp, idp_admin, scaffold
 from vend.product import (
     Engine,
     Product,
@@ -17,11 +18,45 @@ from vend.product import (
     load_valid_products,
     product_directories,
 )
-from vend.validate import validate_apps, validate_product
+from vend.validate import engine_warnings, validate_apps, validate_product
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__)
 
 Root = Annotated[Path, typer.Option(help="Repository root.")]
+Answers = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--answer",
+        help="Answer to a question of the engine tree, as question=yes or question=no; "
+        f"repeatable. Questions: {', '.join(engine_tree.KEYS)}.",
+    ),
+]
+_YES_NO = {"yes": True, "no": False}
+
+
+def _advice(answer: list[str] | None) -> engine_tree.Advice:
+    """Walk the engine tree with the answers given, asking for the ones that are missing."""
+    answers: dict[str, bool] = {}
+    for item in answer or []:
+        key, _, value = item.partition("=")
+        if key not in engine_tree.KEYS or value not in _YES_NO:
+            typer.echo(
+                f"error: --answer must be question=yes or question=no, with question one of "
+                f"{', '.join(engine_tree.KEYS)}",
+                err=True,
+            )
+            raise typer.Exit(1)
+        answers[key] = _YES_NO[value]
+    while question := engine_tree.next_question(answers):
+        if not sys.stdin.isatty():
+            typer.echo(
+                f"error: no answer to '{question.key}' ({question.text}); "
+                f"give --answer {question.key}=yes or --answer {question.key}=no",
+                err=True,
+            )
+            raise typer.Exit(1)
+        answers[question.key] = typer.confirm(question.text, default=False)
+    return engine_tree.advise(answers)
 
 
 @app.command()
@@ -38,8 +73,13 @@ def new(
         ),
     ] = None,
     engine: Annotated[
-        Engine, typer.Option(help="Engine dbt builds bronze, silver and gold on.")
-    ] = Engine.DUCKDB,
+        Engine | None,
+        typer.Option(
+            help="Engine dbt builds bronze, silver and gold on. Left out, the questions of "
+            "`vend engine` decide."
+        ),
+    ] = None,
+    answer: Answers = None,
     param: Annotated[
         list[str] | None, typer.Option(help="Query parameter as key=value; repeatable.")
     ] = None,
@@ -65,6 +105,15 @@ def new(
             "error: give one --key for all resources, the others as resource=column", err=True
         )
         raise typer.Exit(1)
+    choice: dict[str, bool] = {}
+    if engine is None:
+        advice = _advice(answer)
+        engine, polars, choice = advice.engine, polars or advice.polars, advice.answers
+        typer.echo(engine_tree.explain(advice))
+        typer.echo("")
+    elif answer:
+        typer.echo("error: give --engine or --answer, not both", err=True)
+        raise typer.Exit(1)
     request = scaffold.ScaffoldRequest(
         domain,
         product,
@@ -76,6 +125,7 @@ def new(
         polars,
         keys,
         kind,
+        choice,
     )
     try:
         created = scaffold.create(request, root)
@@ -84,6 +134,25 @@ def new(
         raise typer.Exit(1) from error
     for path in created:
         typer.echo(f"created {path.relative_to(root)}")
+
+
+@app.command()
+def engine(
+    answer: Answers = None,
+    compare: Annotated[
+        bool, typer.Option("--compare", help="Show what every engine is good at, ask nothing.")
+    ] = False,
+    markdown: Annotated[
+        bool, typer.Option("--markdown", help="Print the tree as the README has it.")
+    ] = False,
+) -> None:
+    """Advise an engine for a product: a few questions, and why the answer follows."""
+    if markdown:
+        typer.echo(engine_tree.markdown())
+    elif compare:
+        typer.echo(engine_tree.compare())
+    else:
+        typer.echo(engine_tree.explain(_advice(answer)))
 
 
 @app.command()
@@ -141,6 +210,8 @@ def validate(
         typer.echo(f"{'FAIL' if issues else 'ok  '}  {label}")
         for issue in issues:
             typer.echo(f"      {issue}")
+        for warning in engine_warnings(directory):
+            typer.echo(f"      note: {warning}")
         failed += bool(issues)
     typer.echo(f"{len(directories) - failed} of {len(directories)} products valid")
     for name, issues in validate_apps(root).items():

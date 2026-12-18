@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
-from vend import dependencies, naming, semantic
+from vend import dependencies, engine_tree, naming, semantic
 from vend.contract import CLASSIFICATIONS, SUPPORTED_API_VERSION
 from vend.product import Engine, Product, load_product, load_valid_products
 
@@ -248,6 +248,38 @@ def validate_apps(root: Path) -> dict[str, list[str]]:
     return found
 
 
+def engine_warnings(directory: Path) -> list[str]:
+    """Where a product's engine differs from what its recorded answers lead to.
+
+    Not a problem: the tree advises and the team decides. It is worth a line, because the
+    answers no longer say why the product is on this engine.
+    """
+    try:
+        product = load_product(directory)
+    except (FileNotFoundError, ValidationError):
+        return []
+    answers = product.spec.engine_choice
+    if answers is None:
+        return []
+    advised = engine_tree.advise(answers).engine
+    if advised is product.spec.engine:
+        return []
+    return [
+        f"engine is {product.spec.engine.value}; the answers in engine_choice lead to "
+        f"{advised.value}"
+    ]
+
+
+def _engine_choice_issues(product: Product) -> list[str]:
+    unknown = sorted(set(product.spec.engine_choice or {}) - set(engine_tree.KEYS))
+    if not unknown:
+        return []
+    return [
+        f"engine_choice has no question named {', '.join(unknown)}; "
+        f"the questions are {', '.join(engine_tree.KEYS)}"
+    ]
+
+
 def validate_product(
     directory: Path, dbt_dir: Path, lint: bool = True, domains: set[str] | None = None
 ) -> list[str]:
@@ -265,6 +297,7 @@ def validate_product(
 
     issues = (
         _name_issues(product)
+        + _engine_choice_issues(product)
         + _contract_issues(product)
         + _model_issues(product, dbt_dir)
         + _landing_issues(product, dbt_dir)

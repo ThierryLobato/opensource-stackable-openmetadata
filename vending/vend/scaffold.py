@@ -42,6 +42,8 @@ class ScaffoldRequest:
     # Resources whose identifying column is not `key`.
     keys: dict[str, str] = field(default_factory=dict)
     kind: Kind = Kind.FCT
+    # The answers to the engine questions, when the engine was chosen with them.
+    engine_choice: dict[str, bool] = field(default_factory=dict)
 
 
 def _environment(engine: Engine) -> Environment:
@@ -84,6 +86,7 @@ def plan(request: ScaffoldRequest, root: Path) -> dict[Path, str]:
         "keys": keys,
         "kind": request.kind.value,
         "engine": request.engine.value,
+        "engine_choice": request.engine_choice,
         "catalog": request.engine.catalog,
         "params": request.params,
         "dialect": SQLFLUFF_DIALECT[request.engine],

@@ -69,6 +69,22 @@
       "default": "duckdb",
       "description": "Engine dbt builds bronze, silver and gold on."
     },
+    "engine_choice": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The answers given to the questions of `vend engine` when the engine was chosen. `vend validate` warns when they lead to another engine than `engine`.",
+      "title": "Engine Choice"
+    },
     "schedule": {
       "anyOf": [
         {

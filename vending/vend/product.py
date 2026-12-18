@@ -136,6 +136,13 @@ class ProductSpec(BaseModel):
         default=Engine.DUCKDB,
         description="Engine dbt builds bronze, silver and gold on.",
     )
+    engine_choice: dict[str, bool] | None = Field(
+        default=None,
+        description=(
+            "The answers given to the questions of `vend engine` when the engine was chosen. "
+            "`vend validate` warns when they lead to another engine than `engine`."
+        ),
+    )
     schedule: str | None = Field(
         default=None,
         description=(

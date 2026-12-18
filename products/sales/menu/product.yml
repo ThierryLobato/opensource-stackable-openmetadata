@@ -2,6 +2,10 @@
 apiVersion: v1
 contract: contract.odcs.yaml
 engine: spark
+engine_choice:
+  other_domain: false
+  postgres: false
+  spark: true
 source:
   type: rest_api
   base_url: https://jaffle-shop.scalevector.ai/api/v1

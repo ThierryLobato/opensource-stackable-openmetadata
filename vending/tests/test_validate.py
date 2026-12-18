@@ -185,16 +185,15 @@ def test_reading_another_product_means_reading_its_contract(repo: Path) -> None:
     assert issues(repo, reader) == []
 
 
-def test_another_domain_is_read_where_the_engine_stores(repo: Path) -> None:
+@pytest.mark.parametrize("domain", ["sales", "finance"])
+def test_another_product_is_read_where_the_engine_stores(repo: Path, domain: str) -> None:
     # The orders of the fixture are built by DuckDB, so they are in the lake.
     for engine in (Engine.DUCKDB, Engine.TRINO, Engine.SPARK):
-        reader = reader_of_orders(
-            repo, f"on_{engine.value}", "finance", engine, "orders__fct_orders"
-        )
+        reader = reader_of_orders(repo, f"on_{engine.value}", domain, engine, "orders__fct_orders")
         assert issues(repo, reader) == []
-    reader = reader_of_orders(repo, "ledger", "finance", Engine.POSTGRES, "orders__fct_orders")
+    reader = reader_of_orders(repo, "ledger", domain, Engine.POSTGRES, "orders__fct_orders")
     assert any(
-        "a product on postgres reads another domain only in the warehouse" in issue
+        "a product on postgres reads other products only in the warehouse" in issue
         for issue in issues(repo, reader)
     )
 

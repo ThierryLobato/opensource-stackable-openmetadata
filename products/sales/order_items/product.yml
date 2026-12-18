@@ -3,8 +3,8 @@ apiVersion: v1
 contract: contract.odcs.yaml
 engine: duckdb
 engine_choice:
-  no_server: true
-  runs_often: true
+  reads_lake: true
+  on_a_laptop: true
 source:
   type: rest_api
   base_url: https://jaffle-shop.scalevector.ai/api/v1

@@ -18,7 +18,9 @@ from vend.product import Engine
 @dataclass(frozen=True)
 class Strength:
     key: str
-    # A statement about the product, as a question with yes or no for an answer.
+    # A statement about the product that, where it holds, speaks for the engine.
+    when: str
+    # The same as a question with yes or no for an answer.
     question: str
     # What the engine brings when the answer is yes.
     gain: str
@@ -44,6 +46,8 @@ class Profile:
     # What it reads of another domain, and how.
     reads_other_domain: str
     strengths: tuple[Strength, ...]
+    # How a model on it loads incrementally, as measured on this platform.
+    incremental: str
     # What holds for every product on this engine, whatever the product is.
     always: tuple[str, ...]
 
@@ -68,21 +72,26 @@ NOT_OFFERED = (
 )
 WHOLE = "whole, so only where the reading domain holds the right to all its columns and rows"
 
+# What holds for every product, whatever its engine.
+PLATFORM = (
+    "The templates build every table anew on each run. A model loads incrementally when its "
+    "own config says so: every engine can, adding and changing rows on a unique key, and the "
+    "table then stays the same table.",
+    "A table built anew is a new table on DuckDB, Trino and Postgres; Spark replaces it and "
+    "keeps it. A pipeline of another domain that reads a new table directly gets it back in "
+    "the next round of the access sync, up to two minutes later; its DAG retries for that.",
+)
+
 LIMITS = (
     Limit(
-        "beyond_one_machine",
-        "the data is more than one machine can hold",
-        "Is the data more than one machine can hold?",
-        (Engine.DUCKDB, Engine.SPARK, Engine.POSTGRES),
-        "DuckDB and Spark run inside one task here, and Postgres on one server",
-    ),
-    Limit(
         "always_readable",
-        "readers must never miss the table while it is rebuilt",
-        "Must readers never miss the table while it is rebuilt?",
-        (Engine.DUCKDB,),
-        "DuckDB drops the table and then creates it; a build that fails in between leaves "
-        "no table until the next run that succeeds",
+        "readers must never miss the table while it is built anew in full",
+        "Must readers never miss the table while it is built anew in full?",
+        (Engine.DUCKDB, Engine.TRINO),
+        "DuckDB drops the table and then creates it, Trino builds a new one and renames it "
+        "into place: for a moment there is no table, measured at 0.2 seconds, and a DuckDB "
+        "build that fails in between leaves none. A model that loads incrementally keeps its "
+        "table on both",
     ),
     Limit(
         "fields_by_themselves",
@@ -100,18 +109,18 @@ LIMITS = (
         "Postgres keeps its tables in the database `warehouse`",
     ),
     Limit(
-        "other_domain_lake",
-        "the product reads tables another domain keeps in the lake",
-        "Does the product read tables another domain keeps in the lake?",
+        "reads_lake",
+        "the product reads tables of other products that are kept in the lake",
+        "Does the product read tables of other products that are kept in the lake?",
         (Engine.POSTGRES,),
-        "Postgres does not read the lake",
+        "a model on Postgres reads only the warehouse, in its own domain as in another",
     ),
     Limit(
-        "other_domain_warehouse",
-        "the product reads tables another domain keeps in the warehouse",
-        "Does the product read tables another domain keeps in the warehouse?",
+        "reads_warehouse",
+        "the product reads tables of other products that are kept in the warehouse",
+        "Does the product read tables of other products that are kept in the warehouse?",
         (Engine.DUCKDB, Engine.TRINO, Engine.SPARK),
-        "a model on a lake engine refers to tables in the lake only",
+        "a model on a lake engine reads only the lake, in its own domain as in another",
     ),
     Limit(
         "other_domain_partly",
@@ -130,17 +139,25 @@ PROFILES = {
         f"Tables in the lake, {WHOLE}",
         (
             Strength(
-                "no_server",
-                "Should the product build without waiting on a shared server?",
-                "runs inside the task itself: no cluster to wait for or to share",
+                "runs_often",
+                "it runs at least once an hour, so start-up time counts",
+                "Does it run at least once an hour, so that start-up time counts?",
+                "the fastest start of the four: it runs inside the task, with no server or "
+                "session to start",
             ),
             Strength(
-                "runs_often",
-                "Does the product run often, so that seconds of start-up count?",
-                "the fastest start of the four",
+                "on_a_laptop",
+                "the team wants to build and test it on a laptop in seconds",
+                "Does the team want to build and test it on a laptop, in seconds?",
+                "one library: the build that runs in the task runs on a laptop as it is",
             ),
         ),
-        ("Every run rebuilds the table in full; there are no incremental models.",),
+        "`delete+insert` on a unique key",
+        (
+            "Runs inside the Airflow task, within the memory that task has.",
+            "Not a server OpenMetadata can read: the catalog reads its tables in the lake "
+            "through Trino, so its database service there carries the type Trino.",
+        ),
     ),
     Engine.TRINO: Profile(
         "Trino",
@@ -150,15 +167,19 @@ PROFILES = {
         (
             Strength(
                 "large_joins",
-                "Does the product join large tables or many products?",
+                "it joins large tables, or tables of several products",
+                "Does it join large tables, or tables of several products?",
                 "built for large queries and joins over many tables",
             ),
             Strength(
-                "consumers_sql",
-                "Should consumers be able to run the product's SQL as it is?",
-                "the engine consumers query with: what the product builds is what they run",
+                "scale_out",
+                "its build must be able to grow by adding machines, without changing the product",
+                "Must its build be able to grow by adding machines, without changing the product?",
+                "a server that grows by adding workers; here it has one node",
             ),
         ),
+        "`merge` on a unique key, with `views_enabled=false`: the catalog of the lake takes no "
+        "view from Trino",
         ("Shares the one Trino node with the contract tests and with the people who query.",),
     ),
     Engine.SPARK: Profile(
@@ -167,19 +188,24 @@ PROFILES = {
         f"Tables in the lake, {WHOLE}",
         (
             Strength(
-                "spark_logic",
-                "Is there Spark logic the product should reuse?",
-                "Spark logic a team already has runs as it is",
+                "spark_code",
+                "there is Spark code, PySpark or Spark SQL, the product should reuse",
+                "Is there Spark code, PySpark or Spark SQL, the product should reuse?",
+                "Spark code a team already has runs as it is",
             ),
             Strength(
-                "spark_sql",
-                "Does the product need Spark SQL, or does the team work in Spark?",
-                "Spark SQL with its functions, for a team that knows them",
+                "to_a_cluster",
+                "it is meant to move to a Spark cluster or Databricks later",
+                "Is it meant to move to a Spark cluster or Databricks later?",
+                "the same models run on a Spark cluster; here Spark runs as a local session",
             ),
         ),
+        "`merge` on a unique key",
         (
             "Runs as a local session inside the Airflow worker: slow to start and no cluster "
             "behind it.",
+            "Not a server OpenMetadata can read: the catalog reads its tables in the lake "
+            "through Trino, so its database service there carries the type Trino.",
         ),
     ),
     Engine.POSTGRES: Profile(
@@ -189,17 +215,20 @@ PROFILES = {
         (
             Strength(
                 "in_postgres",
-                "Must the tables of the product be in a Postgres database?",
+                "the product is meant for a Postgres database, such as one an application uses",
+                "Is the product meant for a Postgres database, such as one an application uses?",
                 "the tables are in Postgres itself, under a role of the product's own domain",
             ),
             Strength(
                 "postgres_tools",
-                "Do the team or its tools work in Postgres?",
-                "known by most teams, and their tools connect to it directly",
+                "the team writes and tests its SQL in Postgres",
+                "Does the team write and test its SQL in Postgres?",
+                "known by most teams: the same SQL runs in their own Postgres",
             ),
         ),
+        "`merge` on a unique key",
         (
-            "Reads only its own landing data; products on other engines read it through Trino.",
+            "People read it through Trino; a product on a lake engine does not read it.",
             "Shares a server with the platform's own databases here.",
         ),
     ),
@@ -264,10 +293,13 @@ def describe(engine: Engine) -> str:
     profile = PROFILES[engine]
     good = "\n".join(f"- {_sentence(strength.gain)}" for strength in profile.strengths)
     limits = "\n".join(f"- {stop}" for stop in stops(engine))
+    platform = "\n".join(f"- {text}" for text in PLATFORM)
     return (
         f"**Stores as**\n\n{profile.stores}.\n\n"
         f"**Reads of another domain**\n\n{profile.reads_other_domain}.\n\n"
-        f"**Good at**\n\n{good}\n\n**Limits on this platform**\n\n{limits}"
+        f"**Loads incrementally with**\n\n{_sentence(profile.incremental)}\n\n"
+        f"**Good at**\n\n{good}\n\n**Limits on this platform**\n\n{limits}\n\n"
+        f"**On every engine**\n\n{platform}"
     )
 
 
@@ -298,6 +330,7 @@ def explain(advice: Advice) -> str:
     for engine in advice.engines:
         lines += ["", f"what holds for every product on {PROFILES[engine].title}:"]
         lines += [f"  - {text}" for text in PROFILES[engine].always]
+    lines += ["", "what holds on every engine:", *(f"  - {text}" for text in PLATFORM)]
     lines += ["", "the choice stays with the team: --engine takes any of the four"]
     return "\n".join(lines)
 
@@ -309,56 +342,58 @@ def compare() -> str:
         lines += [f"{profile.title} (engine: {engine.value})"]
         lines += [f"  stores as: {profile.stores}"]
         lines += [f"  reads of another domain: {profile.reads_other_domain}"]
+        lines += [f"  loads incrementally with: {profile.incremental}"]
         lines += [f"  + {strength.gain}" for strength in profile.strengths]
         lines += [f"  - {stop}" for stop in stops(engine)]
         lines += [""]
+    lines += ["On every engine:", *(f"  - {text}" for text in PLATFORM), ""]
     return "\n".join([*lines, NOT_OFFERED])
-
-
-def _wrapped(text: str, width: int = 30) -> str:
-    lines, line = [], ""
-    for word in text.split():
-        if line and len(line) + len(word) + 1 > width:
-            lines.append(line)
-            line = word
-        else:
-            line = f"{line} {word}".strip()
-    return "<br/>".join([*lines, line])
-
-
-def mermaid() -> str:
-    lines = [
-        "flowchart LR",
-        '    limits["First the limits:<br/>a yes rules an engine out"]',
-        '    count["Then the strengths:<br/>of the engines left,<br/>the one with the most wins"]',
-        "    limits --> count",
-    ]
-    for limit in LIMITS:
-        lines.append(f'    limits --> {limit.key}["{_wrapped(limit.question)}"]')
-        lines += [f"    {limit.key} -. rules out .-> {engine.value}" for engine in limit.rules_out]
-    for engine, profile in PROFILES.items():
-        for strength in profile.strengths:
-            lines.append(f'    count --> {strength.key}["{_wrapped(strength.question)}"]')
-            lines.append(f"    {strength.key} -- yes --> {engine.value}")
-    lines += [f'    {engine.value}(["{profile.title}"])' for engine, profile in PROFILES.items()]
-    return "\n".join(lines)
 
 
 def markdown() -> str:
     """The section of the README that is generated from this file."""
+    engines = list(PROFILES)
+    limits = [
+        "| Limit: a yes rules out | " + " | ".join(PROFILES[e].title for e in engines) + " |",
+        "|---|" + "---|" * len(engines),
+        *(
+            f"| {limit.question} | "
+            + " | ".join("ruled out" if e in limit.rules_out else "" for e in engines)
+            + " |"
+            for limit in LIMITS
+        ),
+    ]
     rows = [
-        "| Engine | Stores as | Choose it when | Not when | Reads of another domain |",
+        "| Engine | Stores as | Choose it when | Reads of another domain "
+        "| Loads incrementally with |",
         "|---|---|---|---|---|",
     ]
     for engine, profile in PROFILES.items():
-        when = "<br/>".join(strength.question for strength in profile.strengths)
-        not_when = "<br/>".join(_sentence(limit.when) for limit in limits_of(engine))
+        when = "<br/>".join(_sentence(strength.when) for strength in profile.strengths)
         rows.append(
-            f"| `{engine.value}` | {profile.stores} | {when} | {not_when} | "
-            f"{profile.reads_other_domain} |"
+            f"| `{engine.value}` | {profile.stores} | {when} | {profile.reads_other_domain} | "
+            f"{_sentence(profile.incremental)} |"
         )
     always = [f"- **{profile.title}**: {' '.join(profile.always)}" for profile in PROFILES.values()]
     return "\n".join(
-        ["```mermaid", mermaid(), "```", "", *rows, "", "For every product on it:", "", *always]
-        + ["", NOT_OFFERED]
+        [
+            "First the limits: a yes rules an engine out.",
+            "",
+            *limits,
+            "",
+            "Then the strengths: of the engines left, the one with the most that hold is the "
+            "advice. A tie, or none that holds, leaves the choice to the team.",
+            "",
+            *rows,
+            "",
+            "For every product on it:",
+            "",
+            *always,
+            "",
+            "On every engine:",
+            "",
+            *(f"- {text}" for text in PLATFORM),
+            "",
+            NOT_OFFERED,
+        ]
     )

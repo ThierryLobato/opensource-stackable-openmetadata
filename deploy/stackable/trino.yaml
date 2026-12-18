@@ -88,6 +88,11 @@ spec:
   coordinators:
     config:
       resources: {memory: {limit: 2Gi}, cpu: {min: 250m, max: "2"}}
+    # The operator gives the heap 80% of the limit, which leaves too little outside it: the
+    # kernel stopped Trino on a MERGE of ten rows. Half the limit, as on compose.
+    jvmArgumentOverrides:
+      removeRegex: ["-Xm[sx].*"]
+      add: ["-Xms1g", "-Xmx1g"]
     configOverrides:
       # Stackable documents password, LDAP and OIDC web login. This platform's clients
       # present a token from the identity provider, so the token check is set by hand.

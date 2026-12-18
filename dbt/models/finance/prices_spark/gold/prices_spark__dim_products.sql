@@ -1,4 +1,6 @@
 -- sqlfluff:dialect:sparksql
+-- Loads incrementally: rows are added and changed on sku, and the table stays the same table.
+{{ config(materialized='incremental', unique_key='sku', incremental_strategy='merge') }}
 -- The menu is a table of the domain sales, read straight from the lake. The catalog gives
 -- this domain's pipeline that one table, because it may see all of its columns and rows.
 SELECT

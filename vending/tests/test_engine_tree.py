@@ -30,13 +30,13 @@ def test_the_strengths_of_an_engine_lead_to_it(engine: Engine) -> None:
 
 
 def test_the_engine_with_the_most_strengths_wins() -> None:
-    advice = engine_tree.advise({"no_server": True, "large_joins": True, "consumers_sql": True})
+    advice = engine_tree.advise({"runs_often": True, "large_joins": True, "scale_out": True})
     assert advice.engines == (Engine.TRINO,)
-    assert [s.key for s in advice.matched[Engine.DUCKDB]] == ["no_server"]
+    assert [s.key for s in advice.matched[Engine.DUCKDB]] == ["runs_often"]
 
 
 def test_a_tie_names_every_engine_that_fits() -> None:
-    advice = engine_tree.advise({"no_server": True, "in_postgres": True})
+    advice = engine_tree.advise({"runs_often": True, "in_postgres": True})
     assert advice.engines == (Engine.DUCKDB, Engine.POSTGRES)
     assert "no single advice: DuckDB and Postgres fit equally" in engine_tree.explain(advice)
 
@@ -48,16 +48,16 @@ def test_no_statement_that_holds_gives_no_advice() -> None:
 
 
 def test_a_limit_rules_an_engine_out_whatever_its_strengths() -> None:
-    advice = engine_tree.advise({"always_readable": True, "no_server": True, "runs_often": True})
+    advice = engine_tree.advise({"always_readable": True, "runs_often": True, "on_a_laptop": True})
     assert advice.engines == ()
     assert [limit.key for limit in advice.ruled_out[Engine.DUCKDB]] == ["always_readable"]
     assert "DuckDB: ruled out" in engine_tree.explain(advice)
 
 
-def test_no_engine_is_prescribed_for_reading_another_domain() -> None:
-    lake = engine_tree.advise({"other_domain_lake": True})
+def test_no_engine_is_prescribed_for_reading_other_products() -> None:
+    lake = engine_tree.advise({"reads_lake": True})
     assert [e for e, limits in lake.ruled_out.items() if limits] == [Engine.POSTGRES]
-    warehouse = engine_tree.advise({"other_domain_warehouse": True})
+    warehouse = engine_tree.advise({"reads_warehouse": True})
     assert warehouse.engines == (Engine.POSTGRES,)
     partly = engine_tree.advise({"other_domain_partly": True})
     assert partly.engines == (Engine.TRINO,)
@@ -69,7 +69,7 @@ def test_questions_of_an_engine_that_is_ruled_out_are_not_asked() -> None:
     while question := engine_tree.next_question(said):
         asked.append(question.key)
         said[question.key] = False
-    assert "in_postgres" not in asked and "no_server" in asked
+    assert "in_postgres" not in asked and "runs_often" in asked
 
 
 def test_the_catalog_text_names_what_an_engine_is_good_at_and_its_limits() -> None:
@@ -112,7 +112,7 @@ def test_new_never_picks_an_engine_by_itself(tmp_path: Path) -> None:
     assert nothing.exit_code == 1
     assert "give --engine" in nothing.output
     tie = CliRunner().invoke(
-        app, [*NEW, *answers("no_server", "spark_sql"), "--root", str(tmp_path)]
+        app, [*NEW, *answers("runs_often", "spark_code"), "--root", str(tmp_path)]
     )
     assert tie.exit_code == 1
     assert "choose one with --engine: duckdb, spark" in tie.output
@@ -120,7 +120,7 @@ def test_new_never_picks_an_engine_by_itself(tmp_path: Path) -> None:
 
 
 def test_the_team_may_choose_against_the_advice_and_validate_notes_it(tmp_path: Path) -> None:
-    said = [*answers("large_joins", "consumers_sql"), "--engine", "spark"]
+    said = [*answers("large_joins", "scale_out"), "--engine", "spark"]
     result = CliRunner().invoke(app, [*NEW, *said, "--root", str(tmp_path)])
     assert result.exit_code == 0, result.output
     directory = tmp_path / "products" / "sales" / "returns"
@@ -138,3 +138,18 @@ def test_the_comparison_says_how_each_engine_stores_and_that_delta_is_not_offere
     assert shown.count("stores as: Iceberg tables on Parquet files") == 3
     assert "stores as: Tables of Postgres itself" in shown
     assert "Delta Lake is not offered" in shown
+
+
+@pytest.mark.parametrize("engine", list(Engine))
+def test_the_limits_on_reading_a_store_are_the_rule_validate_applies(engine: Engine) -> None:
+    # `vend validate` refuses a ref() to a table outside the reader's own store.
+    for store in ("lake", "warehouse"):
+        limit = next(limit for limit in engine_tree.LIMITS if limit.key == f"reads_{store}")
+        assert (engine in limit.rules_out) == (engine.catalog != store)
+
+
+def test_every_strength_and_limit_is_a_statement_and_a_question() -> None:
+    for item in engine_tree.QUESTIONS:
+        assert item.question.endswith("?") and not item.when.endswith((".", "?"))
+    keys = [item.key for item in engine_tree.QUESTIONS]
+    assert len(keys) == len(set(keys))

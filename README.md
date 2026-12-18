@@ -174,7 +174,7 @@ has to name one. What sets them apart is what each is good at and where each sto
 is what the choice goes by, in two steps:
 
 1. **Limits.** Each is a question about the product; a yes rules out the engines that cannot
-   do it. What a product reads of another domain is among them.
+   do it. What a product reads of other products is among them.
 2. **Strengths.** Every engine has two, each a question again. Of the engines that are
    left, the one with the most answers of yes is the advice.
 
@@ -193,66 +193,37 @@ there is no advice and `vend new` wants an `--engine`: it never picks one by its
 answers rule out or do not call for, `vend validate` says so in a note and does not fail.
 
 <!-- engine-tree:start -->
-```mermaid
-flowchart LR
-    limits["First the limits:<br/>a yes rules an engine out"]
-    count["Then the strengths:<br/>of the engines left,<br/>the one with the most wins"]
-    limits --> count
-    limits --> beyond_one_machine["Is the data more than one<br/>machine can hold?"]
-    beyond_one_machine -. rules out .-> duckdb
-    beyond_one_machine -. rules out .-> spark
-    beyond_one_machine -. rules out .-> postgres
-    limits --> always_readable["Must readers never miss the<br/>table while it is rebuilt?"]
-    always_readable -. rules out .-> duckdb
-    limits --> fields_by_themselves["Must a new field of the source<br/>arrive in bronze without a<br/>change to the product?"]
-    fields_by_themselves -. rules out .-> trino
-    limits --> in_the_lake["Must the tables be in the<br/>lake, as Iceberg?"]
-    in_the_lake -. rules out .-> postgres
-    limits --> other_domain_lake["Does the product read tables<br/>another domain keeps in the<br/>lake?"]
-    other_domain_lake -. rules out .-> postgres
-    limits --> other_domain_warehouse["Does the product read tables<br/>another domain keeps in the<br/>warehouse?"]
-    other_domain_warehouse -. rules out .-> duckdb
-    other_domain_warehouse -. rules out .-> trino
-    other_domain_warehouse -. rules out .-> spark
-    limits --> other_domain_partly["Does it read another domain's<br/>table without the right to all<br/>its columns and rows?"]
-    other_domain_partly -. rules out .-> duckdb
-    other_domain_partly -. rules out .-> spark
-    other_domain_partly -. rules out .-> postgres
-    count --> no_server["Should the product build<br/>without waiting on a shared<br/>server?"]
-    no_server -- yes --> duckdb
-    count --> runs_often["Does the product run often, so<br/>that seconds of start-up<br/>count?"]
-    runs_often -- yes --> duckdb
-    count --> large_joins["Does the product join large<br/>tables or many products?"]
-    large_joins -- yes --> trino
-    count --> consumers_sql["Should consumers be able to<br/>run the product's SQL as it<br/>is?"]
-    consumers_sql -- yes --> trino
-    count --> spark_logic["Is there Spark logic the<br/>product should reuse?"]
-    spark_logic -- yes --> spark
-    count --> spark_sql["Does the product need Spark<br/>SQL, or does the team work in<br/>Spark?"]
-    spark_sql -- yes --> spark
-    count --> in_postgres["Must the tables of the product<br/>be in a Postgres database?"]
-    in_postgres -- yes --> postgres
-    count --> postgres_tools["Do the team or its tools work<br/>in Postgres?"]
-    postgres_tools -- yes --> postgres
-    duckdb(["DuckDB"])
-    trino(["Trino"])
-    spark(["Spark"])
-    postgres(["Postgres"])
-```
+First the limits: a yes rules an engine out.
 
-| Engine | Stores as | Choose it when | Not when | Reads of another domain |
+| Limit: a yes rules out | DuckDB | Trino | Spark | Postgres |
 |---|---|---|---|---|
-| `duckdb` | Iceberg tables on Parquet files, in the lake | Should the product build without waiting on a shared server?<br/>Does the product run often, so that seconds of start-up count? | The data is more than one machine can hold.<br/>Readers must never miss the table while it is rebuilt.<br/>The product reads tables another domain keeps in the warehouse.<br/>It reads another domain's table without the right to all its columns and rows. | Tables in the lake, whole, so only where the reading domain holds the right to all its columns and rows |
-| `trino` | Iceberg tables on Parquet files, in the lake | Does the product join large tables or many products?<br/>Should consumers be able to run the product's SQL as it is? | A new field of the source must arrive in bronze without a change to the product.<br/>The product reads tables another domain keeps in the warehouse. | Tables in the lake, through the policy engine: masked per column and filtered per row, so also with a right to part of a table |
-| `spark` | Iceberg tables on Parquet files, in the lake | Is there Spark logic the product should reuse?<br/>Does the product need Spark SQL, or does the team work in Spark? | The data is more than one machine can hold.<br/>The product reads tables another domain keeps in the warehouse.<br/>It reads another domain's table without the right to all its columns and rows. | Tables in the lake, whole, so only where the reading domain holds the right to all its columns and rows |
-| `postgres` | Tables of Postgres itself, in the database `warehouse` | Must the tables of the product be in a Postgres database?<br/>Do the team or its tools work in Postgres? | The data is more than one machine can hold.<br/>The tables must be in the lake, as Iceberg.<br/>The product reads tables another domain keeps in the lake.<br/>It reads another domain's table without the right to all its columns and rows. | Tables in the warehouse, whole, so only where the reading domain holds the right to all its columns and rows |
+| Must readers never miss the table while it is built anew in full? | ruled out | ruled out |  |  |
+| Must a new field of the source arrive in bronze without a change to the product? |  | ruled out |  |  |
+| Must the tables be in the lake, as Iceberg? |  |  |  | ruled out |
+| Does the product read tables of other products that are kept in the lake? |  |  |  | ruled out |
+| Does the product read tables of other products that are kept in the warehouse? | ruled out | ruled out | ruled out |  |
+| Does it read another domain's table without the right to all its columns and rows? | ruled out |  | ruled out | ruled out |
+
+Then the strengths: of the engines left, the one with the most that hold is the advice. A tie, or none that holds, leaves the choice to the team.
+
+| Engine | Stores as | Choose it when | Reads of another domain | Loads incrementally with |
+|---|---|---|---|---|
+| `duckdb` | Iceberg tables on Parquet files, in the lake | It runs at least once an hour, so start-up time counts.<br/>The team wants to build and test it on a laptop in seconds. | Tables in the lake, whole, so only where the reading domain holds the right to all its columns and rows | `delete+insert` on a unique key. |
+| `trino` | Iceberg tables on Parquet files, in the lake | It joins large tables, or tables of several products.<br/>Its build must be able to grow by adding machines, without changing the product. | Tables in the lake, through the policy engine: masked per column and filtered per row, so also with a right to part of a table | `merge` on a unique key, with `views_enabled=false`: the catalog of the lake takes no view from Trino. |
+| `spark` | Iceberg tables on Parquet files, in the lake | There is Spark code, PySpark or Spark SQL, the product should reuse.<br/>It is meant to move to a Spark cluster or Databricks later. | Tables in the lake, whole, so only where the reading domain holds the right to all its columns and rows | `merge` on a unique key. |
+| `postgres` | Tables of Postgres itself, in the database `warehouse` | The product is meant for a Postgres database, such as one an application uses.<br/>The team writes and tests its SQL in Postgres. | Tables in the warehouse, whole, so only where the reading domain holds the right to all its columns and rows | `merge` on a unique key. |
 
 For every product on it:
 
-- **DuckDB**: Every run rebuilds the table in full; there are no incremental models.
+- **DuckDB**: Runs inside the Airflow task, within the memory that task has. Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino.
 - **Trino**: Shares the one Trino node with the contract tests and with the people who query.
-- **Spark**: Runs as a local session inside the Airflow worker: slow to start and no cluster behind it.
-- **Postgres**: Reads only its own landing data; products on other engines read it through Trino. Shares a server with the platform's own databases here.
+- **Spark**: Runs as a local session inside the Airflow worker: slow to start and no cluster behind it. Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino.
+- **Postgres**: People read it through Trino; a product on a lake engine does not read it. Shares a server with the platform's own databases here.
+
+On every engine:
+
+- The templates build every table anew on each run. A model loads incrementally when its own config says so: every engine can, adding and changing rows on a unique key, and the table then stays the same table.
+- A table built anew is a new table on DuckDB, Trino and Postgres; Spark replaces it and keeps it. A pipeline of another domain that reads a new table directly gets it back in the next round of the access sync, up to two minutes later; its DAG retries for that.
 
 Delta Lake is not offered: the catalog of the lake speaks Iceberg only, and of the four engines only Spark and Trino write Delta in full. Both formats keep the data in Parquet.
 <!-- engine-tree:end -->

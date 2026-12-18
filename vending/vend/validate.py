@@ -189,10 +189,11 @@ def _dependency_issues(product: Product, dbt_dir: Path) -> list[str]:
                 f"ref('{model}') reads inside product {owner}; read a table of its contract"
             )
         store = known[owner].spec.engine.catalog
-        if known[owner].domain != product.domain and store != product.spec.engine.catalog:
+        # A ref() resolves in the reader's own store, in its own domain as in another.
+        if store != product.spec.engine.catalog:
             issues.append(
-                f"ref('{model}') reads domain {known[owner].domain} in the {store}; a product "
-                f"on {product.spec.engine.value} reads another domain only in the "
+                f"ref('{model}') reads {owner} in the {store}; a product on "
+                f"{product.spec.engine.value} reads other products only in the "
                 f"{product.spec.engine.catalog}"
             )
     upstream = dependencies.upstream_products(product, products, dbt_dir)

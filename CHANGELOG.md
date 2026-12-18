@@ -38,6 +38,23 @@ and recreate the cluster; both throw the data away.
 
 ### Changed
 
+- The engine tree rests on what was measured (ADR 0016). Its limits read as a matrix of
+  engines; each engine has two strengths that do not overlap, written as statements; what
+  holds on every engine is said once. The question about size is gone, and growing by
+  adding machines is a strength of Trino. Readers miss a table built anew in full on DuckDB
+  and Trino, not on Spark or Postgres. The questions have new names: `reads_lake`,
+  `reads_warehouse`, `on_a_laptop`, `scale_out`, `spark_code`, `to_a_cluster`; the example
+  products were answered again.
+- Every engine can load a model incrementally, and the tree says how per engine. The four
+  finance example products load their gold table incrementally.
+- `vend validate` refuses a `ref()` to the other store within a domain too, where it used
+  to fail at the build.
+- Trino on Kubernetes has its heap at half its memory limit, as on compose. With 80% the
+  kernel stopped it under a `merge`.
+- `docs/architecture.md` shows the current platform: bronze on the product's engine, the
+  warehouse, the three Trino catalogs, direct reads per table, Superset, and a database
+  service per engine in OpenMetadata.
+
 - The README is the start only: the catalog, access, architecture, Kubernetes, the
   semantic model and development each have a page under `docs/`.
 - No engine is the default. `engine` is required in `product.yml`, and `vend new` without

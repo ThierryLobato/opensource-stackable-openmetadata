@@ -3,8 +3,7 @@ apiVersion: v1
 contract: contract.odcs.yaml
 engine: postgres
 engine_choice:
-  other_domain_warehouse: true
-  in_postgres: true
+  reads_warehouse: true
   postgres_tools: true
 source:
   type: rest_api

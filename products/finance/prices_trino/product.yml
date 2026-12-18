@@ -3,9 +3,8 @@ apiVersion: v1
 contract: contract.odcs.yaml
 engine: trino
 engine_choice:
-  other_domain_lake: true
+  reads_lake: true
   large_joins: true
-  consumers_sql: true
 source:
   type: rest_api
   base_url: https://jaffle-shop.scalevector.ai/api/v1

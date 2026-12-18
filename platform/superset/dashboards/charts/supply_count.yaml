@@ -1,0 +1,14 @@
+slice_name: Supplies
+description: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  metric: supply_count
+  y_axis_format: SMART_NUMBER
+  adhoc_filters: []
+query_context: null
+cache_timeout: null
+uuid: 4e90b5c4-9ad2-5fbb-a2ed-959d027429e9
+version: 1.0.0
+dataset_uuid: 38edfa82-8b96-5b29-89f8-98eb06325d78
+is_managed_externally: true

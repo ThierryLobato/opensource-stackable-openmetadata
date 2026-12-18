@@ -6,6 +6,8 @@ import trino
 
 REVENUE = "lake.sales__gold.orders__fct_revenue_per_day"
 CUSTOMERS = "lake.sales__gold.customers__dim_customers"
+# Built by Postgres and kept in the warehouse; read through Trino like the others.
+SUPPLIES = "warehouse.sales__gold.supplies__dim_supplies"
 
 st.set_page_config(page_title="Sales overview")
 token = identity.access_token()
@@ -40,6 +42,13 @@ try:
     customers = identity.query(
         token, f"SELECT count(*) AS customers, count(customer_name) AS named FROM {CUSTOMERS}"
     ).iloc[0]
+    supplies = identity.query(
+        token,
+        f"""
+        SELECT count(*) AS supplies, count_if(is_perishable) AS perishable, count(cost) AS priced
+        FROM {SUPPLIES}
+        """,
+    ).iloc[0]
 except trino.exceptions.TrinoUserError as error:
     st.error(f"Trino refused the query for {person}: {error.message}")
     st.stop()
@@ -64,3 +73,10 @@ else:
 
 if customers["named"] == 0 and customers["customers"] > 0:
     st.info("Customer names are masked for you: the contract classifies them as confidential.")
+
+st.subheader("Supplies")
+in_stock, perishable = st.columns(2)
+in_stock.metric("Supplies", f"{int(supplies['supplies']):,}")
+perishable.metric("Perishable", f"{int(supplies['perishable']):,}")
+if supplies["priced"] == 0 and supplies["supplies"] > 0:
+    st.info("Supply costs are masked for you: the contract classifies them as confidential.")

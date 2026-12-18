@@ -13,12 +13,11 @@ WITH ranked AS (
 )
 
 SELECT
-    CAST(landed.id AS TEXT) AS supply_id,
+    CAST(landed.id AS TEXT) AS id,
     CAST(landed.sku AS TEXT) AS sku,
-    CAST(landed.name AS TEXT) AS supply_name,
-    -- The source sends costs in cents.
-    CAST(landed.cost / 100 AS NUMERIC(18, 2)) AS cost,  -- noqa: RF04
-    CAST(landed.perishable AS BOOLEAN) AS is_perishable,
+    CAST(landed.name AS TEXT) AS name,  -- noqa: RF04
+    CAST(landed.cost AS NUMERIC(18, 2)) AS cost,  -- noqa: RF04
+    CAST(landed.perishable AS BOOLEAN) AS perishable,
     landed._dlt_load_id AS load_id,
     landed._loaded_at
 FROM {{ ref('supplies__raw_supplies') }} AS landed

@@ -1,5 +1,6 @@
 dashboard_title: Sales revenue
-description: Revenue of the sales domain, from the metrics its products define.
+description: Revenue of the sales domain and what its menu is made of, from the metrics
+  its products define.
 css: null
 slug: sales-revenue
 uuid: a8246f71-4b1c-5f01-9b63-7b71be82dc9d
@@ -21,6 +22,7 @@ position:
     children:
     - ROW-totals
     - ROW-trends
+    - ROW-supplies
     parents:
     - ROOT_ID
   ROW-totals:
@@ -116,6 +118,45 @@ position:
     - ROOT_ID
     - GRID_ID
     - ROW-trends
+  ROW-supplies:
+    type: ROW
+    id: ROW-supplies
+    children:
+    - CHART-supply_count
+    - CHART-perishable_supply_count
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+  CHART-supply_count:
+    type: CHART
+    id: CHART-supply_count
+    children: []
+    meta:
+      chartId: 6
+      uuid: 4e90b5c4-9ad2-5fbb-a2ed-959d027429e9
+      sliceName: Supplies
+      width: 4
+      height: 20
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-supplies
+  CHART-perishable_supply_count:
+    type: CHART
+    id: CHART-perishable_supply_count
+    children: []
+    meta:
+      chartId: 7
+      uuid: dd812aee-e7f7-5bd6-bcaf-27436f5fa591
+      sliceName: Perishable supplies
+      width: 4
+      height: 20
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-supplies
 metadata:
   native_filter_configuration: []
   cross_filters_enabled: true

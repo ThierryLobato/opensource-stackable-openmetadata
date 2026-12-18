@@ -1,7 +1,8 @@
 # What the catalog sync tells OpenMetadata about this app.
 title: Sales overview
-description: Orders and revenue per day, for the consumers of the sales domain.
+description: Orders, revenue per day and supplies, for the consumers of the sales domain.
 domain: sales
 reads:
   - sales/orders
   - sales/customers
+  - sales/supplies

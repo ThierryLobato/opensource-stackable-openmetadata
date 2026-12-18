@@ -1,0 +1,14 @@
+slice_name: Perishable supplies
+description: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  metric: perishable_supply_count
+  y_axis_format: SMART_NUMBER
+  adhoc_filters: []
+query_context: null
+cache_timeout: null
+uuid: dd812aee-e7f7-5bd6-bcaf-27436f5fa591
+version: 1.0.0
+dataset_uuid: 38edfa82-8b96-5b29-89f8-98eb06325d78
+is_managed_externally: true

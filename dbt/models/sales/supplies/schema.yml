@@ -6,7 +6,7 @@ models:
   - name: supplies__supplies
     description: "One row per supply per sku, latest load wins. Built by Postgres."
     columns:
-      - name: supply_id
+      - name: id
         data_tests: [not_null]
       - name: sku
         data_tests: [not_null]

@@ -1,14 +1,23 @@
 """product.yml: how the platform builds a data product."""
 
 import ipaddress
+import re
 import urllib.parse
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+)
 
 from vend import naming
 from vend.contract import Contract, load_contract
@@ -56,6 +65,20 @@ def is_valid_schedule(schedule: str) -> bool:
     return len(fields) == 5 and all(
         _cron_field(field, *limits) for field, limits in zip(fields, _CRON_FIELDS, strict=True)
     )
+
+
+# A path that reaches a task command as text: nothing a shell or a template reads.
+_PATH = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def _plain_name(name: str) -> str:
+    # Domain and product come from directory names and reach task commands the same way.
+    if not naming.is_valid_name(name):
+        raise ValueError(f"directory '{name}' must be lowercase snake_case without '__'")
+    return name
+
+
+_NAME = TypeAdapter(Annotated[str, AfterValidator(_plain_name)])
 
 
 def _no_template(value: str) -> str:
@@ -155,8 +178,11 @@ class ProductSpec(BaseModel):
     @classmethod
     def _contract_beside_the_product(cls, contract: str) -> str:
         path = PurePosixPath(contract.replace("\\", "/"))
-        if path.is_absolute() or ".." in path.parts or ":" in contract:
-            raise ValueError("the contract is a file inside the product's own directory")
+        if path.is_absolute() or ".." in path.parts or not _PATH.match(_no_template(contract)):
+            raise ValueError(
+                "the contract is a file inside the product's own directory, named with "
+                "letters, digits, '.', '_', '-' and '/'"
+            )
         return contract
 
     @field_validator("schedule")
@@ -198,8 +224,8 @@ def load_product(directory: Path) -> Product:
     """Load products/<domain>/<product>/; raises on a missing or invalid file."""
     spec = ProductSpec.model_validate(yaml.safe_load((directory / PRODUCT_FILE).read_text()))
     return Product(
-        domain=directory.parent.name,
-        name=directory.name,
+        domain=_NAME.validate_python(directory.parent.name),
+        name=_NAME.validate_python(directory.name),
         directory=directory,
         spec=spec,
         contract=load_contract(directory / spec.contract),

@@ -28,14 +28,6 @@ def _format(error: ValidationError) -> list[str]:
     ]
 
 
-def _name_issues(product: Product) -> list[str]:
-    issues = []
-    for kind, name in (("domain", product.domain), ("product", product.name)):
-        if not naming.is_valid_name(name):
-            issues.append(f"{kind} directory '{name}' must be lowercase snake_case without '__'")
-    return issues
-
-
 def _contract_issues(product: Product) -> list[str]:
     contract = product.contract
     issues = []
@@ -299,8 +291,7 @@ def validate_product(
         return _format(error)
 
     issues = (
-        _name_issues(product)
-        + _engine_choice_issues(product)
+        _engine_choice_issues(product)
         + _contract_issues(product)
         + _model_issues(product, dbt_dir)
         + _landing_issues(product, dbt_dir)

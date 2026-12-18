@@ -57,6 +57,8 @@ def test_schedule_accepted(schedule: str) -> None:
         {"source": {**SOURCE, "params": {"{% raw %}": "x"}}},
         {"contract": "../../finance/ledger/contract.odcs.yaml"},
         {"contract": "/etc/passwd"},
+        {"contract": "{{ conn.domain_finance.password }}.yaml"},
+        {"contract": "contract $(id).yaml"},
     ],
 )
 def test_invalid_spec_rejected(override: dict) -> None:
@@ -87,3 +89,9 @@ def test_product_file_states_its_format_version() -> None:
         ProductSpec.model_validate({"engine": "duckdb", "source": SOURCE})
     with pytest.raises(ValidationError):
         ProductSpec.model_validate({"apiVersion": "v2", "engine": "duckdb", "source": SOURCE})
+
+
+def test_a_directory_name_that_is_not_a_name_is_not_a_product(product_dir: Path) -> None:
+    renamed = product_dir.rename(product_dir.parent / "{{ conn.x.password }}")
+    with pytest.raises(ValidationError):
+        load_product(renamed)

@@ -8,7 +8,11 @@ This script reads them and makes sure that:
 - the catalog is bootstrapped and has its warehouse;
 - every domain has its three namespaces;
 - every group is a role in the catalog: owners may create and change tables in the
-  domain's namespaces, consumers may read its gold namespace;
+  domain's namespaces, consumers get nothing there and read through Trino;
+- a pipeline of another domain may read a gold table directly, in the lake or the
+  warehouse, only while it holds every group that shows the whole table. These rights
+  are read from the lake and the warehouse themselves, so one on a table that no
+  contract offers any more goes too;
 - the service identities in a group are members of that role. People are not: they
   reach data through Trino only, where columns can be masked;
 - the policy engine behind Trino knows who is in which group and how the contracts
@@ -25,8 +29,9 @@ This script reads them and makes sure that:
   warehouse. Namespaces, schemas and their tables are never dropped, they only become
   unreachable.
 
-A domain that fails does not stop the others, and nothing is withdrawn in a round in
-which a domain failed or in which most domains seem to have disappeared at once.
+A domain that fails does not stop the others. Nothing is withdrawn in a round in which
+most domains seem to have disappeared at once; in a round in which a domain failed only
+the direct reads are, as those are cheap to give back.
 
 Safe to repeat; with `--every <seconds>` it keeps repeating, so a change in the identity
 provider takes effect without a restart. It is the only component that holds the
@@ -659,17 +664,42 @@ def pipeline_identities(
     return held, ids
 
 
+def catalog_pages(catalog: Api, path: str, key: str) -> list[Any]:
+    """Every entry of a paged list of the catalog's Iceberg API."""
+    found: list[Any] = []
+    page = ""
+    while True:
+        result = catalog.call("GET", f"{path}?pageSize={PAGE}{page}")
+        found += result.get(key) or []
+        if not result.get(key) or not result.get("next-page-token"):
+            return found
+        page = f"&pageToken={result['next-page-token']}"
+
+
+def lake_gold_tables(catalog: Api, warehouse_id: str) -> list[tuple[str, str]]:
+    """Schema and name of every table in a gold namespace, whatever the contracts say."""
+    base = f"/catalog/v1/{warehouse_id}/namespaces"
+    schemas = [
+        namespace[0]
+        for namespace in catalog_pages(catalog, base, "namespaces")
+        if len(namespace) == 1 and namespace[0].endswith("__gold")
+    ]
+    return [
+        (schema, found["name"])
+        for schema in schemas
+        for found in catalog_pages(catalog, f"{base}/{schema}/tables", "identifiers")
+    ]
+
+
 def share_lake_table(
-    catalog: Api, warehouse_id: str, table: policy.GoldTable, users: set[str], withdraw: bool
+    catalog: Api, warehouse_id: str, schema: str, table: str, users: set[str], withdraw: bool
 ) -> None:
-    """Make the pipelines that read a lake table directly exactly these."""
+    """Make the pipelines of other domains that read a lake table directly exactly these."""
     loaded = catalog.call(
-        "GET",
-        f"/catalog/v1/{warehouse_id}/namespaces/{table.schema}/tables/{table.table}",
-        ok=(404,),
+        "GET", f"/catalog/v1/{warehouse_id}/namespaces/{schema}/tables/{table}", ok=(404,)
     )
-    # Not built yet. A table that is built anew is a new table to the catalog, so a reader
-    # gets it back in the round after the build.
+    # A table that is built anew is a new table to the catalog, so a reader gets it back
+    # in the round after the build.
     table_id = loaded.get("metadata", {}).get("table-uuid")
     if not table_id:
         return
@@ -680,70 +710,133 @@ def share_lake_table(
         if one["type"] in SHARED and "user" in one
     }
     wanted = {(action, user) for user in users for action in SHARED}
-    grant(catalog, path, [{"type": action, "user": user} for action, user in wanted - held])
-    for action, user in (held - wanted) if withdraw else ():
+    give, take = policy.reconcile(held, wanted, withdraw)
+    grant(catalog, path, [{"type": action, "user": user} for action, user in give])
+    for action, user in take:
         catalog.call("POST", path, {"deletes": [{"type": action, "user": user}]})
-    if wanted - held or (withdraw and held - wanted):
-        print(
-            f"catalog: {table.schema}.{table.table} is read directly by "
-            f"{len(users)} other domain(s)"
-        )
+    if give or take:
+        print(f"catalog: {schema}.{table} is read directly by {len(users)} other domain(s)")
 
 
-def share_warehouse_tables(shared: dict[policy.GoldTable, set[str]], withdraw: bool) -> None:
-    """The same for the tables in Postgres: a grant per table to the role of a domain."""
+def share_lake_tables(
+    catalog: Api, warehouse_id: str, wanted: dict[tuple[str, str], set[str]], withdraw: bool
+) -> list[str]:
+    """Every gold table in the lake, so that a right outlives no contract; returns failures."""
+    failed = []
+    for schema, table in lake_gold_tables(catalog, warehouse_id):
+        try:
+            share_lake_table(
+                catalog, warehouse_id, schema, table, wanted.get((schema, table), set()), withdraw
+            )
+        except SYNC_ERRORS as error:
+            failed.append(f"{schema}.{table}")
+            print(f"catalog: sharing {schema}.{table} failed, the others go on: {error}")
+    return failed
+
+
+# Every SELECT on a table and every USAGE on a schema in a gold schema, read from the
+# rights themselves rather than from what this script once gave.
+WAREHOUSE_TABLE_RIGHTS = """
+    SELECT n.nspname, c.relname, r.rolname
+    FROM pg_class AS c
+    JOIN pg_namespace AS n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+    JOIN pg_roles AS r ON r.oid = a.grantee
+    WHERE RIGHT(n.nspname, 6) = '__gold' AND a.privilege_type = 'SELECT'
+"""
+WAREHOUSE_SCHEMA_RIGHTS = """
+    SELECT n.nspname, r.rolname
+    FROM pg_namespace AS n
+    CROSS JOIN LATERAL aclexplode(n.nspacl) AS a
+    JOIN pg_roles AS r ON r.oid = a.grantee
+    WHERE RIGHT(n.nspname, 6) = '__gold' AND a.privilege_type = 'USAGE'
+"""
+
+
+def other_domain(schema: str, role: str) -> bool:
+    """Whether a role is that of a domain other than the one owning the schema."""
+    return bool(WAREHOUSE_ROLE.match(role)) and role != f"domain_{schema.removesuffix('__gold')}"
+
+
+def share_warehouse_tables(wanted: set[tuple[str, str, str]], withdraw: bool) -> list[str]:
+    """The same for Postgres: SELECT per table and USAGE on its schema to a domain's role."""
+    failed = []
     with warehouse() as connection:
-        for table, domains_ in shared.items():
-            name = sql.Identifier(table.schema, table.table)
-            exists = connection.execute(
-                "SELECT to_regclass(%s)", (f"{table.schema}.{table.table}",)
-            ).fetchone()
-            if exists is None or exists[0] is None:
+        known = {role for (role,) in connection.execute("SELECT rolname FROM pg_roles")}
+        tables = {
+            (schema, table)
+            for schema, table in connection.execute(
+                "SELECT schemaname, tablename FROM pg_tables WHERE RIGHT(schemaname, 6) = '__gold'"
+            )
+        }
+        wanted = {(s, t, r) for s, t, r in wanted if (s, t) in tables and r in known}
+        held = {
+            (s, t, r)
+            for s, t, r in connection.execute(WAREHOUSE_TABLE_RIGHTS)
+            if other_domain(s, r)
+        }
+        give, take = policy.reconcile(held, wanted, withdraw)
+        usage_held = {
+            (s, r) for s, r in connection.execute(WAREHOUSE_SCHEMA_RIGHTS) if other_domain(s, r)
+        }
+        usage_give, usage_take = policy.reconcile(
+            usage_held, {(s, r) for s, _, r in wanted}, withdraw
+        )
+        statements = (
+            [("GRANT USAGE ON SCHEMA {} TO {}", (s,), r) for s, r in usage_give]
+            + [("GRANT SELECT ON {} TO {}", (s, t), r) for s, t, r in give]
+            + [("REVOKE SELECT ON {} FROM {}", (s, t), r) for s, t, r in take]
+            + [("REVOKE USAGE ON SCHEMA {} FROM {}", (s,), r) for s, r in usage_take]
+        )
+        for statement, name, role in statements:
+            target = ".".join(name)
+            try:
+                connection.execute(
+                    sql.SQL(statement).format(sql.Identifier(*name), sql.Identifier(role))
+                )
+            except psycopg.Error as error:
+                failed.append(target)
+                print(f"warehouse: {statement.split()[0]} on {target} failed: {error}")
                 continue
-            held = {
-                grantee
-                for (grantee,) in connection.execute(
-                    "SELECT grantee FROM information_schema.role_table_grants "
-                    "WHERE table_schema = %s AND table_name = %s AND privilege_type = 'SELECT'",
-                    (table.schema, table.table),
-                ).fetchall()
-                if WAREHOUSE_ROLE.match(grantee) and grantee != f"domain_{table.domain}"
-            }
-            wanted = {f"domain_{domain}" for domain in domains_}
-            known = {
-                role for (role,) in connection.execute("SELECT rolname FROM pg_roles").fetchall()
-            }
-            for role in (wanted - held) & known:
-                connection.execute(
-                    sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
-                        sql.Identifier(table.schema), sql.Identifier(role)
-                    )
-                )
-                connection.execute(
-                    sql.SQL("GRANT SELECT ON {} TO {}").format(name, sql.Identifier(role))
-                )
-                print(f"warehouse: {table.schema}.{table.table} is read directly by {role}")
-            for role in (held - wanted) if withdraw else ():
-                connection.execute(
-                    sql.SQL("REVOKE SELECT ON {} FROM {}").format(name, sql.Identifier(role))
-                )
-                print(f"warehouse: {role} no longer reads {table.schema}.{table.table}")
+            print(f"warehouse: {statement.format(target, role)}")
+        # A REVOKE takes away only what the owner gave; one given by someone else stays
+        # without an error, so it is read back.
+        stayed = {
+            (s, t, r) for s, t, r in connection.execute(WAREHOUSE_TABLE_RIGHTS) if (s, t, r) in take
+        }
+        for schema, table, role in sorted(stayed):
+            failed.append(f"{schema}.{table}")
+            print(f"warehouse: {role} still reads {schema}.{table}; not given by its owner")
+    return failed
 
 
 def share_tables(
     catalog: Api, warehouse_id: str, groups: dict[str, list[dict[str, str]]], withdraw: bool
-) -> None:
-    """Let a pipeline read a table of another domain directly where it may see all of it."""
+) -> list[str]:
+    """Let a pipeline read a table of another domain directly where it may see all of it.
+
+    Returns what failed. Each store goes on when the other fails, and each table when
+    another table fails.
+    """
     held, ids = pipeline_identities(groups)
-    in_warehouse: dict[policy.GoldTable, set[str]] = {}
-    for table in policy.gold_tables(PRODUCTS):
-        readers = policy.direct_readers(table, held)
-        if table.store == WAREHOUSE_DATABASE:
-            in_warehouse[table] = readers
+    lake: dict[tuple[str, str], set[str]] = {}
+    in_warehouse: set[tuple[str, str, str]] = set()
+    for store, schema, table, domain in policy.shares(policy.gold_tables(PRODUCTS), held):
+        if store == WAREHOUSE_DATABASE:
+            in_warehouse.add((schema, table, f"domain_{domain}"))
         else:
-            users = {ids[domain] for domain in readers}
-            share_lake_table(catalog, warehouse_id, table, users, withdraw)
-    share_warehouse_tables(in_warehouse, withdraw)
+            lake.setdefault((schema, table), set()).add(ids[domain])
+    failed: list[str] = []
+    for name, share in (
+        ("lake", lambda: share_lake_tables(catalog, warehouse_id, lake, withdraw)),
+        ("warehouse", lambda: share_warehouse_tables(in_warehouse, withdraw)),
+    ):
+        try:
+            failed += share()
+        except SYNC_ERRORS as error:
+            failed.append(f"shared tables in the {name}")
+            print(f"shared tables in the {name}: failed, the rest goes on: {error}")
+    return failed
 
 
 def most_domains_gone(groups: dict[str, list[dict[str, str]]], roles: dict[str, str]) -> bool:
@@ -788,12 +881,11 @@ def main() -> None:
             continue
         identities |= found
         landing |= keys
+    # A direct read is taken away whatever else failed: it needs only the identity
+    # provider's answer, read in full above, and it comes back in the next round.
+    shared_failed = share_tables(catalog, warehouse_id, groups, withdraw)
     withdraw = withdraw and not failed
-    try:
-        share_tables(catalog, warehouse_id, groups, withdraw)
-    except SYNC_ERRORS as error:
-        failed.append("shared tables")
-        print(f"shared tables: failed, the rest goes on: {error}")
+    failed += shared_failed
 
     # Trino reaches the catalog as one identity for all its users, so it holds rights on
     # the whole warehouse; what each user may do is decided by the policy engine.
@@ -849,7 +941,7 @@ def main() -> None:
             print(f"airflow: removed connection {name}, its domain is gone")
     print(f"airflow: stored connections {', '.join(sorted(connections)) or '(none)'}")
     if failed:
-        raise RuntimeError(f"domains that failed this round: {', '.join(failed)}")
+        raise RuntimeError(f"failed this round: {', '.join(failed)}")
 
 
 def repeat(seconds: int) -> None:

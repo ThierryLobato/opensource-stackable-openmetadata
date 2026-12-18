@@ -6,7 +6,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from vend import naming
-from vend.contract import MASKED_CLASSIFICATIONS
+from vend.contract import CLASSIFICATIONS, MASKED_CLASSIFICATIONS, ContractObject
 from vend.product import load_product, load_valid_products, product_directories
 
 Classified = dict[str, dict[str, dict[str, str]]]
@@ -67,6 +67,9 @@ class GoldTable:
     store: str
     # The groups of the identity provider that together give all its columns and rows.
     whole: frozenset[str]
+    # False when the policy engine would hide part of it from everyone; a copy read whole
+    # would then show what no group gives, so nobody reads it directly.
+    shareable: bool = True
 
 
 def whole_table_groups(domain: str, classified: dict[str, str], row_filter: str | None) -> set[str]:
@@ -80,6 +83,19 @@ def whole_table_groups(domain: str, classified: dict[str, str], row_filter: str 
     if row_filter:
         groups.add(f"domain-{domain}-{row_filter}-all")
     return groups
+
+
+def shareable(obj: ContractObject) -> bool:
+    """Whether every column and the row filter mean to the policy engine what they say.
+
+    A column without a classification it knows is masked for everyone, so no group gives
+    the whole table, and a filter on a column the table lacks fails a consumer's queries.
+    Such a table is read directly by nobody until its contract is put right.
+    """
+    columns = {column.name for column in obj.properties}
+    return all(column.classification in CLASSIFICATIONS for column in obj.properties) and (
+        obj.row_filter is None or obj.row_filter in columns
+    )
 
 
 def gold_tables(products_dir: Path) -> list[GoldTable]:
@@ -97,6 +113,7 @@ def gold_tables(products_dir: Path) -> list[GoldTable]:
                     obj.row_filter,
                 )
             ),
+            shareable(obj),
         )
         for product in load_valid_products(products_dir)
         for obj in product.contract.objects
@@ -110,8 +127,35 @@ def direct_readers(table: GoldTable, groups_of: dict[str, set[str]]) -> set[str]
     domain reads it only when its pipeline identity, as given here per domain, holds every
     group that would show it the whole table through the policy engine as well.
     """
+    if not table.shareable:
+        return set()
     return {
         domain
         for domain, groups in groups_of.items()
         if domain != table.domain and table.whole <= groups
     }
+
+
+Share = tuple[str, str, str, str]
+# A right as where it lives sees it, such as schema, table and who holds it.
+Right = tuple[str, ...]
+
+
+def shares(tables: list[GoldTable], groups_of: dict[str, set[str]]) -> set[Share]:
+    """Store, schema, table and reading domain of every direct read that may exist."""
+    return {
+        (table.store, table.schema, table.table, domain)
+        for table in tables
+        for domain in direct_readers(table, groups_of)
+    }
+
+
+def reconcile(
+    held: set[Right], wanted: set[Right], withdraw: bool
+) -> tuple[set[Right], set[Right]]:
+    """What to give and what to take away so that exactly the wanted rights remain.
+
+    `held` is read from where the rights live, not from the contracts, so a right on a
+    table that no contract offers any more is taken away too.
+    """
+    return wanted - held, (held - wanted) if withdraw else set()

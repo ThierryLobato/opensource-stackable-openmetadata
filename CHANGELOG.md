@@ -60,6 +60,16 @@ and recreate the cluster; both throw the data away.
   table there straight from the lake, past the masks and row filters. A pipeline of another
   domain now gets one table at a time, and only one it may see whole; the access sync
   withdraws the old right in its first round.
+- **Security.** A direct read of another domain's table is withdrawn from where it lives.
+  The access sync reads every right on the gold tables of the lake and the warehouse and
+  takes away what the contracts and the identity provider do not call for, also on a
+  table of a product that was deleted or broke, and also in a round in which a domain
+  failed. A table with a classification the policy engine does not know is read directly
+  by nobody. `USAGE` on a gold schema in Postgres goes with the last table read in it. A
+  failure on one table is reported and fails the round. See ADR 0015.
+- **Security.** A contract path in `product.yml` may hold only letters, digits, `.`, `_`, `-`
+  and `/`, and domain and product directories must be lowercase snake_case. They reach a
+  task's command, where a template marker would have been rendered by Airflow.
 - `vend validate` no longer wants a product that reads another domain to be on Trino. It
   wants the table to be in the store of the product's own engine.
 - The questions of `vend engine` have new names; `engine_choice` of the example products

@@ -1,6 +1,6 @@
 # 0013 Every engine reads another domain itself
 
-Status: Accepted (2026-12-18)
+Status: Accepted (2026-12-18); how a direct read is withdrawn is refined by [0015](0015-a-direct-read-is-taken-away-from-where-it-lives.md)
 
 Supersedes the rule for Trino in
 [0012](0012-engines-are-chosen-on-their-strengths.md).

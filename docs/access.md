@@ -28,8 +28,13 @@ Least privilege is a requirement of this project. What holds today, and is check
   table at a time, read-only and in gold only, to a domain whose pipeline identity holds
   every group that would show it the whole table through Trino as well: the consumer group
   of the other domain, the group of each `confidential` or `restricted` column in the
-  table, and the group that lifts the table's row filter. A consumer group by itself gives
-  nothing in the catalog. Leaving a group ends the grant in the next round.
+  table, and the group that lifts the table's row filter. A table with a classification
+  the policy engine does not know, or a row filter on a column it lacks, is read directly
+  by nobody. A consumer group by itself gives nothing in the catalog.
+- What a domain holds directly is read from the lake and the warehouse themselves, so
+  leaving a group ends the grant in the next round, and so does a table leaving every
+  contract. A right in Postgres that the owning domain did not give cannot be taken away
+  by the sync; it is reported and fails the round.
   - Gap: a table that is built anew is a new table to the catalog and to Postgres, so a
     reader in another domain gets it back in the round after the build, up to two minutes
     later. The DAG of such a reader retries its build for that reason.
@@ -55,7 +60,9 @@ Least privilege is a requirement of this project. What holds today, and is check
   `<domain>__<layer>`.
 - A product definition is data, not a template: `vend validate` and the DAG factory refuse
   template markers in the source address and its parameters, a source address inside the
-  platform's own network, and a contract outside the product's directory. The address is
+  platform's own network, and a contract outside the product's directory or named with
+  anything but letters, digits, `.`, `_`, `-` and `/`. Domain and product directories
+  must be lowercase snake_case, as they reach task commands too. The address is
   judged by its name, so a public name that resolves to an internal address still passes.
 
 - People log in to Airflow through the identity provider and see and start only the DAGs
@@ -68,8 +75,9 @@ Least privilege is a requirement of this project. What holds today, and is check
   only the identity provider. The policy engine refuses everything once that data is five
   rounds old, so a sync that has stopped does not leave yesterday's rights standing;
   `uv run poe health` reports the age.
-- A domain that fails in a round does not stop the others, and nothing is withdrawn in a
-  round in which a domain failed or in which most domain groups seem to have gone at once.
+- A domain that fails in a round does not stop the others. Nothing is withdrawn in a round
+  in which most domain groups seem to have gone at once; in a round in which a domain
+  failed only the direct reads of another domain's tables are.
 - A product whose definition does not load keeps its columns masked and shows consumers no
   rows, and gets no DAG. Neither does a product that reads one; the other DAGs stay.
 - The secret people are logged in to Airflow with is held by the API server only, the one
@@ -97,6 +105,13 @@ What does not hold yet, and why this stack is for local development only:
 - On Kubernetes the policy engine answers any pod in the cluster: none can change the
   rules or the groups, but each can read who is in which group.
 - A row filter or a column mask does not carry over to the products built from a table.
+- In Postgres a domain owns its tables, so its pipelines can grant them to roles the sync
+  does not watch, such as `PUBLIC`. Grants to another domain's role are taken away in the
+  next round; others are not.
+- A source address is judged once, by name: a source that redirects, or whose next page
+  points elsewhere, is followed.
+- `uv run poe health` reports the age of the policy data, not whether the last round of
+  the sync failed; that shows in the sync's own log and, on Kubernetes, as a failed Job.
 - Product names are unique across domains, because dbt model names are.
 - Keycloak runs in development mode over plain HTTP. All published ports listen on this
   machine only.

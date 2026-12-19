@@ -1,0 +1,88 @@
+# The Stackable operators from OpenShift's catalog of certified operators, at the release
+# the manifests are written for. Needs a cluster administrator: scripts/openshift.py applies
+# this only with --operators, and approves only the install plans of this release.
+apiVersion: v1
+kind: Namespace
+metadata: {name: stackable-operators}
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata: {name: stackable-operators, namespace: stackable-operators}
+spec: {}
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata: {name: stackable-commons-operator, namespace: stackable-operators}
+spec:
+  name: stackable-commons-operator
+  channel: stable
+  source: certified-operators
+  sourceNamespace: openshift-marketplace
+  startingCSV: commons-operator.v26.11.0
+  installPlanApproval: Manual
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata: {name: stackable-secret-operator, namespace: stackable-operators}
+spec:
+  name: stackable-secret-operator
+  channel: stable
+  source: certified-operators
+  sourceNamespace: openshift-marketplace
+  startingCSV: secret-operator.v26.11.0
+  installPlanApproval: Manual
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata: {name: stackable-listener-operator, namespace: stackable-operators}
+spec:
+  name: stackable-listener-operator
+  channel: stable
+  source: certified-operators
+  sourceNamespace: openshift-marketplace
+  startingCSV: listener-operator.v26.11.0
+  installPlanApproval: Manual
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata: {name: stackable-opa-operator, namespace: stackable-operators}
+spec:
+  name: stackable-opa-operator
+  channel: stable
+  source: certified-operators
+  sourceNamespace: openshift-marketplace
+  startingCSV: opa-operator.v26.11.0
+  installPlanApproval: Manual
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata: {name: stackable-trino-operator, namespace: stackable-operators}
+spec:
+  name: stackable-trino-operator
+  channel: stable
+  source: certified-operators
+  sourceNamespace: openshift-marketplace
+  startingCSV: trino-operator.v26.11.0
+  installPlanApproval: Manual
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata: {name: stackable-airflow-operator, namespace: stackable-operators}
+spec:
+  name: stackable-airflow-operator
+  channel: stable
+  source: certified-operators
+  sourceNamespace: openshift-marketplace
+  startingCSV: airflow-operator.v26.11.0
+  installPlanApproval: Manual
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata: {name: stackable-superset-operator, namespace: stackable-operators}
+spec:
+  name: stackable-superset-operator
+  channel: stable
+  source: certified-operators
+  sourceNamespace: openshift-marketplace
+  startingCSV: superset-operator.v26.11.0
+  installPlanApproval: Manual

@@ -49,6 +49,7 @@ test = { cmd = "pytest -q vending/tests", help = "Run the unit tests of the vend
 test-policy = { cmd = "docker run --rm -v ./platform/opa:/policies:ro openpolicyagent/opa:1.20.2 test /policies", help = "Run the tests of the Trino access rules" }
 stackable = { cmd = "python scripts/stackable.py", help = "Bring the platform up on a local kind cluster with the Stackable operators" }
 k3d = { cmd = "python scripts/stackable.py k3d", help = "As stackable, on a local k3d cluster" }
+openshift = { cmd = "python scripts/openshift.py", help = "Bring the platform up on the OpenShift cluster oc is logged in to" }
 
 [tool.ruff]
 target-version = "py313"

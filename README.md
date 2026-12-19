@@ -291,6 +291,7 @@ lake start after `sales__menu`, and `finance__prices_postgres` after `sales__sup
 | [Access and secrets](docs/access.md) | Domains, classified columns, row filters, apps, dashboards and querying as a person |
 | [Architecture](docs/architecture.md) | The services and how data and identity move between them |
 | [On Kubernetes](docs/kubernetes.md) | The same platform on a local kind or k3d cluster with the Stackable operators |
+| [On OpenShift](docs/openshift.md) | The same platform on OpenShift: git-sync, Routes, the cluster's registry |
 | [Development](docs/development.md) | Linting, tests and how the repository is put together |
 | [Decisions](docs/adr/README.md) | One record per choice that shapes the platform |
 

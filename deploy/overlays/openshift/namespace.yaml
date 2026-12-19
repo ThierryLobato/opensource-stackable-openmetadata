@@ -1,0 +1,21 @@
+# What the platform may take of the cluster. Every container states its memory; the limit
+# range gives one to a container that does not, so the quota can count it.
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: platform, namespace: platform}
+spec:
+  hard:
+    requests.cpu: "12"
+    requests.memory: 24Gi
+    limits.memory: 48Gi
+    requests.storage: 40Gi
+    persistentvolumeclaims: "40"
+---
+apiVersion: v1
+kind: LimitRange
+metadata: {name: platform, namespace: platform}
+spec:
+  limits:
+    - type: Container
+      default: {memory: 512Mi}
+      defaultRequest: {memory: 128Mi, cpu: 50m}

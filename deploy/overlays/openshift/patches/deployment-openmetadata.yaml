@@ -1,0 +1,25 @@
+# The services Stackable has no operator for. Files from ConfigMaps or the repository, the
+# browser's addresses as Routes, and no group of their own: OpenShift picks the pod's user
+# and group from the namespace's range.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: openmetadata, namespace: platform}
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: migrate
+          env:
+            - {name: AUTHENTICATION_AUTHORITY, value: "https://keycloak-platform.apps.cluster.invalid/realms/platform"}
+            - {name: AUTHENTICATION_CALLBACK_URL, value: "https://openmetadata-platform.apps.cluster.invalid/callback"}
+          volumeMounts: [{name: logs, mountPath: /opt/openmetadata/logs}]
+          # Without a limit of its own it gets the namespace's default, too little for Java.
+          resources: {requests: {memory: 512Mi}, limits: {memory: 2Gi}}
+      containers:
+        - name: openmetadata
+          env:
+            - {name: AUTHENTICATION_AUTHORITY, value: "https://keycloak-platform.apps.cluster.invalid/realms/platform"}
+            - {name: AUTHENTICATION_CALLBACK_URL, value: "https://openmetadata-platform.apps.cluster.invalid/callback"}
+          volumeMounts: [{name: logs, mountPath: /opt/openmetadata/logs}]
+      # The image's log directory belongs to its own user, not to the one OpenShift gives.
+      volumes: [{name: logs, emptyDir: {}}]

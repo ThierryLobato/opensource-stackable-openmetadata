@@ -1,0 +1,7 @@
+# No ports on the nodes: a Route reaches each of these inside the cluster.
+apiVersion: v1
+kind: Service
+metadata: {name: trino-host, namespace: platform}
+spec:
+  type: ClusterIP
+  ports: [{port: 8443, nodePort: null}]

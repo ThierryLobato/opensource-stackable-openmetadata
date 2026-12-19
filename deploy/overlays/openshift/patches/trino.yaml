@@ -1,0 +1,23 @@
+# A cluster has room for a worker: the coordinator plans, the worker runs the queries. Each
+# keeps half its memory limit outside the heap, as on a local cluster.
+apiVersion: trino.stackable.tech/v1alpha1
+kind: TrinoCluster
+metadata: {name: trino, namespace: platform}
+spec:
+  coordinators:
+    config:
+      resources: {memory: {limit: 4Gi}, cpu: {min: 500m, max: "2"}}
+    jvmArgumentOverrides:
+      removeRegex: ["-Xm[sx].*"]
+      add: ["-Xms2g", "-Xmx2g"]
+    configOverrides:
+      config.properties:
+        node-scheduler.include-coordinator: "false"
+  workers:
+    config:
+      resources: {memory: {limit: 4Gi}, cpu: {min: 500m, max: "4"}}
+    jvmArgumentOverrides:
+      removeRegex: ["-Xm[sx].*"]
+      add: ["-Xms2g", "-Xmx2g"]
+    roleGroups:
+      default: {replicas: 1}

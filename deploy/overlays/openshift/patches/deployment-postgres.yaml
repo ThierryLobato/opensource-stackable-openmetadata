@@ -1,0 +1,17 @@
+# The services Stackable has no operator for. Files from ConfigMaps or the repository, the
+# browser's addresses as Routes, and no group of their own: OpenShift picks the pod's user
+# and group from the namespace's range.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres, namespace: platform}
+spec:
+  template:
+    spec:
+      containers:
+        - name: postgres
+          imagePullPolicy: IfNotPresent
+          env:
+            # initdb sets the rights of the data directory, which only its owner may: a
+            # directory it makes itself, as the user OpenShift gives the pod.
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          resources: {requests: {memory: 256Mi}, limits: {memory: 1Gi}}

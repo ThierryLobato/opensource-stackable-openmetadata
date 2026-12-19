@@ -2,7 +2,7 @@
 
 The same platform runs on a local Kubernetes cluster, with the
 [Stackable](https://stackable.tech) operators running Trino, the policy engine, Airflow and Superset.
-Compose stays the default. OpenMetadata is the shell here too: the same products, lineage,
+Compose stays the default. On OpenShift, see [On OpenShift](openshift.md). OpenMetadata is the shell here too: the same products, lineage,
 pipelines and contracts show up in it.
 
 ```mermaid

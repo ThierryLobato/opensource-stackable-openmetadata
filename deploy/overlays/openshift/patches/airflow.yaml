@@ -1,0 +1,96 @@
+# Airflow takes the repository through git-sync, which its image brings. /opt/platform
+# holds links into the checkout, so the paths are those of a local cluster and of compose.
+# The scheduler keeps syncing, so a merged product reaches it without a new image; a task
+# pod and the webserver take the branch as it is when they start.
+apiVersion: airflow.stackable.tech/v1alpha2
+kind: AirflowCluster
+metadata: {name: airflow, namespace: platform}
+spec:
+  image:
+    productVersion: 3.3.2
+    custom: opensource-stackable-openmetadata/airflow-stackable:local
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    volumes:
+      - {name: git, emptyDir: {}}
+      # Links into the checkout, and what dbt and the contract test write in a task.
+      - {name: platform, emptyDir: {}}
+      - name: tls
+        ephemeral:
+          volumeClaimTemplate:
+            metadata:
+              annotations:
+                secrets.stackable.tech/class: tls
+                secrets.stackable.tech/scope: pod
+            spec:
+              storageClassName: secrets.stackable.tech
+              accessModes: [ReadWriteOnce]
+              resources: {requests: {storage: "1"}}
+    volumeMounts:
+      - {name: git, mountPath: /git, readOnly: true}
+      - {name: platform, mountPath: /opt/platform}
+      - {name: tls, mountPath: /opt/platform/tls, readOnly: true}
+  webservers:
+    envOverrides: &env
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/platform/dags
+      OIDC_BROWSER_REALM_URL: https://keycloak-platform.apps.cluster.invalid/realms/platform
+      AIRFLOW_BROWSER_URL: https://airflow-platform.apps.cluster.invalid
+      DASHBOARD_BROWSER_URL: https://dashboard-platform.apps.cluster.invalid
+    podOverrides:
+      spec:
+        initContainers:
+          - &checkout
+            name: checkout
+            image: opensource-stackable-openmetadata/airflow-stackable:local
+            imagePullPolicy: IfNotPresent
+            command:
+              - sh
+              - -ec
+              - |
+                /stackable/git-sync --one-time --root=/git --link=current --depth=1
+                cd /opt/platform
+                mkdir -p vending superset work
+                for link in dags:platform/airflow/dags dbt:dbt products:products \
+                    ingestion:platform/ingestion vending/vend:vending/vend \
+                    catalog:platform/catalog apps:apps \
+                    superset/dashboards:platform/superset/dashboards access:platform/access \
+                    webserver_config.py:platform/airflow/webserver_config.py; do
+                  ln -sfn "/git/current/${link#*:}" "${link%%:*}"
+                done
+            env: &git-env
+              - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
+              - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: ref}}}
+              - {name: HOME, value: /tmp}
+            resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
+            volumeMounts:
+              - {name: git, mountPath: /git}
+              - {name: platform, mountPath: /opt/platform}
+        containers: &login-secret
+          - name: airflow
+            env:
+              - {name: OIDC_AIRFLOW_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_AIRFLOW_SECRET}}}
+  schedulers:
+    envOverrides: *env
+    podOverrides:
+      spec:
+        initContainers:
+          - *checkout
+          # Runs beside the scheduler and swaps the checkout in one step when the branch moves.
+          - name: sync
+            image: opensource-stackable-openmetadata/airflow-stackable:local
+            imagePullPolicy: IfNotPresent
+            restartPolicy: Always
+            command: [/stackable/git-sync, --root=/git, --link=current, --depth=1, --period=60s]
+            env: *git-env
+            resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
+            volumeMounts: [{name: git, mountPath: /git}]
+        containers: *login-secret
+    config:
+      resources: {cpu: {min: 250m, max: "2"}, memory: {limit: 2Gi}}
+  kubernetesExecutors:
+    envOverrides: *env
+    podOverrides:
+      spec:
+        initContainers: [*checkout]
+    config:
+      resources: {cpu: {min: 250m, max: "2"}, memory: {limit: 2Gi}}

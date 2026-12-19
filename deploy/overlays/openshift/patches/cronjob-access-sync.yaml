@@ -1,0 +1,31 @@
+# The jobs that run code of the repository take it through git-sync, once, at start.
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: access-sync, namespace: platform}
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          initContainers:
+            - name: checkout
+              image: opensource-stackable-openmetadata/airflow-stackable:local
+              imagePullPolicy: IfNotPresent
+              command: [/stackable/git-sync, --one-time, --root=/git, --link=current, --depth=1]
+              env:
+                - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
+                - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: ref}}}
+                - {name: HOME, value: /tmp}
+              resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
+              volumeMounts: [{name: access, mountPath: /git}]
+          containers:
+            - name: sync
+              imagePullPolicy: IfNotPresent
+              volumeMounts:
+                - {mountPath: /opt/platform/access, name: access, subPath: current/platform/access}
+                - {mountPath: /opt/platform/vending/vend, name: access, subPath: current/vending/vend}
+                - {mountPath: /opt/platform/products, name: access, subPath: current/products}
+          volumes:
+            - {name: access, hostPath: null, emptyDir: {}}
+            - {name: vend, $patch: delete}
+            - {name: products, $patch: delete}

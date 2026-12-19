@@ -90,6 +90,49 @@ def apply_secret(name: str, values: dict[str, str]) -> None:
     kubectl("apply", "-f", "-", stdin=json.dumps(secret))
 
 
+def apply_platform_secrets(env: dict[str, str]) -> None:
+    apply_secret("platform-env", env)
+    apply_secret(
+        "trino-catalog-client", {"clientId": "trino", "clientSecret": env["OIDC_TRINO_SECRET"]}
+    )
+    apply_secret("airflow-db", {"username": "airflow", "password": env["AIRFLOW_DB_PASSWORD"]})
+    apply_secret(
+        "airflow-admin",
+        {
+            "adminUser.username": env["AIRFLOW_ADMIN_USER"],
+            "adminUser.firstname": "Platform",
+            "adminUser.lastname": "Admin",
+            "adminUser.email": "admin@example.com",
+            "adminUser.password": env["AIRFLOW_ADMIN_PASSWORD"],
+        },
+    )
+    apply_secret("superset-db", {"username": "superset", "password": env["SUPERSET_DB_PASSWORD"]})
+    apply_secret(
+        "superset-admin",
+        {
+            "adminUser.username": "operator-admin",
+            "adminUser.firstname": "Operator",
+            "adminUser.lastname": "Admin",
+            "adminUser.email": "operator-admin@example.com",
+            # Kept nowhere: Superset logs people in through the identity provider only.
+            "adminUser.password": secrets.token_urlsafe(32),
+        },
+    )
+
+
+def delete_finished_jobs() -> None:
+    """A finished Job cannot be changed in place, and the init scripts are safe to repeat."""
+    kubectl(
+        "delete",
+        "job",
+        "postgres-init",
+        "s3-init",
+        "catalog-init",
+        "superset-sync",
+        "--ignore-not-found",
+    )
+
+
 def run(*command: str) -> str:
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
     if result.returncode != 0:
@@ -182,43 +225,8 @@ def main() -> None:
     cluster_with_operators(tool)
     images(tool)
     subprocess.run(["kubectl", "create", "namespace", NAMESPACE], capture_output=True, check=False)
-    apply_secret("platform-env", env)
-    apply_secret(
-        "trino-catalog-client", {"clientId": "trino", "clientSecret": env["OIDC_TRINO_SECRET"]}
-    )
-    apply_secret("airflow-db", {"username": "airflow", "password": env["AIRFLOW_DB_PASSWORD"]})
-    apply_secret(
-        "airflow-admin",
-        {
-            "adminUser.username": env["AIRFLOW_ADMIN_USER"],
-            "adminUser.firstname": "Platform",
-            "adminUser.lastname": "Admin",
-            "adminUser.email": "admin@example.com",
-            "adminUser.password": env["AIRFLOW_ADMIN_PASSWORD"],
-        },
-    )
-    apply_secret("superset-db", {"username": "superset", "password": env["SUPERSET_DB_PASSWORD"]})
-    apply_secret(
-        "superset-admin",
-        {
-            "adminUser.username": "operator-admin",
-            "adminUser.firstname": "Operator",
-            "adminUser.lastname": "Admin",
-            "adminUser.email": "operator-admin@example.com",
-            # Kept nowhere: Superset logs people in through the identity provider only.
-            "adminUser.password": secrets.token_urlsafe(32),
-        },
-    )
-    # A finished Job cannot be changed in place, and the init scripts are safe to repeat.
-    kubectl(
-        "delete",
-        "job",
-        "postgres-init",
-        "s3-init",
-        "catalog-init",
-        "superset-sync",
-        "--ignore-not-found",
-    )
+    apply_platform_secrets(env)
+    delete_finished_jobs()
     built = kubectl("kustomize", "--load-restrictor", "LoadRestrictionsNone", str(OVERLAYS / tool))
     print(kubectl("apply", "-f", "-", stdin=built).strip())
     wait_until_running()

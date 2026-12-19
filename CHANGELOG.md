@@ -11,6 +11,11 @@ and recreate the cluster; both throw the data away.
 
 ### Added
 
+- An overlay for OpenShift, `deploy/overlays/openshift`, and `poe openshift` to bring the
+  platform up on the cluster `oc` is logged in to. Pods take the repository through
+  git-sync, the browser comes in through Routes, images come from the cluster's registry,
+  and every pod takes the user OpenShift gives it. Tested on k3d and under an arbitrary
+  user; not yet on OpenShift. See `docs/openshift.md` and ADR 0017.
 - Postgres as a fourth engine. A product with `engine: postgres` is built by dbt-postgres in
   a database `warehouse`, under a role of its own domain; people read it through the Trino
   catalog `warehouse`, under the same policy as the lake. `sales/supplies` is the example.
@@ -38,6 +43,8 @@ and recreate the cluster; both throw the data away.
 
 ### Changed
 
+- The redirect addresses in the realm come from the environment, with localhost as
+  default, so a cluster can give its own.
 - The engine tree rests on what was measured (ADR 0016). Its limits read as a matrix of
   engines; each engine has two strengths that do not overlap, written as statements; what
   holds on every engine is said once. The question about size is gone, and growing by

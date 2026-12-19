@@ -1,0 +1,57 @@
+# What a browser reaches. The router ends TLS for all but Trino, which keeps its own:
+# a client presents a token to it, and that stays encrypted all the way.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: airflow, namespace: platform}
+spec:
+  host: airflow-platform.apps.cluster.invalid
+  to: {kind: Service, name: airflow-host}
+  port: {targetPort: 8080}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: superset, namespace: platform}
+spec:
+  host: superset-platform.apps.cluster.invalid
+  to: {kind: Service, name: superset-host}
+  port: {targetPort: 8088}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: dashboard, namespace: platform}
+spec:
+  host: dashboard-platform.apps.cluster.invalid
+  to: {kind: Service, name: dashboard}
+  port: {targetPort: 8501}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: openmetadata, namespace: platform}
+spec:
+  host: openmetadata-platform.apps.cluster.invalid
+  to: {kind: Service, name: openmetadata-server}
+  port: {targetPort: 8585}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: keycloak, namespace: platform}
+spec:
+  host: keycloak-platform.apps.cluster.invalid
+  to: {kind: Service, name: keycloak}
+  port: {targetPort: 8080}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
+---
+# Its certificate names the cluster's own address, not this host: a client outside must be
+# told the name to check, as on a local cluster.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: trino, namespace: platform}
+spec:
+  host: trino-platform.apps.cluster.invalid
+  to: {kind: Service, name: trino-host}
+  port: {targetPort: 8443}
+  tls: {termination: passthrough}

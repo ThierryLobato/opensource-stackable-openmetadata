@@ -1,0 +1,10 @@
+# The services Stackable has no operator for. Files from ConfigMaps or the repository, the
+# browser's addresses as Routes, and no group of their own: OpenShift picks the pod's user
+# and group from the namespace's range.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: elasticsearch, namespace: platform}
+spec:
+  template:
+    spec:
+      securityContext: {fsGroup: null}

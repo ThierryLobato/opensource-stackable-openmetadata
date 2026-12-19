@@ -1,0 +1,14 @@
+# The services Stackable has no operator for. Files from ConfigMaps or the repository, the
+# browser's addresses as Routes, and no group of their own: OpenShift picks the pod's user
+# and group from the namespace's range.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: s3-init, namespace: platform}
+spec:
+  template:
+    spec:
+      containers:
+        - name: init
+          volumeMounts: [{mountPath: /init.sh, subPath: init.sh}]
+      volumes:
+        - {name: script, hostPath: null, configMap: {name: s3-files}}

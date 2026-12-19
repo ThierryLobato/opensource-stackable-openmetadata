@@ -1,0 +1,23 @@
+# The services Stackable has no operator for. Files from ConfigMaps or the repository, the
+# browser's addresses as Routes, and no group of their own: OpenShift picks the pod's user
+# and group from the namespace's range.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: keycloak, namespace: platform}
+spec:
+  template:
+    spec:
+      containers:
+        - name: keycloak
+          env:
+            # The router ends TLS; the addresses Keycloak hands the browser are its Route's.
+            - {name: KC_PROXY_HEADERS, value: xforwarded}
+            # Substituted into the realm file on first import.
+            - {name: AIRFLOW_BROWSER_URL, value: "https://airflow-platform.apps.cluster.invalid"}
+            - {name: OPENMETADATA_BROWSER_URL, value: "https://openmetadata-platform.apps.cluster.invalid"}
+            - {name: DASHBOARD_BROWSER_URL, value: "https://dashboard-platform.apps.cluster.invalid"}
+            - {name: SUPERSET_BROWSER_URL, value: "https://superset-platform.apps.cluster.invalid"}
+          volumeMounts:
+            - {mountPath: /opt/keycloak/data/import/realm.json, subPath: realm.json}
+      volumes:
+        - {name: realm, hostPath: null, configMap: {name: keycloak-realm}}

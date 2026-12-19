@@ -99,6 +99,10 @@ jobs:
           for overlay in deploy/overlays/*/; do
             kubectl kustomize --load-restrictor LoadRestrictionsNone "$overlay" > /dev/null
           done
+      - name: The OpenShift overlay keeps nothing that only a local cluster has
+        run: |
+          kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/overlays/openshift \
+            | { ! grep -nE 'hostPath|[pP]ullPolicy: Never|NodePort|nodePort|fsGroup: 1000|localhost:9082'; }
       - name: Build the images
         run: |
           docker compose --profile '*' build

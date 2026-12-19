@@ -8,3 +8,8 @@ spec:
   template:
     spec:
       securityContext: {fsGroup: null}
+      containers:
+        - name: elasticsearch
+          env:
+            # On: a full disk then stops new writes instead of breaking the index.
+            - {name: cluster.routing.allocation.disk.threshold_enabled, value: "true"}

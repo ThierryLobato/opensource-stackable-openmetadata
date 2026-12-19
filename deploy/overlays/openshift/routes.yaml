@@ -40,7 +40,20 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata: {name: keycloak, namespace: platform}
 spec:
+  # Logging in, and nothing else: the admin console and the other realm are reached with
+  # a port-forward by who may do that in the namespace.
   host: keycloak-platform.apps.cluster.invalid
+  path: /realms/platform
+  to: {kind: Service, name: keycloak}
+  port: {targetPort: 8080}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: {name: keycloak-resources, namespace: platform}
+spec:
+  host: keycloak-platform.apps.cluster.invalid
+  path: /resources
   to: {kind: Service, name: keycloak}
   port: {targetPort: 8080}
   tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}

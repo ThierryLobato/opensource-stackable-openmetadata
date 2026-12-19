@@ -43,6 +43,16 @@ def landing_path(domain: str, product: str) -> str:
     return f"{landing_prefix(domain)}/{product}"
 
 
+# Where a run leaves what the catalog sync reads of it: dbt's artifacts and the outcome of
+# the contract test. A domain's key writes only under the domain's own name.
+ARTIFACTS_BUCKET = "artifacts"
+
+
+def artifacts_path(domain: str, product: str) -> str:
+    """Where a product's runs leave their artifacts, inside its domain's part."""
+    return f"{domain}/{product}"
+
+
 def asset_name(domain: str, product: str) -> str:
     """The Airflow asset a product updates when a run passed its contract test."""
     return f"product/{domain}/{product}"

@@ -1,3 +1,5 @@
+# Applied by a cluster administrator, with scripts/openshift.py --admin: a project
+# administrator may not set these.
 # What the platform may take of the cluster. Every container states its memory; the limit
 # range gives one to a container that does not, so the quota can count it.
 apiVersion: v1
@@ -9,7 +11,6 @@ spec:
     requests.memory: 24Gi
     limits.memory: 48Gi
     requests.storage: 40Gi
-    persistentvolumeclaims: "40"
 ---
 apiVersion: v1
 kind: LimitRange

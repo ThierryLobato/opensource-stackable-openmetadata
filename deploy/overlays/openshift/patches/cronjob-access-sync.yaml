@@ -1,31 +1,51 @@
-# The jobs that run code of the repository take it through git-sync, once, at start.
+# The access sync runs the platform's code at the commit this deployment was built from,
+# on the products of the branch. It keeps its checkouts on a claim of its own: when the
+# repository does not answer, a round goes on with the last ones, so rights and keys do
+# not lapse with it.
 apiVersion: batch/v1
 kind: CronJob
 metadata: {name: access-sync, namespace: platform}
 spec:
+  # A round that hangs must not hold up the next ones.
+  startingDeadlineSeconds: 100
   jobTemplate:
     spec:
+      activeDeadlineSeconds: 600
       template:
         spec:
           initContainers:
-            - name: checkout
+            - name: platform
               image: opensource-stackable-openmetadata/airflow-stackable:local
               imagePullPolicy: IfNotPresent
-              command: [/stackable/git-sync, --one-time, --root=/git, --link=current, --depth=1]
+              command: [sh, -c, "/stackable/git-sync --one-time --root=/git/platform --link=current --depth=1 --init-period=5s --init-max-failures=6 || test -e /git/platform/current"]
               env:
                 - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
-                - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: ref}}}
+                - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: platform-ref}}}
                 - {name: HOME, value: /tmp}
+              # Credentials or a proxy for the repository, where the cluster needs them.
+              envFrom: [{secretRef: {name: repo-access, optional: true}}]
+              resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
+              volumeMounts: [{name: access, mountPath: /git}]
+            - name: products
+              image: opensource-stackable-openmetadata/airflow-stackable:local
+              imagePullPolicy: IfNotPresent
+              command: [sh, -c, "/stackable/git-sync --one-time --root=/git/products --link=current --depth=1 --init-period=5s --init-max-failures=6 || test -e /git/products/current"]
+              env:
+                - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
+                - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: products-ref}}}
+                - {name: HOME, value: /tmp}
+              # Credentials or a proxy for the repository, where the cluster needs them.
+              envFrom: [{secretRef: {name: repo-access, optional: true}}]
               resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
               volumeMounts: [{name: access, mountPath: /git}]
           containers:
             - name: sync
               imagePullPolicy: IfNotPresent
               volumeMounts:
-                - {mountPath: /opt/platform/access, name: access, subPath: current/platform/access}
-                - {mountPath: /opt/platform/vending/vend, name: access, subPath: current/vending/vend}
-                - {mountPath: /opt/platform/products, name: access, subPath: current/products}
+                - {mountPath: /opt/platform/access, name: access, subPath: platform/current/platform/access}
+                - {mountPath: /opt/platform/vending/vend, name: access, subPath: platform/current/vending/vend}
+                - {mountPath: /opt/platform/products, name: access, subPath: products/current/products}
           volumes:
-            - {name: access, hostPath: null, emptyDir: {}}
+            - {name: access, hostPath: null, persistentVolumeClaim: {claimName: access-sync-repo}}
             - {name: vend, $patch: delete}
             - {name: products, $patch: delete}

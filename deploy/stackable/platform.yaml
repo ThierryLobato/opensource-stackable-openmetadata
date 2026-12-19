@@ -126,6 +126,7 @@ spec:
             - {name: S3_LAKEKEEPER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LAKEKEEPER_SECRET}}}
             - {name: S3_INGESTION_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_INGESTION_SECRET}}}
             - {name: S3_LANDING_READER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LANDING_READER_SECRET}}}
+            - {name: S3_ARTIFACTS_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ARTIFACTS_SECRET}}}
             - {name: S3_WAREHOUSE_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_WAREHOUSE_SECRET}}}
             - {name: S3_TRINO_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_TRINO_SECRET}}}
           volumeMounts: [{name: script, mountPath: /init.sh, readOnly: true}]

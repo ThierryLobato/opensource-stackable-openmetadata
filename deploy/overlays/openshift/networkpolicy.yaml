@@ -1,0 +1,46 @@
+# Who may reach a pod. Nothing from outside the namespace, except the router to the six
+# services that have a Route. Inside the namespace every pod reaches every other, and what
+# a pod may reach outside is not limited: both are named in docs/openshift.md.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: platform}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-same-namespace, namespace: platform}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress: [{from: [{podSelector: {}}]}]
+---
+# The router, to the pods behind a Route: three services of this repository and three that
+# an operator runs, which carry the operator's labels.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-router, namespace: platform}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [dashboard, openmetadata, keycloak]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {policy-group.network.openshift.io/ingress: ""}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-router-operated, namespace: platform}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [airflow, superset, trino]}
+      - {key: app.kubernetes.io/component, operator: In, values: [webserver, node, coordinator]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {policy-group.network.openshift.io/ingress: ""}

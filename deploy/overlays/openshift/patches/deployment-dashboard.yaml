@@ -1,6 +1,4 @@
-# The services Stackable has no operator for. Files from ConfigMaps or the repository, the
-# browser's addresses as Routes, and no group of their own: OpenShift picks the pod's user
-# and group from the namespace's range.
+# The app is a product's: it takes the branch as it is when the pod starts.
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: dashboard, namespace: platform}
@@ -9,14 +7,16 @@ spec:
     spec:
       securityContext: {fsGroup: null}
       initContainers:
-        - name: checkout
+        - name: products
           image: opensource-stackable-openmetadata/airflow-stackable:local
           imagePullPolicy: IfNotPresent
-          command: [/stackable/git-sync, --one-time, --root=/git, --link=current, --depth=1]
+          command: [/stackable/git-sync, --one-time, --root=/git/products, --link=current, --depth=1, --init-period=5s, --init-max-failures=6]
           env:
             - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
-            - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: ref}}}
+            - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: products-ref}}}
             - {name: HOME, value: /tmp}
+          # Credentials or a proxy for the repository, where the cluster needs them.
+          envFrom: [{secretRef: {name: repo-access, optional: true}}]
           resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
           volumeMounts: [{name: app, mountPath: /git}]
       containers:
@@ -26,6 +26,6 @@ spec:
             - {name: OIDC_BROWSER_REALM_URL, value: "https://keycloak-platform.apps.cluster.invalid/realms/platform"}
             - {name: APP_URL, value: "https://dashboard-platform.apps.cluster.invalid"}
           volumeMounts:
-            - {mountPath: /app, subPath: current/apps/sales_overview}
+            - {mountPath: /app, subPath: products/current/apps/sales_overview}
       volumes:
-        - {name: app, hostPath: null, emptyDir: {}}
+        - {name: app, hostPath: null, emptyDir: {sizeLimit: 1Gi}}

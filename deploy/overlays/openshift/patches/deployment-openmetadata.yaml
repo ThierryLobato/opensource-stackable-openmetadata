@@ -22,4 +22,4 @@ spec:
             - {name: AUTHENTICATION_CALLBACK_URL, value: "https://openmetadata-platform.apps.cluster.invalid/callback"}
           volumeMounts: [{name: logs, mountPath: /opt/openmetadata/logs}]
       # The image's log directory belongs to its own user, not to the one OpenShift gives.
-      volumes: [{name: logs, emptyDir: {}}]
+      volumes: [{name: logs, emptyDir: {sizeLimit: 1Gi}}]

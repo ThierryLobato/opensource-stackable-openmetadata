@@ -2,6 +2,7 @@
   "realm": "platform",
   "enabled": true,
   "displayName": "Data platform",
+  "bruteForceProtected": true,
   "clientScopes": [
     {
       "name": "lakekeeper",

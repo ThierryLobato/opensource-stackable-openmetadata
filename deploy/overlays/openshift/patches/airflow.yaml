@@ -1,20 +1,23 @@
-# Airflow takes the repository through git-sync, which its image brings. /opt/platform
-# holds links into the checkout, so the paths are those of a local cluster and of compose.
-# The scheduler keeps syncing, so a merged product reaches it without a new image; a task
-# pod and the webserver take the branch as it is when they start.
+# Airflow takes the repository through git-sync, which its image brings, in two checkouts:
+# the platform's own code at the commit this deployment was built from, and the products
+# from the branch. /opt/platform holds links into them, so the paths are those of a local
+# cluster and of compose. The scheduler keeps syncing the products, so a merged product
+# reaches it without a new image; a task pod and the webserver take the branch as it is
+# when they start.
 apiVersion: airflow.stackable.tech/v1alpha2
 kind: AirflowCluster
 metadata: {name: airflow, namespace: platform}
 spec:
   image:
-    productVersion: 3.3.2
-    custom: opensource-stackable-openmetadata/airflow-stackable:local
     pullPolicy: IfNotPresent
   clusterConfig:
+    # This list replaces the one of deploy/stackable/airflow.yaml: a path added there needs
+    # a link below, which CI checks.
     volumes:
-      - {name: git, emptyDir: {}}
-      # Links into the checkout, and what dbt and the contract test write in a task.
-      - {name: platform, emptyDir: {}}
+      - {name: git, emptyDir: {sizeLimit: 1Gi}}
+      - {name: links, emptyDir: {sizeLimit: 16Mi}}
+      # What dbt and the contract test write in a task, until it leaves them in the bucket.
+      - {name: work, emptyDir: {sizeLimit: 1Gi}}
       - name: tls
         ephemeral:
           volumeClaimTemplate:
@@ -28,69 +31,137 @@ spec:
               resources: {requests: {storage: "1"}}
     volumeMounts:
       - {name: git, mountPath: /git, readOnly: true}
-      - {name: platform, mountPath: /opt/platform}
+      - {name: links, mountPath: /opt/platform, readOnly: true}
+      - {name: work, mountPath: /opt/platform/work}
       - {name: tls, mountPath: /opt/platform/tls, readOnly: true}
   webservers:
     envOverrides: &env
       AIRFLOW__CORE__DAGS_FOLDER: /opt/platform/dags
+      # The router ends TLS: the address a login returns to is the one it was asked on.
+      AIRFLOW__FAB__ENABLE_PROXY_FIX: "True"
       OIDC_BROWSER_REALM_URL: https://keycloak-platform.apps.cluster.invalid/realms/platform
       AIRFLOW_BROWSER_URL: https://airflow-platform.apps.cluster.invalid
       DASHBOARD_BROWSER_URL: https://dashboard-platform.apps.cluster.invalid
+      SUPERSET_BROWSER_URL: https://superset-platform.apps.cluster.invalid
     podOverrides:
       spec:
-        initContainers:
-          - &checkout
-            name: checkout
+        initContainers: &checkouts
+          - name: platform
+            image: opensource-stackable-openmetadata/airflow-stackable:local
+            imagePullPolicy: IfNotPresent
+            command: [/stackable/git-sync, --one-time, --root=/git/platform, --link=current, --depth=1, --init-period=5s, --init-max-failures=6]
+            env:
+              - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
+              - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: platform-ref}}}
+              - {name: HOME, value: /tmp}
+            # Credentials or a proxy for the repository, where the cluster needs them.
+            envFrom: [{secretRef: {name: repo-access, optional: true}}]
+            resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
+            volumeMounts: [{name: git, mountPath: /git}]
+          - name: products
+            image: opensource-stackable-openmetadata/airflow-stackable:local
+            imagePullPolicy: IfNotPresent
+            command: [/stackable/git-sync, --one-time, --root=/git/products, --link=current, --depth=1, --init-period=5s, --init-max-failures=6]
+            env:
+              - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
+              - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: products-ref}}}
+              - {name: HOME, value: /tmp}
+            # Credentials or a proxy for the repository, where the cluster needs them.
+            envFrom: [{secretRef: {name: repo-access, optional: true}}]
+            resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
+            volumeMounts: [{name: git, mountPath: /git}]
+          - name: links
             image: opensource-stackable-openmetadata/airflow-stackable:local
             imagePullPolicy: IfNotPresent
             command:
               - sh
               - -ec
               - |
-                /stackable/git-sync --one-time --root=/git --link=current --depth=1
-                cd /opt/platform
-                mkdir -p vending superset work
-                for link in dags:platform/airflow/dags dbt:dbt products:products \
-                    ingestion:platform/ingestion vending/vend:vending/vend \
-                    catalog:platform/catalog apps:apps \
-                    superset/dashboards:platform/superset/dashboards access:platform/access \
-                    webserver_config.py:platform/airflow/webserver_config.py; do
-                  ln -sfn "/git/current/${link#*:}" "${link%%:*}"
+                cd /links
+                mkdir -p vending superset work tls
+                for link in dags:platform/current/platform/airflow/dags \
+                    ingestion:platform/current/platform/ingestion \
+                    vending/vend:platform/current/vending/vend \
+                    catalog:platform/current/platform/catalog \
+                    access:platform/current/platform/access \
+                    superset/dashboards:platform/current/platform/superset/dashboards \
+                    webserver_config.py:platform/current/platform/airflow/webserver_config.py \
+                    dbt:products/current/dbt products:products/current/products apps:products/current/apps; do
+                  ln -sfn "/git/${link#*:}" "${link%%:*}"
                 done
-            env: &git-env
-              - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
-              - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: ref}}}
-              - {name: HOME, value: /tmp}
-            resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
-            volumeMounts:
-              - {name: git, mountPath: /git}
-              - {name: platform, mountPath: /opt/platform}
-        containers: &login-secret
-          - name: airflow
-            env:
-              - {name: OIDC_AIRFLOW_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_AIRFLOW_SECRET}}}
+            resources: {requests: {memory: 32Mi, cpu: 50m}, limits: {memory: 64Mi}}
+            volumeMounts: [{name: links, mountPath: /links}]
   schedulers:
     envOverrides: *env
     podOverrides:
       spec:
         initContainers:
-          - *checkout
-          # Runs beside the scheduler and swaps the checkout in one step when the branch moves.
+          - name: platform
+            image: opensource-stackable-openmetadata/airflow-stackable:local
+            imagePullPolicy: IfNotPresent
+            command: [/stackable/git-sync, --one-time, --root=/git/platform, --link=current, --depth=1, --init-period=5s, --init-max-failures=6]
+            env:
+              - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
+              - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: platform-ref}}}
+              - {name: HOME, value: /tmp}
+            # Credentials or a proxy for the repository, where the cluster needs them.
+            envFrom: [{secretRef: {name: repo-access, optional: true}}]
+            resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
+            volumeMounts: [{name: git, mountPath: /git}]
+          - name: products
+            image: opensource-stackable-openmetadata/airflow-stackable:local
+            imagePullPolicy: IfNotPresent
+            command: [/stackable/git-sync, --one-time, --root=/git/products, --link=current, --depth=1, --init-period=5s, --init-max-failures=6]
+            env:
+              - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
+              - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: products-ref}}}
+              - {name: HOME, value: /tmp}
+            # Credentials or a proxy for the repository, where the cluster needs them.
+            envFrom: [{secretRef: {name: repo-access, optional: true}}]
+            resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
+            volumeMounts: [{name: git, mountPath: /git}]
+          - name: links
+            image: opensource-stackable-openmetadata/airflow-stackable:local
+            imagePullPolicy: IfNotPresent
+            command:
+              - sh
+              - -ec
+              - |
+                cd /links
+                mkdir -p vending superset work tls
+                for link in dags:platform/current/platform/airflow/dags \
+                    ingestion:platform/current/platform/ingestion \
+                    vending/vend:platform/current/vending/vend \
+                    catalog:platform/current/platform/catalog \
+                    access:platform/current/platform/access \
+                    superset/dashboards:platform/current/platform/superset/dashboards \
+                    webserver_config.py:platform/current/platform/airflow/webserver_config.py \
+                    dbt:products/current/dbt products:products/current/products apps:products/current/apps; do
+                  ln -sfn "/git/${link#*:}" "${link%%:*}"
+                done
+            resources: {requests: {memory: 32Mi, cpu: 50m}, limits: {memory: 64Mi}}
+            volumeMounts: [{name: links, mountPath: /links}]
+          # Runs beside the scheduler and swaps the products' checkout in one step when the
+          # branch moves. It keeps trying when the repository does not answer: the
+          # scheduler then goes on with what it has.
           - name: sync
             image: opensource-stackable-openmetadata/airflow-stackable:local
             imagePullPolicy: IfNotPresent
             restartPolicy: Always
-            command: [/stackable/git-sync, --root=/git, --link=current, --depth=1, --period=60s]
-            env: *git-env
+            command: [/stackable/git-sync, --root=/git/products, --link=current, --depth=1, --period=60s, --max-failures=-1]
+            env:
+              - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
+              - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: products-ref}}}
+              - {name: HOME, value: /tmp}
+            envFrom: [{secretRef: {name: repo-access, optional: true}}]
             resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
             volumeMounts: [{name: git, mountPath: /git}]
-        containers: *login-secret
     config:
       resources: {cpu: {min: 250m, max: "2"}, memory: {limit: 2Gi}}
   kubernetesExecutors:
     envOverrides: *env
     podOverrides:
       spec:
-        initContainers: [*checkout]
+        initContainers: *checkouts
     config:
       resources: {cpu: {min: 250m, max: "2"}, memory: {limit: 2Gi}}

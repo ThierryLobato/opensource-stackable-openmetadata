@@ -20,3 +20,7 @@ def test_derived_names() -> None:
     assert naming.schema("sales", "gold") == "sales__gold"
     assert naming.model_name("orders", "fct_orders") == "orders__fct_orders"
     assert naming.model_path("sales", "orders") == "models/sales/orders"
+
+
+def test_artifacts_are_kept_under_the_domain() -> None:
+    assert naming.artifacts_path("sales", "orders") == "sales/orders"

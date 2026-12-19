@@ -1,6 +1,7 @@
 # 0017 OpenShift as an overlay
 
-Status: Accepted (2026-12-18)
+Status: Accepted (2026-12-18). Supplemented by [0018](0018-openshift-after-review.md), which
+changes how the repository is taken, where a task's artifacts go and how the script runs.
 
 ## Context
 

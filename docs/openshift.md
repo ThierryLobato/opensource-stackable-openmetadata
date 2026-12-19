@@ -1,23 +1,28 @@
 # On OpenShift
 
 The same platform as on [a local cluster](kubernetes.md), on Red Hat OpenShift. The overlay
-`deploy/overlays/openshift` changes only what OpenShift does differently; why is in
-[ADR 0017](adr/0017-openshift-as-an-overlay.md).
+`deploy/overlays/openshift` changes only what OpenShift does differently; why is in ADR
+[0017](adr/0017-openshift-as-an-overlay.md) and [0018](adr/0018-openshift-after-review.md).
 
 > It has not yet run on OpenShift. The overlay has run on k3d, and every image the platform
-> runs itself has run under an arbitrary user and group 0, as OpenShift starts it.
+> runs itself has run under an arbitrary user and group 0, as OpenShift starts it. What
+> that leaves untested is listed [below](#not-tested).
 
 ## What the cluster needs
 
 - An OpenShift version that Stackable 26.11 supports, without FIPS mode: neither the
   Stackable operators nor the Apache products are FIPS-compliant.
+- Nodes of `amd64`: the images are built for it.
 - Room in one namespace, `platform`. Its quota asks at most 12 CPU and 24 GiB of memory
   requested, 48 GiB of memory as limit, and 40 GiB of storage. A single node of 16 vCPU
   and 48 GB is the least to try it on.
-- A default storage class for `ReadWriteOnce` claims.
+- A default storage class for `ReadWriteOnce` claims that can be mounted by a pod with
+  any user: 36 GiB in four claims.
+- A network plugin that enforces NetworkPolicy, and the default router, whose namespace
+  carries the label `policy-group.network.openshift.io/ingress`.
 - The image registry exposed with a route (`defaultRoute: true`), so images can be pushed.
-- Access from the cluster to the Git repository, without credentials, and to the image
-  registries of Stackable, Elastic, OpenMetadata, Keycloak, Lakekeeper and OpenFGA.
+- Access from the cluster to the Git repository and to the image registries of
+  Stackable, Elastic, OpenMetadata, Keycloak, Lakekeeper and OpenFGA.
 
 ## Bring it up
 
@@ -25,57 +30,144 @@ The same platform as on [a local cluster](kubernetes.md), on Red Hat OpenShift. 
 oc login --server https://api.<cluster>:6443
 ```
 
-Once per cluster, as cluster administrator: subscribe to the Stackable operators. Only
-the install plans of release 26.11.0 are approved.
+Once per cluster, as cluster administrator:
 
 ```bash
-uv run poe openshift --operators
+uv run poe openshift --admin
 ```
 
-Then, as a user who may create the project:
+That subscribes to the Stackable operators and approves only the install plans that hold
+nothing but release 26.11.0, makes the project, and sets its quota and limit range
+(`deploy/overlays/openshift/admin`). Then it stops. The administrator gives the deployer
+the role `admin` on the project.
+
+Then, as an administrator of the project:
 
 ```bash
-uv run poe openshift
+uv run poe openshift --domain apps.<cluster> --registry <the registry's route>
 ```
 
-The script:
+Without the two flags the script looks both up, which a cluster may refuse to a project
+administrator. The script:
 
-1. Refuses a working tree with changes or a commit that is not pushed. The images are
-   built from the working tree; the pods take the files from the branch.
-2. Builds the four images for `linux/amd64` and pushes them into the registry, tagged with
-   the commit.
+1. Refuses a working tree with changes, and a commit that is not in the branch of the
+   repository the overlay names: it asks the repository itself.
+2. Builds the four images for `linux/amd64` and pushes them into the registry. An image
+   is tagged after what it is built from, so one that did not change keeps its name and
+   its pods are left alone.
 3. Makes the Secrets from `.env`, as on a local cluster.
-4. Renders the overlay, fills in the cluster's domain and the images, and applies it.
-5. Waits until everything runs, and prints the addresses.
+4. Renders the overlay and fills in the cluster's domain, the images and the commit. It
+   applies nothing while a placeholder is left.
+5. Waits until every pod of the new revision runs and every job has succeeded, and prints
+   the addresses.
 
-The branch is in `deploy/overlays/openshift/kustomization.yaml` (`repo-source`).
+The repository and the branch are in `deploy/overlays/openshift/kustomization.yaml`
+(`repo-source`).
+
+### Which code runs
+
+A pod takes two checkouts of the repository:
+
+| Checkout | Holds | At |
+|---|---|---|
+| `platform` | the DAG factory, ingestion, `vend`, the catalog and access sync, Superset's and Airflow's configuration | the commit the script deployed |
+| `products` | `products/`, `dbt/`, `apps/` | the branch, as it is |
+
+So a merge to the branch brings a new or changed product within a minute, and changes the
+code that runs with the platform's own identities only when someone deploys. A product is
+still code: its dbt models and its app run with the rights of its domain.
+
+### Going back
+
+Check out the commit to go back to and run the script again; it must still be in the
+branch. The images, the manifests and the platform's code go back together. The products
+do not: they follow the branch, so revert there what must go back. Data is not touched.
+
+### A repository that needs credentials or a proxy
+
+Every checkout takes its environment from an optional Secret `repo-access`. Give it
+git-sync's own variables, for instance `GITSYNC_USERNAME` and `GITSYNC_PASSWORD`, or
+`HTTPS_PROXY`:
+
+```bash
+oc create secret generic repo-access -n platform --from-literal=HTTPS_PROXY=http://proxy:3128
+```
 
 ## What differs from a local cluster
 
 | Local cluster | OpenShift |
 |---|---|
-| The repository mounted into the node | git-sync from the branch; the realm and init scripts as ConfigMaps |
-| Images loaded into the node | Images in the cluster's registry, tagged with the commit |
+| The repository mounted into the node | git-sync, in two checkouts; the realm and init scripts as ConfigMaps |
+| Images loaded into the node | Images in the cluster's registry, tagged after their content |
 | Ports on the node | A Route per service; the router ends TLS, Trino keeps its own |
 | One volume for what tasks write, shared | What a task writes stays in its pod |
 | Pods run as the user of the image | Pods take the user and group OpenShift gives; Stackable's products run under `nonroot-v2` |
+| Every pod reaches every pod | Nothing comes in from outside the namespace but the router, to the six routed services |
+| Keycloak in development mode, all of it on a port | Keycloak in production mode; the Route serves the platform's realm only |
 | One Trino node | A coordinator and a worker, 4 GiB each, heap at half |
+| Claims of 2 and 5 GiB | Postgres 10 GiB, object storage 20 GiB, Elasticsearch 5 GiB with its disk threshold on |
 | Operators from `stackablectl` | Operators from the certified catalog, through OLM |
 
-The Airflow scheduler keeps syncing the branch every minute. A task pod, the webserver,
-Superset, the app and the jobs take the branch as it is when they start.
+On every environment a run leaves dbt's artifacts and the outcome of its contract test in
+a bucket, where the catalog sync fetches them; see [Access and secrets](access.md).
+
+Airflow and Superset trust the router's headers here, and only here, so a login returns to
+the address the browser used. Keycloak's admin console is not on the Route:
+
+```bash
+oc port-forward -n platform svc/keycloak 9082:8080
+```
+
+## When the repository cannot be reached
+
+- The Airflow scheduler goes on with the products it has; its sidecar keeps trying.
+- The access sync keeps its checkouts on a claim of its own and runs a round on the last
+  ones, so rights and the hourly keys do not lapse. Its very first round needs the
+  repository.
+- A pod that starts, a task pod too, tries for half a minute and then fails; Airflow
+  retries a task as the product says. Nothing new starts until the repository answers.
+
+## Not tested
+
+Nothing has run on OpenShift. On k3d, which has neither Routes, SCCs, OLM nor an image
+registry of this kind, the following did run: the overlay without its Routes, a product
+through all four tasks and the catalog sync after it, the NetworkPolicies from another
+namespace, the addresses Airflow, Superset and Keycloak hand out when asked with the
+router's headers, and the access sync with the repository gone. Not tested at all:
+
+- `scripts/openshift.py` beyond its pure functions: the login, the build for `amd64`,
+  the push, the operators' subscription, whose package names and channel are unverified.
+- A login in a browser through a Route, and the router's own behaviour: path-based Routes
+  for Keycloak, passthrough for Trino.
+- The pods under the SCCs, Postgres's larger claim, a claim that must grow.
 
 ## Not covered
 
+- TLS ends at the router: between the router and a pod the traffic is plain, inside the
+  cluster's network. Trino is the exception.
+- Inside the namespace every pod reaches every other, and what a pod may reach outside is
+  not limited. A task pod runs a domain's code, so it can reach every service's port;
+  what it may do there is decided by that service.
+- The repository is fetched at every pod start. A mirror inside the cluster would take
+  that dependency away.
+- Keycloak names itself after the address it is asked on, as everywhere else in this
+  platform: a pod reaches it inside the cluster, the browser through the Route. A fixed
+  name would need every service to accept one issuer, which they do not yet.
+- The realm that is imported holds demo users with one password from `.env`, and it turns
+  on brute-force protection only when it is first imported. Use an identity provider of
+  the organisation for anything real.
+- Task logs stay with the pod and go when it goes. There are no alerts, on a failed sync
+  or a full disk either.
 - `poe health` and the access checks run against compose only.
 - A client outside the cluster must be told which name Trino's certificate holds, as on a
   local cluster.
 - Object storage is the platform's own pod, on a claim. The cluster's S3 (OpenShift Data
   Foundation) has not been measured: the landing zone needs temporary keys per domain.
-- One Secret holds the values of `.env`. Every container takes only its own keys from
-  it, and no identity in the namespace may read Secrets, so a split would mostly narrow
-  what an administrator of the namespace sees.
+- One Secret holds the values of `.env`, and every container takes only its own keys from
+  it. No identity is granted reading Secrets, but who may create a pod in the namespace
+  can mount any of them: Airflow's scheduler may, to start task pods, and so may the
+  access sync, which may also write any ConfigMap and Secret. A split would narrow that.
 - DuckDB loads its extensions from the home of user 1000. A task pod runs as that user
   under Stackable's SCC; under any other user it cannot load them.
-- High availability, backups, a namespace per domain and an identity provider of the
-  organisation.
+- High availability, backups, a second environment, a namespace per domain and an
+  identity provider of the organisation.

@@ -16,6 +16,15 @@ and recreate the cluster; both throw the data away.
   git-sync, the browser comes in through Routes, images come from the cluster's registry,
   and every pod takes the user OpenShift gives it. Tested on k3d and under an arbitrary
   user; not yet on OpenShift. See `docs/openshift.md` and ADR 0017.
+  After a team review (ADR 0018): the platform's own code is held at the deployed commit
+  while products follow the branch; `--admin` does the cluster administrator's part and
+  the rest runs as a project administrator; logging in works behind the router; nothing
+  enters the namespace but the router; Keycloak runs in production mode with only the
+  platform's realm on its Route; the access sync keeps running when the repository does
+  not answer.
+- A bucket `artifacts`: a run leaves dbt's artifacts and the outcome of its contract test
+  there, with a key that only writes its own domain's part, and the catalog sync fetches
+  them with a key that only reads. Task pods no longer need to share a volume for it.
 - Postgres as a fourth engine. A product with `engine: postgres` is built by dbt-postgres in
   a database `warehouse`, under a role of its own domain; people read it through the Trino
   catalog `warehouse`, under the same policy as the lake. `sales/supplies` is the example.

@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import boto3
 import requests
 import yaml
 from metadata.workflow.metadata import MetadataWorkflow
@@ -135,6 +136,25 @@ def ingest_tables() -> None:
                 },
             }
         )
+
+
+def fetch_artifacts(products: list[Product]) -> None:
+    """Bring what the runs left in the artifacts bucket to where the steps below read it."""
+    store = boto3.client(
+        "s3",
+        endpoint_url=os.environ["S3_ENDPOINT"],
+        region_name=os.environ["S3_REGION"],
+        aws_access_key_id=os.environ["ARTIFACTS_KEY"],
+        aws_secret_access_key=os.environ["ARTIFACTS_SECRET"],
+        aws_session_token=os.environ["ARTIFACTS_TOKEN"],
+    )
+    for product in products:
+        path = naming.artifacts_path(product.domain, product.name)
+        found = store.list_objects_v2(Bucket=naming.ARTIFACTS_BUCKET, Prefix=f"{path}/")
+        for item in found.get("Contents", []):
+            file = TARGET / product.dag_id / item["Key"].removeprefix(f"{path}/")
+            file.parent.mkdir(parents=True, exist_ok=True)
+            store.download_file(naming.ARTIFACTS_BUCKET, item["Key"], str(file))
 
 
 def ingest_dbt(product: Product) -> bool:
@@ -749,6 +769,7 @@ def main() -> int:
             params={"hardDelete": "true", "recursive": "true"},
             accept=(404,),
         )
+    fetch_artifacts(products)
     ingest_tables()
     print("cataloged the tables of every engine")
     domains = mirror_identity_provider(api)

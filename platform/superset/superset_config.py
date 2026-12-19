@@ -18,6 +18,9 @@ from superset.security import SupersetSecurityManager
 REALM = os.environ["OIDC_REALM_URL"]
 BROWSER_REALM = os.environ["OIDC_BROWSER_REALM_URL"]
 APP_URL = os.environ.get("SUPERSET_URL", "http://localhost:8088")
+# Behind a router that ends TLS, the address a login returns to is the one the router was
+# asked on. Off elsewhere: the headers that say so are then anyone's to send.
+ENABLE_PROXY_FIX = os.environ.get("SUPERSET_BEHIND_PROXY") == "true"
 CLIENT = "superset"
 CLIENT_SECRET = os.environ.get("OIDC_SUPERSET_SECRET", "")
 ADMIN_GROUP = "platform-admin"
@@ -100,7 +103,12 @@ def refresh_as_the_browser(cls: type, config: dict, refresh_token: str) -> dict:
             "refresh_token": refresh_token,
             "grant_type": "refresh_token",
         },
-        headers={"Host": urlsplit(BROWSER_REALM).netloc},
+        # Under the name and scheme the browser used: behind a router that ends TLS the
+        # identity provider learns the scheme from this header, and ignores it elsewhere.
+        headers={
+            "Host": urlsplit(BROWSER_REALM).netloc,
+            "X-Forwarded-Proto": urlsplit(BROWSER_REALM).scheme,
+        },
         timeout=30,
     )
     if response.status_code == 400:

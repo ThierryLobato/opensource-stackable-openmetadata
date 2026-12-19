@@ -6,20 +6,22 @@ spec:
   template:
     spec:
       initContainers:
-        - name: checkout
+        - name: platform
           image: opensource-stackable-openmetadata/airflow-stackable:local
           imagePullPolicy: IfNotPresent
-          command: [/stackable/git-sync, --one-time, --root=/git, --link=current, --depth=1]
+          command: [/stackable/git-sync, --one-time, --root=/git/platform, --link=current, --depth=1, --init-period=5s, --init-max-failures=6]
           env:
             - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
-            - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: ref}}}
+            - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: platform-ref}}}
             - {name: HOME, value: /tmp}
+          # Credentials or a proxy for the repository, where the cluster needs them.
+          envFrom: [{secretRef: {name: repo-access, optional: true}}]
           resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
           volumeMounts: [{name: catalog, mountPath: /git}]
       containers:
         - name: init
           imagePullPolicy: IfNotPresent
           volumeMounts:
-            - {mountPath: /opt/platform/catalog, subPath: current/platform/catalog}
+            - {mountPath: /opt/platform/catalog, subPath: platform/current/platform/catalog}
       volumes:
-        - {name: catalog, hostPath: null, emptyDir: {}}
+        - {name: catalog, hostPath: null, emptyDir: {sizeLimit: 1Gi}}

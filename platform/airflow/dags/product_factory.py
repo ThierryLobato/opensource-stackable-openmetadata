@@ -24,7 +24,8 @@ PLATFORM = Path(os.environ.get("PLATFORM_DIR", "/opt/platform"))
 PYTHON = "/opt/platform-venv/bin/python"
 TASK_TIMEOUT = timedelta(hours=1)
 RETRY_DELAY = timedelta(minutes=2)
-# dbt's artifacts and the contract test's outcome, where the catalog sync picks them up.
+# Where a task writes dbt's artifacts and the contract test's outcome, before it leaves
+# them in the artifacts bucket for the catalog sync.
 TARGET = Path(os.environ.get("DBT_TARGET_DIR", PLATFORM / "dbt" / "target"))
 # What a task gets from the worker it runs in: where things are, never a key. The worker's
 # own secrets, its database address and the key its connections are encrypted with, are
@@ -137,6 +138,31 @@ def contract_command(product: Product) -> str:
     )
 
 
+def publishing(product: Product, directory: Path, path: str, *files: str, after: str) -> str:
+    """The command, then its artifacts to where the catalog sync reads them, also when the
+    command failed: what failed is in them. The task fails if they cannot be left."""
+    publish = shlex.join(
+        [
+            "python",
+            str(PLATFORM / "access" / "publish_artifacts.py"),
+            naming.ARTIFACTS_BUCKET,
+            str(directory),
+            f"{naming.artifacts_path(product.domain, product.name)}{path}",
+            *files,
+        ]
+    )
+    return f"{after}; status=$?; {publish} && exit $status"
+
+
+def artifacts_key(product: Product) -> dict[str, str]:
+    key = f"conn.artifacts_{product.domain}"
+    return {
+        "ARTIFACTS_KEY": f"{{{{ {key}.login }}}}",
+        "ARTIFACTS_SECRET": f"{{{{ {key}.password }}}}",
+        "ARTIFACTS_TOKEN": f"{{{{ {key}.extra_dejson.session_token }}}}",
+    }
+
+
 def asset(product: Product) -> Asset:
     return Asset(naming.asset_name(product.domain, product.name))
 
@@ -165,7 +191,8 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
     ) as dag:
         # Each storage key reaches only the task that needs it, and only the landing zone
         # of the product's own domain: writing for ingestion, reading for bronze. Silver
-        # and gold use the catalog's short-lived credentials and get no key at all.
+        # and gold use the catalog's short-lived credentials. The build and the contract test
+        # get a key that only writes the domain's part of the artifacts bucket.
         writer = f"conn.landing_{product.domain}_writer"
         reader = f"conn.landing_{product.domain}_reader"
         ingest = BashOperator(
@@ -227,15 +254,28 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
         crosses_domains = any(p.domain != product.domain for p in upstream)
         dbt_build = BashOperator(
             task_id="dbt_build",
-            bash_command=dbt(("silver", "gold")),
-            env=task_env(**identity),
+            bash_command=publishing(
+                product,
+                TARGET / product.dag_id / engine.value,
+                f"/{engine.value}",
+                "manifest.json",
+                "run_results.json",
+                after=dbt(("silver", "gold")),
+            ),
+            env=task_env(**identity, **artifacts_key(product)),
             append_env=False,
             retries=3 if crosses_domains else 1,
         )
         tester = f"conn.test_{product.domain}"
         contract_test = BashOperator(
             task_id="contract_test",
-            bash_command=contract_command(product),
+            bash_command=publishing(
+                product,
+                TARGET / product.dag_id,
+                "",
+                "contract_test.json",
+                after=contract_command(product),
+            ),
             # The domain's own test identity: it reads this domain's gold as the contract
             # describes it and can change nothing.
             env=task_env(
@@ -243,6 +283,7 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
                 LAKE_CLIENT_SECRET=f"{{{{ {tester}.password }}}}",
                 DATACONTRACT_TRINO_AUTHENTICATION="jwt",
                 REQUESTS_CA_BUNDLE=os.environ.get("TRINO_CA", ""),
+                **artifacts_key(product),
             ),
             append_env=False,
             outlets=[asset(product)],

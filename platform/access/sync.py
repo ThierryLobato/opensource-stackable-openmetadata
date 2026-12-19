@@ -104,6 +104,9 @@ LANDING_KEYS = {
     "reader": ("landing-reader", "S3_LANDING_READER_SECRET", ["s3:GetObject"]),
 }
 LANDING_KEY_SECONDS = int(os.environ.get("LANDING_KEY_SECONDS", "3600"))
+# The identity of the artifacts bucket; keys for it are derived the same way.
+ARTIFACTS_IDENTITY = "artifacts"
+ARTIFACTS_READER = "artifacts_reader"
 # Connections this script owns: one that no longer follows from the identity provider goes.
 # The warehouse: its owner's login, and the key every domain role's password is derived from,
 # so a role has the same password on every round without it being kept anywhere.
@@ -111,7 +114,7 @@ WAREHOUSE_HOST = os.environ.get("WAREHOUSE_HOST", "postgres")
 WAREHOUSE_DATABASE = "warehouse"
 WAREHOUSE_ROLE = re.compile(rf"^domain_(?P<domain>{naming.NAME})$")
 
-OWNED_CONNECTIONS = ("domain_", "test_", "landing_", "warehouse_")
+OWNED_CONNECTIONS = ("domain_", "test_", "landing_", "warehouse_", "artifacts_")
 # The policy engine treats its data as absent when it is older than this many rounds.
 ROUND_SECONDS = int(os.environ.get("ACCESS_SYNC_SECONDS", "120"))
 VALID_ROUNDS = 5
@@ -286,6 +289,27 @@ def landing_key(domain: str, kind: str) -> dict[str, str]:
             {"Effect": "Allow", "Action": ["s3:GetBucketLocation"], "Resource": [bucket]},
         ],
     }
+    return temporary_key(parent, variable, f"{domain}-{kind}", session_policy)
+
+
+def artifacts_key(domain: str | None) -> dict[str, str]:
+    """A temporary key that writes a domain's artifacts, or with no domain reads them all."""
+    bucket = f"arn:aws:s3:::{naming.ARTIFACTS_BUCKET}"
+    statements = (
+        [{"Effect": "Allow", "Action": ["s3:PutObject"], "Resource": [f"{bucket}/{domain}/*"]}]
+        if domain
+        else [
+            {"Effect": "Allow", "Action": ["s3:GetObject"], "Resource": [f"{bucket}/*"]},
+            {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": [bucket]},
+        ]
+    )
+    session = f"artifacts-{domain}" if domain else "artifacts-reader"
+    policy = {"Version": "2012-10-17", "Statement": statements}
+    return temporary_key(ARTIFACTS_IDENTITY, "S3_ARTIFACTS_SECRET", session, policy)
+
+
+def temporary_key(parent: str, variable: str, session: str, policy: dict) -> dict[str, str]:
+    """A key with the parent's rights narrowed to the policy, as a connection."""
     sts = boto3.client(
         "sts",
         endpoint_url=os.environ["S3_ENDPOINT"],
@@ -296,8 +320,8 @@ def landing_key(domain: str, kind: str) -> dict[str, str]:
     # The object store has no roles; it narrows the caller's own rights to the policy.
     key = sts.assume_role(
         RoleArn="arn:aws:iam::000000000000:role/landing",
-        RoleSessionName=f"{domain}-{kind}",
-        Policy=json.dumps(session_policy),
+        RoleSessionName=session,
+        Policy=json.dumps(policy),
         DurationSeconds=LANDING_KEY_SECONDS,
     )["Credentials"]
     return {
@@ -642,6 +666,7 @@ def sync_domain(
         else:
             identities[connection] = service
     landing = {f"landing_{domain}_{kind}": landing_key(domain, kind) for kind in LANDING_KEYS}
+    landing[f"artifacts_{domain}"] = artifacts_key(domain)
     if "owner" in roles:
         landing[f"warehouse_{domain}"] = warehouse_role(domain)
     print(f"domain {domain}: namespaces and roles {', '.join(sorted(roles))} in place")
@@ -920,6 +945,7 @@ def main() -> None:
     }
     connections = (
         landing
+        | {ARTIFACTS_READER: artifacts_key(None)}
         | catalog_reader
         | {
             name: {"login": who.client_id, "password": who.secret}

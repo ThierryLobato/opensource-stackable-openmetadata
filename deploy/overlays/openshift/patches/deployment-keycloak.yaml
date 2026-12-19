@@ -9,7 +9,13 @@ spec:
     spec:
       containers:
         - name: keycloak
+          # Not the development mode of a local cluster. The name stays the one it is asked
+          # under: the pods reach it inside the cluster, the browser through the Route, and
+          # a token names the address it was asked on, as everywhere else.
+          args: [start, --import-realm]
           env:
+            - {name: KC_HTTP_ENABLED, value: "true"}
+            - {name: KC_HOSTNAME_STRICT, value: "false"}
             # The router ends TLS; the addresses Keycloak hands the browser are its Route's.
             - {name: KC_PROXY_HEADERS, value: xforwarded}
             # Substituted into the realm file on first import.

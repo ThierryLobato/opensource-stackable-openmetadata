@@ -7,14 +7,28 @@ spec:
     spec:
       securityContext: {fsGroup: null}
       initContainers:
-        - name: checkout
+        - name: platform
           image: opensource-stackable-openmetadata/airflow-stackable:local
           imagePullPolicy: IfNotPresent
-          command: [/stackable/git-sync, --one-time, --root=/git, --link=current, --depth=1]
+          command: [/stackable/git-sync, --one-time, --root=/git/platform, --link=current, --depth=1, --init-period=5s, --init-max-failures=6]
           env:
             - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
-            - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: ref}}}
+            - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: platform-ref}}}
             - {name: HOME, value: /tmp}
+          # Credentials or a proxy for the repository, where the cluster needs them.
+          envFrom: [{secretRef: {name: repo-access, optional: true}}]
+          resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
+          volumeMounts: [{name: platform, mountPath: /git}]
+        - name: products
+          image: opensource-stackable-openmetadata/airflow-stackable:local
+          imagePullPolicy: IfNotPresent
+          command: [/stackable/git-sync, --one-time, --root=/git/products, --link=current, --depth=1, --init-period=5s, --init-max-failures=6]
+          env:
+            - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
+            - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: products-ref}}}
+            - {name: HOME, value: /tmp}
+          # Credentials or a proxy for the repository, where the cluster needs them.
+          envFrom: [{secretRef: {name: repo-access, optional: true}}]
           resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
           volumeMounts: [{name: platform, mountPath: /git}]
       containers:
@@ -23,10 +37,10 @@ spec:
           env:
             - {name: OIDC_BROWSER_REALM_URL, value: "https://keycloak-platform.apps.cluster.invalid/realms/platform"}
           volumeMounts:
-            - {mountPath: /opt/platform/superset, name: platform, subPath: current/platform/superset}
-            - {mountPath: /opt/platform/vending/vend, name: platform, subPath: current/vending/vend}
-            - {mountPath: /opt/platform/products, name: platform, subPath: current/products}
+            - {mountPath: /opt/platform/superset, name: platform, subPath: platform/current/platform/superset}
+            - {mountPath: /opt/platform/vending/vend, name: platform, subPath: platform/current/vending/vend}
+            - {mountPath: /opt/platform/products, name: platform, subPath: products/current/products}
       volumes:
-        - {name: platform, hostPath: null, emptyDir: {}}
+        - {name: platform, hostPath: null, emptyDir: {sizeLimit: 1Gi}}
         - {name: vend, $patch: delete}
         - {name: products, $patch: delete}

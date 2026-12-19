@@ -1,0 +1,6 @@
+# Where the access sync keeps its last checkout of the repository, so a round goes on when
+# the repository does not answer.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: access-sync-repo, namespace: platform}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}

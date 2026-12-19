@@ -1,4 +1,5 @@
-# Superset takes its configuration from the repository through git-sync, once at start.
+# Superset takes its configuration from the platform's code in the repository, once at
+# start. The containers and volumes replace those of deploy/stackable/superset.yaml.
 apiVersion: superset.stackable.tech/v1alpha1
 kind: SupersetCluster
 metadata: {name: superset, namespace: platform}
@@ -7,17 +8,20 @@ spec:
     envOverrides:
       OIDC_BROWSER_REALM_URL: https://keycloak-platform.apps.cluster.invalid/realms/platform
       SUPERSET_URL: https://superset-platform.apps.cluster.invalid
+      SUPERSET_BEHIND_PROXY: "true"
     podOverrides:
       spec:
         initContainers:
-          - name: checkout
+          - name: platform
             image: opensource-stackable-openmetadata/airflow-stackable:local
             imagePullPolicy: IfNotPresent
-            command: [/stackable/git-sync, --one-time, --root=/git, --link=current, --depth=1]
+            command: [/stackable/git-sync, --one-time, --root=/git/platform, --link=current, --depth=1, --init-period=5s, --init-max-failures=6]
             env:
               - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
-              - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: ref}}}
+              - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: platform-ref}}}
               - {name: HOME, value: /tmp}
+            # Credentials or a proxy for the repository, where the cluster needs them.
+            envFrom: [{secretRef: {name: repo-access, optional: true}}]
             resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
             volumeMounts: [{name: git, mountPath: /git}]
         containers:
@@ -27,10 +31,10 @@ spec:
               - {name: SUPERSET_SECRET_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_SECRET_KEY}}}
               - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_DB_PASSWORD}}}
             volumeMounts:
-              - {name: git, mountPath: /opt/platform/superset, subPath: current/platform/superset, readOnly: true}
+              - {name: git, mountPath: /opt/platform/superset, subPath: platform/current/platform/superset, readOnly: true}
               - {name: tls, mountPath: /opt/platform/tls, readOnly: true}
         volumes:
-          - {name: git, emptyDir: {}}
+          - {name: git, emptyDir: {sizeLimit: 1Gi}}
           - name: tls
             ephemeral:
               volumeClaimTemplate:

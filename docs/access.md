@@ -6,8 +6,8 @@ Least privilege is a requirement of this project. What holds today, and is check
 - Airflow, Lakekeeper and OpenMetadata each have their own database role, without admin
   rights, that reaches only its own database.
 - Object storage has one identity per job: `lakekeeper` for the lake bucket, `ingestion`
-  to write the landing bucket and `landing-reader` to read it. Only the access sync holds
-  the last two.
+  to write the landing bucket, `landing-reader` to read it and `artifacts` for what runs
+  leave for the catalog. Only the access sync holds the last three.
 - The landing zone has a part per domain, `<domain>/<product>/`. Each round the sync
   derives two temporary keys per domain from those identities, one to write and one to
   read that domain's part and nothing else, and stores them as encrypted Airflow
@@ -15,6 +15,11 @@ Least privilege is a requirement of this project. What holds today, and is check
   factory hands them to the one task that needs them: ingestion gets its domain's write
   key, bronze its read key, silver, gold and the contract test get none. `vend validate`
   refuses a product that reads outside `<domain>/<product>/`.
+- What a run leaves for the catalog, dbt's artifacts and the outcome of the contract test,
+  goes to a bucket `artifacts`, under `<domain>/<product>/`. The sync derives a key per
+  domain that can only write that domain's part, which the build and the contract test
+  get, and one key that can only read, which the catalog sync gets. A domain's key cannot
+  read what it wrote, nor list the bucket.
 - A task starts with a fixed list of settings and the keys named above, not with the
   environment of the Airflow service it runs in. The Airflow services and Trino hold no
   secret that belongs to another service, and they mount the repository read-only.

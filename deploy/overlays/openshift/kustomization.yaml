@@ -10,15 +10,18 @@ kind: Kustomization
 resources:
   - ../../stackable
   - routes.yaml
-  - namespace.yaml
+  - networkpolicy.yaml
+  - storage.yaml
 configMapGenerator:
-  # The repository and branch every pod takes its files from; it must be reachable from the
-  # cluster without credentials.
+  # Where every pod takes its files from; the repository must be reachable from the cluster.
+  # The products follow the branch. The platform's own code is held at one commit, which
+  # scripts/openshift.py fills in: the commit it built the images from.
   - name: repo-source
     namespace: platform
     literals:
       - repo=https://github.com/ThierryLobato/opensource-stackable-openmetadata
-      - ref=main
+      - products-ref=main
+      - platform-ref=0000000000000000000000000000000000000000
     options: {disableNameSuffixHash: true}
   # Files a pod needs at start that are no part of a product: as ConfigMaps, so the pod
   # runs without the repository.
@@ -55,3 +58,6 @@ patches:
   - path: patches/service-trino-host.yaml
   - path: patches/trino.yaml
   - path: patches/pvc-airflow-work.yaml
+  - path: patches/pvc-postgres-data.yaml
+  - path: patches/pvc-s3-data.yaml
+  - path: patches/pvc-elasticsearch-data.yaml

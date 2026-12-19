@@ -3,7 +3,7 @@
 # The root key is used here and nowhere else. Safe to run again.
 set -eu
 mc alias set local http://s3:9000 "$S3_ROOT_USER" "$S3_ROOT_PASSWORD" >/dev/null
-mc mb --ignore-existing "local/$LAKE_BUCKET" "local/$LANDING_BUCKET" local/metastore
+mc mb --ignore-existing "local/$LAKE_BUCKET" "local/$LANDING_BUCKET" local/metastore local/artifacts
 
 policy() {
   # policy <name> <bucket> <actions as a JSON list>
@@ -36,6 +36,10 @@ policy landing-read "$LANDING_BUCKET" '["s3:GetObject", "s3:ListBucket", "s3:Get
 identity lakekeeper "$S3_LAKEKEEPER_SECRET" lake-admin
 identity ingestion "$S3_INGESTION_SECRET" landing-write
 identity landing-reader "$S3_LANDING_READER_SECRET" landing-read
+# What runs leave for the catalog sync. The access sync is the only holder of this key: it
+# derives a key per domain that writes that domain's part, and one that reads.
+policy artifacts artifacts '["s3:GetObject", "s3:PutObject", "s3:ListBucket", "s3:GetBucketLocation"]'
+identity artifacts "$S3_ARTIFACTS_SECRET" artifacts
 # Postgres and Trino are servers: each reads landing with a key of its own, and which
 # domain's part a product may read is decided in front of them.
 identity warehouse "$S3_WAREHOUSE_SECRET" landing-read

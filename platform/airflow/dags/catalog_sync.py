@@ -44,6 +44,9 @@ if ENABLED:
                 "WAREHOUSE_PASSWORD": "{{ conn.catalog_warehouse.password }}",
                 "IDP_CLIENT_ID": "{{ conn.idp_reader.login }}",
                 "IDP_CLIENT_SECRET": "{{ conn.idp_reader.password }}",
+                "ARTIFACTS_KEY": "{{ conn.artifacts_reader.login }}",
+                "ARTIFACTS_SECRET": "{{ conn.artifacts_reader.password }}",
+                "ARTIFACTS_TOKEN": "{{ conn.artifacts_reader.extra_dejson.session_token }}",
             },
             append_env=True,
         )

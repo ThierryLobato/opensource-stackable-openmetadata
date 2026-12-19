@@ -1,6 +1,6 @@
 # The Stackable operators from OpenShift's catalog of certified operators, at the release
 # the manifests are written for. Needs a cluster administrator: scripts/openshift.py applies
-# this only with --operators, and approves only the install plans of this release.
+# this only with --admin, and approves only the install plans of this release.
 apiVersion: v1
 kind: Namespace
 metadata: {name: stackable-operators}

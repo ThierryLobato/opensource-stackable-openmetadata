@@ -11,6 +11,9 @@ and recreate the cluster; both throw the data away.
 
 ### Added
 
+- A diagram of the infrastructure in the README, `docs/infrastructure.drawio.png`: every
+  service, the stores and the four ways the platform runs.
+  It opens in draw.io for editing.
 - An overlay for OpenShift, `deploy/overlays/openshift`, and `poe openshift` to bring the
   platform up on the cluster `oc` is logged in to. Pods take the repository through
   git-sync, the browser comes in through Routes, images come from the cluster's registry,

@@ -1,5 +1,9 @@
 # Architecture
 
+The services and stores themselves are drawn in
+[the infrastructure diagram](infrastructure.drawio.png); below is how data and identity
+move between them.
+
 ```mermaid
 flowchart TB
     subgraph order["Ordering a product"]

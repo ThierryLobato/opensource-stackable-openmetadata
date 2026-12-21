@@ -7,7 +7,6 @@ metadata: {name: elasticsearch, namespace: platform}
 spec:
   template:
     spec:
-      securityContext: {fsGroup: null}
       containers:
         - name: elasticsearch
           env:

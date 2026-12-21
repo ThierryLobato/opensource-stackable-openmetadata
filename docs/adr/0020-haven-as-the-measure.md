@@ -1,6 +1,7 @@
 # 0020 Haven as the measure, Haven+ through Argo CD
 
-Status: Accepted (2026-12-21)
+Status: Accepted (2026-12-21). What it says of policy on pods is corrected in
+[0021](0021-one-overlay-for-haven-and-openshift.md).
 
 ## Context
 

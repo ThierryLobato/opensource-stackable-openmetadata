@@ -12,6 +12,7 @@ spec:
       containers:
         - name: elasticsearch
           image: docker.elastic.co/elasticsearch/elasticsearch:9.3.0
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           env:
             - {name: discovery.type, value: single-node}
             - {name: xpack.security.enabled, value: "false"}
@@ -26,7 +27,7 @@ spec:
           resources: {requests: {memory: 768Mi}, limits: {memory: 1280Mi}}
           volumeMounts: [{name: data, mountPath: /usr/share/elasticsearch/data}]
       # The image runs as user 1000; the volume must be writable for it.
-      securityContext: {fsGroup: 1000}
+      securityContext: {runAsNonRoot: true, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
       volumes: [{name: data, persistentVolumeClaim: {claimName: elasticsearch-data}}]
 ---
 apiVersion: v1
@@ -48,9 +49,11 @@ spec:
   template:
     metadata: {labels: {app: openmetadata}}
     spec:
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       initContainers:
         - name: migrate
           image: docker.getcollate.io/openmetadata/server:2.1.1
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           command: [./bootstrap/openmetadata-ops.sh, migrate]
           env: &openmetadata-env
             - {name: DB_USER_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENMETADATA_DB_PASSWORD}}}
@@ -86,6 +89,7 @@ spec:
       containers:
         - name: openmetadata
           image: docker.getcollate.io/openmetadata/server:2.1.1
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           env: *openmetadata-env
           ports: [{containerPort: 8585}, {containerPort: 8586}]
           readinessProbe:
@@ -112,9 +116,11 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: init
           image: opensource-stackable-openmetadata/airflow-stackable:local
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: Never
           command: [python, /opt/platform/catalog/bootstrap.py]
           env:

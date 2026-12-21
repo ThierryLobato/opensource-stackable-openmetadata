@@ -10,10 +10,11 @@ spec:
     metadata: {labels: {app: dashboard}}
     spec:
       # The certificate volume is readable for this group only.
-      securityContext: {fsGroup: 1000}
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: dashboard
           image: opensource-stackable-openmetadata/streamlit:local
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: Never
           env:
             - {name: OIDC_DASHBOARD_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_DASHBOARD_SECRET}}}

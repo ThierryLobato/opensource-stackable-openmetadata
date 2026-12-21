@@ -1,0 +1,17 @@
+# OpenShift picks a pod's user and group from the namespace's range and refuses a pod that
+# names its own. Everything else a pod states about its rights stays.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: {kind: Deployment}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: all}
+      spec: {template: {spec: {securityContext: {runAsUser: null, fsGroup: null}}}}
+  - target: {kind: Job}
+    patch: |
+      apiVersion: batch/v1
+      kind: Job
+      metadata: {name: all}
+      spec: {template: {spec: {securityContext: {runAsUser: null, fsGroup: null}}}}

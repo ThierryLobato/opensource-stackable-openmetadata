@@ -103,6 +103,15 @@ jobs:
         run: |
           kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/overlays/openshift \
             | { ! grep -nE 'hostPath|[pP]ullPolicy: Never|NodePort|nodePort|fsGroup: 1000|localhost:9082'; }
+      - name: The Haven overlay keeps nothing of a local cluster and nothing only OpenShift has
+        run: |
+          kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/overlays/haven \
+            | { ! grep -nE 'hostPath|[pP]ullPolicy: Never|NodePort|nodePort|localhost:9082|kind: Route'; }
+      - name: The manifests for the clusters Argo CD deploys to build
+        run: |
+          for cluster in deploy/clusters/*/; do
+            kubectl kustomize --load-restrictor LoadRestrictionsNone "$cluster" > /dev/null
+          done
       - name: Build the images
         run: |
           docker compose --profile '*' build

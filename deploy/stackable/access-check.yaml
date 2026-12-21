@@ -10,10 +10,11 @@ spec:
     spec:
       restartPolicy: Never
       # The certificate volume is readable for this group only.
-      securityContext: {fsGroup: 1000}
+      securityContext: {runAsNonRoot: true, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: check
           image: opensource-stackable-openmetadata/airflow-stackable:local
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: Never
           command: [sh, -c, "$PY /probes/trino_access.py && python /probes/landing_access.py && echo access check finished"]
           env:

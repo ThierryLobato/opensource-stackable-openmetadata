@@ -1,0 +1,31 @@
+# What Argo CD may do for the platform: this repository only, one namespace only, and no
+# resource that spans the cluster. The namespace itself and the Stackable operators are
+# an administrator's to make. The kinds are the ones the manifests hold, no more; the
+# platform's Secrets are no part of them, scripts/openshift.py puts those in the cluster.
+# The namespace Argo CD runs in is `argocd` in Haven+ and `openshift-gitops` on OpenShift.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: platform, namespace: argocd}
+spec:
+  description: The data platform, in its own namespace
+  sourceRepos: [https://github.com/ThierryLobato/opensource-stackable-openmetadata]
+  destinations: [{server: https://kubernetes.default.svc, namespace: platform}]
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: "", kind: ConfigMap}
+    - {group: "", kind: PersistentVolumeClaim}
+    - {group: "", kind: Service}
+    - {group: "", kind: ServiceAccount}
+    - {group: "airflow.stackable.tech", kind: AirflowCluster}
+    - {group: "apps", kind: Deployment}
+    - {group: "batch", kind: CronJob}
+    - {group: "batch", kind: Job}
+    - {group: "networking.k8s.io", kind: Ingress}
+    - {group: "networking.k8s.io", kind: NetworkPolicy}
+    - {group: "opa.stackable.tech", kind: OpaCluster}
+    - {group: "rbac.authorization.k8s.io", kind: Role}
+    - {group: "rbac.authorization.k8s.io", kind: RoleBinding}
+    - {group: "route.openshift.io", kind: Route}
+    - {group: "superset.stackable.tech", kind: SupersetCluster}
+    - {group: "trino.stackable.tech", kind: TrinoCatalog}
+    - {group: "trino.stackable.tech", kind: TrinoCluster}

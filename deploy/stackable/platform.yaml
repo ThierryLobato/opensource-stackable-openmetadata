@@ -12,9 +12,11 @@ spec:
   template:
     metadata: {labels: {app: postgres}}
     spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 999, fsGroup: 999, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: postgres
           image: opensource-stackable-openmetadata/postgres:local
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: Never
           args: ["-c", "max_connections=200", "-c", "shared_preload_libraries=pg_parquet"]
           env:
@@ -49,9 +51,11 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      securityContext: {runAsNonRoot: true, runAsUser: 999, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: init
           image: opensource-stackable-openmetadata/postgres:local
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: Never
           command: [sh, /init.sh]
           env:
@@ -83,9 +87,11 @@ spec:
   template:
     metadata: {labels: {app: s3}}
     spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: s3
           image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           args: [server, /data]
           env:
             - {name: MINIO_ROOT_USER, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ROOT_USER}}}
@@ -114,9 +120,11 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: init
           image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           command: [/bin/sh, /init.sh]
           env:
             - {name: LAKE_BUCKET, value: "lake"}
@@ -141,9 +149,11 @@ spec:
   template:
     metadata: {labels: {app: keycloak}}
     spec:
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: keycloak
           image: quay.io/keycloak/keycloak:26.8.2
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           args: [start-dev, --import-realm]
           env:
             - {name: KC_DB, value: postgres}
@@ -151,6 +161,7 @@ spec:
             - {name: KC_DB_USERNAME, value: keycloak}
             - {name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin}
             - {name: KC_HEALTH_ENABLED, value: "true"}
+            - {name: KC_METRICS_ENABLED, value: "true"}
             # One name, the browser's, in every token, whatever address a request comes in
             # on. Services still fetch tokens and keys inside the cluster.
             - {name: KC_HOSTNAME, value: "http://localhost:9082"}
@@ -192,9 +203,11 @@ spec:
   template:
     metadata: {labels: {app: openfga}}
     spec:
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       initContainers:
         - name: migrate
           image: openfga/openfga:v1.14
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           args: [migrate]
           env: &openfga-env
             - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENFGA_DB_PASSWORD}}}
@@ -203,6 +216,7 @@ spec:
       containers:
         - name: openfga
           image: openfga/openfga:v1.14
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           args: [run]
           env:
             - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENFGA_DB_PASSWORD}}}
@@ -231,9 +245,11 @@ spec:
   template:
     metadata: {labels: {app: lakekeeper}}
     spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
       initContainers:
         - name: migrate
           image: quay.io/lakekeeper/catalog:v0.15.3
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           args: [migrate]
           env: &lakekeeper-env
             - {name: LAKEKEEPER_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: LAKEKEEPER_DB_PASSWORD}}}
@@ -254,6 +270,7 @@ spec:
       containers:
         - name: lakekeeper
           image: quay.io/lakekeeper/catalog:v0.15.3
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           args: [serve]
           env: *lakekeeper-env
           ports: [{containerPort: 8181}]

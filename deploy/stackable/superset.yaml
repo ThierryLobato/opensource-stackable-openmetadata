@@ -76,10 +76,11 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
-      securityContext: {fsGroup: 1000}
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: sync
           image: opensource-stackable-openmetadata/superset:local
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: Never
           command:
             - sh

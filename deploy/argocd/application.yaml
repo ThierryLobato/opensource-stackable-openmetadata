@@ -1,0 +1,15 @@
+# The platform as Argo CD deploys it: the manifests scripts/openshift.py --cluster wrote
+# for one cluster, as they are in the repository. Nothing is pruned: a volume that left
+# the manifests by mistake keeps its data. Change `path` to the cluster's directory.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: platform, namespace: argocd}
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/ThierryLobato/opensource-stackable-openmetadata
+    targetRevision: main
+    path: deploy/clusters/haven/rendered
+  destination: {server: https://kubernetes.default.svc, namespace: platform}
+  syncPolicy:
+    automated: {prune: false, selfHeal: true}

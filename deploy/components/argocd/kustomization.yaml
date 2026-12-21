@@ -1,0 +1,13 @@
+# For a cluster Argo CD deploys to. A finished Job cannot be changed in place: Argo CD
+# runs each anew on every sync, as the script did on every deployment. They are safe to
+# repeat.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: {kind: Job}
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          argocd.argoproj.io/hook: Sync
+          argocd.argoproj.io/hook-delete-policy: BeforeHookCreation

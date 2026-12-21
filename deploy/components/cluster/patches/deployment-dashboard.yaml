@@ -5,7 +5,6 @@ metadata: {name: dashboard, namespace: platform}
 spec:
   template:
     spec:
-      securityContext: {fsGroup: null}
       initContainers:
         - name: products
           image: opensource-stackable-openmetadata/airflow-stackable:local

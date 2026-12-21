@@ -12,14 +12,7 @@ configMapGenerator:
     behavior: merge
     literals:
       - products-ref=openshift-local
+components:
+  - ../../components/argocd
 patches:
   - path: trino.yaml
-  # A finished Job cannot be changed in place: Argo CD runs each anew on every sync, as
-  # the script did on every deployment. They are safe to repeat.
-  - target: {kind: Job}
-    patch: |-
-      - op: add
-        path: /metadata/annotations
-        value:
-          argocd.argoproj.io/hook: Sync
-          argocd.argoproj.io/hook-delete-policy: BeforeHookCreation

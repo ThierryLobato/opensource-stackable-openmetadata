@@ -1,0 +1,10 @@
+# A cluster that follows Haven, deployed to by Argo CD: the Haven overlay with its Jobs
+# as sync hooks. scripts/openshift.py --cluster haven renders this into
+# rendered/platform.yaml, filled in for the cluster; Argo CD applies that file. On
+# OpenShift add ../../components/openshift to the components.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../overlays/haven
+components:
+  - ../../components/argocd

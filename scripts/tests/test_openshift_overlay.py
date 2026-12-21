@@ -8,7 +8,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / "deploy" / "stackable"
-PATCHES = ROOT / "deploy" / "overlays" / "openshift" / "patches"
+PATCHES = ROOT / "deploy" / "components" / "cluster" / "patches"
+OVERLAYS = ROOT / "deploy" / "overlays"
+HAVEN = ROOT / "deploy" / "clusters" / "haven"
 CRC = ROOT / "deploy" / "clusters" / "crc"
 PLATFORM = "/opt/platform/"
 
@@ -59,11 +61,18 @@ def render(directory: Path) -> str:
     ).stdout
 
 
-def test_openshift_keeps_nothing_that_only_a_local_cluster_has() -> None:
+def test_no_cluster_overlay_keeps_what_only_a_local_cluster_has() -> None:
     # The same as a step in CI, here so that it fails before a push.
-    local = re.compile(r"hostPath|[pP]ullPolicy: Never|[nN]odePort|fsGroup: 1000|localhost:9082")
-    for directory in (ROOT / "deploy" / "overlays" / "openshift", CRC):
-        left = [line.strip() for line in render(directory).splitlines() if local.search(line)]
+    local = "hostPath|[pP]ullPolicy: Never|[nN]odePort|localhost:9082"
+    # OpenShift also refuses a group a pod picks for itself; elsewhere a volume needs one.
+    found = {
+        OVERLAYS / "openshift": local + "|fsGroup: 1000",
+        CRC: local + "|fsGroup: 1000",
+        OVERLAYS / "haven": local + "|kind: Route",
+        HAVEN: local + "|kind: Route",
+    }
+    for directory, pattern in found.items():
+        left = [line.strip() for line in render(directory).splitlines() if re.search(pattern, line)]
         assert not left, (directory.name, left)
 
 
@@ -77,3 +86,74 @@ def test_the_local_openshift_cluster_has_no_worker_and_reruns_its_jobs() -> None
     assert all(j["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "Sync" for j in jobs)
     source = next(d for d in found if d["metadata"]["name"] == "repo-source")
     assert set(source["data"]) == {"repo", "products-ref", "platform-ref"}
+
+
+def pods(rendered: str) -> dict[str, dict]:
+    """The pod of every Deployment, Job and CronJob, by kind and name."""
+    found = {}
+    for item in filter(None, yaml.safe_load_all(rendered)):
+        if item["kind"] in ("Deployment", "Job"):
+            found[f"{item['kind']}/{item['metadata']['name']}"] = item["spec"]["template"]["spec"]
+        if item["kind"] == "CronJob":
+            job = item["spec"]["jobTemplate"]["spec"]
+            found[f"CronJob/{item['metadata']['name']}"] = job["template"]["spec"]
+    return found
+
+
+def test_every_pod_of_the_platform_states_its_rights() -> None:
+    for name, pod in pods(render(OVERLAYS / "k3d")).items():
+        context = pod.get("securityContext", {})
+        assert context.get("runAsNonRoot") is True, name
+        assert context.get("seccompProfile") == {"type": "RuntimeDefault"}, name
+        for container in pod.get("initContainers", []) + pod["containers"]:
+            own = container.get("securityContext", {})
+            assert own.get("allowPrivilegeEscalation") is False, (name, container["name"])
+            assert own.get("capabilities") == {"drop": ["ALL"]}, (name, container["name"])
+
+
+def test_on_openshift_no_pod_picks_its_own_user() -> None:
+    for directory in (OVERLAYS / "openshift", CRC):
+        for name, pod in pods(render(directory)).items():
+            context = pod.get("securityContext", {})
+            assert "runAsUser" not in context and "fsGroup" not in context, (name, context)
+            assert context.get("runAsNonRoot") is True, name
+
+
+def test_haven_reaches_five_services_through_an_ingress_and_trino_through_none() -> None:
+    items = [item for item in yaml.safe_load_all(render(OVERLAYS / "haven")) if item]
+    assert not [item for item in items if item["kind"] == "Route"]
+    ingresses = {i["metadata"]["name"]: i for i in items if i["kind"] == "Ingress"}
+    assert set(ingresses) == {"airflow", "superset", "dashboard", "openmetadata", "keycloak"}
+    for name, ingress in ingresses.items():
+        host = ingress["spec"]["rules"][0]["host"]
+        assert host == f"{name}-platform.apps.cluster.invalid"
+        assert ingress["spec"]["tls"] == [{"hosts": [host], "secretName": f"{name}-tls"}]
+        assert "cert-manager.io/cluster-issuer" in ingress["metadata"]["annotations"]
+    paths = [p["path"] for p in ingresses["keycloak"]["spec"]["rules"][0]["http"]["paths"]]
+    assert paths == ["/realms/platform", "/resources"]
+    let_in = {
+        value
+        for item in items
+        if item["kind"] == "NetworkPolicy" and item["metadata"]["name"].startswith("allow-router")
+        for expression in item["spec"]["podSelector"]["matchExpressions"]
+        for value in expression["values"]
+    }
+    assert "trino" not in let_in and "coordinator" not in let_in
+
+
+def test_argo_cd_gets_one_namespace_and_only_the_kinds_the_manifests_hold() -> None:
+    project = one(ROOT / "deploy" / "argocd" / "project.yaml", "AppProject")["spec"]
+    assert project["clusterResourceWhitelist"] == []
+    assert [d["namespace"] for d in project["destinations"]] == ["platform"]
+    assert len(project["sourceRepos"]) == 1 and "*" not in project["sourceRepos"][0]
+    allowed = {(k["group"], k["kind"]) for k in project["namespaceResourceWhitelist"]}
+    held = set()
+    for directory in (CRC, HAVEN):
+        for item in filter(None, yaml.safe_load_all(render(directory))):
+            group = item["apiVersion"].rpartition("/")[0]
+            held.add((group, item["kind"]))
+            assert item["metadata"].get("namespace") == "platform", item["metadata"]["name"]
+    assert allowed == held
+    application = one(ROOT / "deploy" / "argocd" / "application.yaml", "Application")["spec"]
+    assert application["project"] == "platform"
+    assert application["syncPolicy"]["automated"]["prune"] is False

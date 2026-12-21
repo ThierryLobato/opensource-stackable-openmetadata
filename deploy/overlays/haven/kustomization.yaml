@@ -1,0 +1,24 @@
+# The platform on a cluster that follows Haven, and on OpenShift: only what every
+# Kubernetes knows. Files come from the repository through git-sync, the browser reaches
+# five services through an Ingress with a certificate, and nothing else gets in from
+# outside the namespace. On OpenShift add ../../components/openshift, which leaves the
+# choice of user to the cluster. See docs/haven.md and ADR 0021.
+#
+# scripts/openshift.py --cluster <name> fills in what only the cluster knows: the domain
+# of its names (apps.cluster.invalid here) and where the images are (the :local names).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../stackable
+  - ingress.yaml
+components:
+  - ../../components/cluster
+patches:
+  # Trino has no Ingress here, so the ingress controller has no business reaching it.
+  - target: {kind: NetworkPolicy, name: allow-router-operated}
+    patch: |-
+      - op: replace
+        path: /spec/podSelector/matchExpressions
+        value:
+          - {key: app.kubernetes.io/name, operator: In, values: [airflow, superset]}
+          - {key: app.kubernetes.io/component, operator: In, values: [webserver, node]}

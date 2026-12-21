@@ -37,9 +37,11 @@ spec:
         spec:
           serviceAccountName: access-sync
           restartPolicy: Never
+          securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
           containers:
             - name: sync
               image: opensource-stackable-openmetadata/airflow-stackable:local
+              securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
               imagePullPolicy: Never
               command: [python, /opt/platform/access/sync.py]
               env:

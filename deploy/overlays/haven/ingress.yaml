@@ -1,0 +1,75 @@
+# What a browser reaches, on any cluster with an ingress controller; OpenShift turns each
+# into a Route. TLS ends at the ingress, with a certificate cert-manager asks for by the
+# annotation. Trino has none: a client presents a token to it over TLS that must reach
+# the pod, which an Ingress does not promise. People read through Superset and the app.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: airflow
+  namespace: platform
+  annotations: {cert-manager.io/cluster-issuer: letsencrypt-production}
+spec:
+  tls: [{hosts: [airflow-platform.apps.cluster.invalid], secretName: airflow-tls}]
+  rules:
+    - host: airflow-platform.apps.cluster.invalid
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: airflow-host, port: {number: 8080}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: superset
+  namespace: platform
+  annotations: {cert-manager.io/cluster-issuer: letsencrypt-production}
+spec:
+  tls: [{hosts: [superset-platform.apps.cluster.invalid], secretName: superset-tls}]
+  rules:
+    - host: superset-platform.apps.cluster.invalid
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: superset-host, port: {number: 8088}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dashboard
+  namespace: platform
+  annotations: {cert-manager.io/cluster-issuer: letsencrypt-production}
+spec:
+  tls: [{hosts: [dashboard-platform.apps.cluster.invalid], secretName: dashboard-tls}]
+  rules:
+    - host: dashboard-platform.apps.cluster.invalid
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: dashboard, port: {number: 8501}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: openmetadata
+  namespace: platform
+  annotations: {cert-manager.io/cluster-issuer: letsencrypt-production}
+spec:
+  tls: [{hosts: [openmetadata-platform.apps.cluster.invalid], secretName: openmetadata-tls}]
+  rules:
+    - host: openmetadata-platform.apps.cluster.invalid
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: openmetadata-server, port: {number: 8585}}}}
+---
+# Only what a login needs: the admin console and the other realms stay inside.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+  namespace: platform
+  annotations: {cert-manager.io/cluster-issuer: letsencrypt-production}
+spec:
+  tls: [{hosts: [keycloak-platform.apps.cluster.invalid], secretName: keycloak-tls}]
+  rules:
+    - host: keycloak-platform.apps.cluster.invalid
+      http:
+        paths:
+          - {path: /realms/platform, pathType: Prefix, backend: {service: {name: keycloak, port: {number: 8080}}}}
+          - {path: /resources, pathType: Prefix, backend: {service: {name: keycloak, port: {number: 8080}}}}

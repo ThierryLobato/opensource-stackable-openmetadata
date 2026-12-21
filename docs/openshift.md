@@ -1,7 +1,10 @@
 # On OpenShift
 
 The same platform as on [a local cluster](kubernetes.md), on Red Hat OpenShift. The overlay
-`deploy/overlays/openshift` changes only what OpenShift does differently; why is in ADR
+`deploy/overlays/openshift` adds Routes to what every cluster needs,
+`deploy/components/cluster`, and leaves the choice of user to OpenShift
+(`deploy/components/openshift`). [The overlay for Haven](haven.md) runs on OpenShift too,
+with an Ingress in place of Routes. This one changes only what OpenShift does differently; why is in ADR
 [0017](adr/0017-openshift-as-an-overlay.md) and [0018](adr/0018-openshift-after-review.md).
 
 > It has not yet run on OpenShift. The overlay has run on k3d, and every image the platform
@@ -61,7 +64,7 @@ administrator. The script:
 5. Waits until every pod of the new revision runs and every job has succeeded, and prints
    the addresses.
 
-The repository and the branch are in `deploy/overlays/openshift/kustomization.yaml`
+The repository and the branch are in `deploy/components/cluster/kustomization.yaml`
 (`repo-source`).
 
 ### For a cluster Argo CD deploys to

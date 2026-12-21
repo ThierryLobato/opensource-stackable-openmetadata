@@ -22,6 +22,10 @@ and recreate the cluster; both throw the data away.
   enters the namespace but the router; Keycloak runs in production mode with only the
   platform's realm on its Route; the access sync keeps running when the repository does
   not answer.
+- `deploy/overlays/haven`: the platform on a cluster that follows Haven, with an Ingress
+  and a certificate per service, usable on OpenShift with `deploy/components/openshift`
+  (ADR 0021). `deploy/argocd` holds an Application and a project bound to one namespace.
+  Neither has run behind an ingress controller or in an Argo CD.
 - `docs/haven.md`: where the platform stands against Haven and Haven+, and what following
   Haven+ through Argo CD would mean (ADR 0020). A reading, not a run.
 - The access sync records how every round ended, and `poe health` fails on a last round
@@ -61,6 +65,14 @@ and recreate the cluster; both throw the data away.
 
 ### Changed
 
+- Every pod of the platform runs as a user that is not root, with the default seccomp
+  profile, no way to gain privileges and no capabilities, on every cluster. Postgres and
+  object storage ran as root. On a cluster made before this, once:
+  `kubectl -n platform exec deploy/s3 -- chown -R 1000:1000 /data`.
+- What the OpenShift overlay shares with any other cluster moved to
+  `deploy/components/cluster`. Its NetworkPolicy also lets in an ingress controller in
+  the namespace `ingress-nginx`.
+- Keycloak offers metrics on its management port.
 - The identity provider has one name in every token, the one the browser uses, whatever
   address a request comes in on (ADR 0019). Before, a `Host` header decided it. Services
   still fetch tokens and keys inside the network; Lakekeeper and OpenFGA accept the name

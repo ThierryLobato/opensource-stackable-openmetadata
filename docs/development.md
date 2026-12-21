@@ -32,8 +32,9 @@ unit tests.
 Not covered, so checked by hand before a change that touches it:
 
 - A product run. The products ingest from a public API that CI should not depend on, so
-  no DAG runs and no contract test runs against data. The probes that need a gold table
-  skip that part on an empty platform.
+  no DAG runs and no contract test runs against data. The two probes that need a gold
+  table, of Trino and of Superset, say `partly checked` on an empty platform and leave
+  out what people see in a table.
 - The catalog sync and the Superset sync against data, for the same reason.
 - Kubernetes. The manifests are rendered and tested as text; nothing is applied to a
   cluster, with or without the Stackable operators, and neither OpenShift, a Haven

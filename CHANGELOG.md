@@ -67,6 +67,10 @@ and recreate the cluster; both throw the data away.
 
 - Every change reaches `main` through a pull request. CI ends in one check, `CI passed`,
   that stands for all its jobs and is the one a merge waits for.
+- CI starts the platform as the quickstart does, with the catalog and Superset, and runs
+  the health check against it. It also runs shellcheck on the init scripts, actionlint
+  on the workflows and a strict check of the access rules.
+  [What CI covers](docs/development.md#what-ci-covers) lists what it still leaves out.
 - Every pod of the platform runs as a user that is not root, with the default seccomp
   profile, no way to gain privileges and no capabilities, on every cluster. Postgres and
   object storage ran as root. On a cluster made before this, once:

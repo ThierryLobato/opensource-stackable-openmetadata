@@ -76,6 +76,60 @@ jobs:
         run: >
           docker run --rm -v "$PWD/platform/opa:/policies:ro"
           openpolicyagent/opa:1.20.2 test /policies
+      - name: The access rules are strict Rego, formatted
+        run: |
+          docker run --rm -v "$PWD/platform/opa:/policies:ro" \
+            openpolicyagent/opa:1.20.2 check --strict /policies
+          docker run --rm -v "$PWD/platform/opa:/policies:ro" \
+            openpolicyagent/opa:1.20.2 fmt --fail --list /policies
+
+  static:
+    name: Shell scripts and workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The scripts that set up the database and the object storage
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+      - name: The workflows
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7 -color
+
+  # What the quickstart tells a newcomer to do, from nothing: the only place where the
+  # platform's own services, the access sync and the least-privilege probes really run.
+  stack:
+    name: The platform starts and passes its health check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.14"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Start the platform, with the catalog and the dashboards
+        run: |
+          uv run poe env
+          echo "COMPOSE_PROFILES=catalog,bi" >> .env
+          uv run poe up
+      - name: Health check
+        # The access sync needs a round or two before every key and role is there.
+        run: |
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if uv run poe health; then exit 0; fi
+            echo "attempt $attempt failed"
+            sleep 60
+          done
+          exit 1
+      - name: What ran, if it failed
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --tail=60
 
   images:
     name: Images, dbt project and DAGs
@@ -144,7 +198,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [checks, contracts, policy, images]
+    needs: [checks, contracts, policy, static, images, stack]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

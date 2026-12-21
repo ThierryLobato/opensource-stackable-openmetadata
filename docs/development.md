@@ -7,10 +7,34 @@ uv run poe setup
 installs the git hooks. They run ruff on Python and sqlfluff on the dbt models, with tool
 versions taken from `uv.lock`. SQL uses uppercase keywords and lowercase identifiers.
 `uv run poe test` runs the unit tests of the CLI, `uv run poe test-policy` those of the
-Trino access rules, and `uv run poe lint` runs every hook. CI runs lint, the unit tests and
-`vend validate` on Linux and Windows, and the contract lint and the access rule tests on
-Linux; it does not start the stack, so a product run is checked locally with
-`uv run poe health`. [CONTRIBUTING.md](../CONTRIBUTING.md) has the rest.
+Trino access rules, and `uv run poe lint` runs every hook. [CONTRIBUTING.md](../CONTRIBUTING.md) has the rest.
+
+## What CI covers
+
+Every change reaches `main` through a pull request, and merges when the check `CI passed`
+is green. That check succeeds only when every job below did.
+
+| Job | What it proves |
+|---|---|
+| Lint, tests and product definitions | ruff, sqlfluff and the lockfiles; the unit tests of the CLI and the deployment scripts; `vend validate`; `.env` can be generated. On Linux and Windows |
+| Contracts | every data contract lints |
+| Access rules | the tests of the Trino rules pass, and the rules are strict, formatted Rego |
+| Shell scripts and workflows | shellcheck on the init scripts, actionlint on the workflows |
+| Images, dbt project and DAGs | the compose file is valid; every overlay and cluster directory renders and keeps nothing of another kind of cluster; all images build; dbt parses on all four engines; every product becomes a DAG |
+| The platform starts and passes its health check | the quickstart from nothing, with the catalog and Superset, and then `uv run poe health`: every service, a dbt connection per engine as a domain's pipeline, the access sync, and the least-privilege probes |
+
+Not covered, so checked by hand before a change that touches it:
+
+- A product run. The products ingest from a public API that CI should not depend on, so
+  no DAG runs and no contract test runs against data. The probes that need a gold table
+  skip that part on an empty platform.
+- The catalog sync and the Superset sync against data, for the same reason.
+- Kubernetes. The manifests are rendered and tested as text; nothing is applied to a
+  cluster, with or without the Stackable operators, and neither OpenShift, a Haven
+  cluster nor Argo CD is touched.
+- The code under `platform/` has no unit tests of its own; it is exercised only by the
+  health check.
+- Windows runs lint and unit tests only.
 
 There are three lockfiles: `uv.lock` for the tooling in this repository and
 `platform/airflow/uv.lock` for what the Airflow tasks run, plus

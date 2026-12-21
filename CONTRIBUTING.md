@@ -47,7 +47,9 @@ help first.
   touched the access rules; it needs Docker but not a running stack. For a product, also
   `uv run poe validate-contracts`, which lints the contract as CI does. CI runs lint and
   tests on Linux and Windows, the tests of the access rules, and builds the images to parse
-  the dbt project and import the DAGs in them.
+  the dbt project and import the DAGs in them. It also starts the platform as the
+  quickstart does and runs `uv run poe health` against it. What it does not do is listed
+  in [What CI covers](docs/development.md#what-ci-covers).
 - With the stack up, `uv run poe health` checks every service and what each identity can
   reach.
 - After changing a `pyproject.toml`: `uv run poe lock`.

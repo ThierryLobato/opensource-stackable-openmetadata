@@ -137,3 +137,22 @@ jobs:
           }
           assert products and products <= set(bag.dags), products - set(bag.dags)
           PY
+
+  # The one check a pull request needs before it merges: main is protected on this name,
+  # so a job that is added, renamed or split above needs no change in the repository's
+  # settings. A job that was skipped or cancelled does not count as passed.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [checks, contracts, policy, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done

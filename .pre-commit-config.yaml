@@ -27,6 +27,15 @@ repos:
         entry: uv run --frozen detect-private-key
         language: system
         types: [text]
+      # A password, key or token in a file's text, where detect-private-key sees only key
+      # files. What is known and harmless is in .secrets.baseline; a real finding is taken
+      # out of the change, not added there.
+      - id: detect-secrets
+        name: detect secrets
+        entry: uv run --frozen detect-secrets-hook --baseline .secrets.baseline
+        language: system
+        types: [text]
+        exclude: (^|/)uv\.lock$|^\.secrets\.baseline$
       - id: ruff-check
         name: ruff check
         entry: uv run --frozen ruff check --fix --force-exclude

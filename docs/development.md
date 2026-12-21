@@ -5,7 +5,10 @@ uv run poe setup
 ```
 
 installs the git hooks. They run ruff on Python and sqlfluff on the dbt models, with tool
-versions taken from `uv.lock`. SQL uses uppercase keywords and lowercase identifiers.
+versions taken from `uv.lock`, and they look for a password, key or token in the text of
+every file. What that scan may pass is listed in `.secrets.baseline`: names of Secrets
+and the passwords of the spike. A real finding is taken out of the change; only a false
+one is added to the list, with `uv run detect-secrets scan --baseline .secrets.baseline`. SQL uses uppercase keywords and lowercase identifiers.
 `uv run poe test` runs the unit tests of the CLI, `uv run poe test-policy` those of the
 Trino access rules, and `uv run poe lint` runs every hook. CI runs lint, the unit tests and
 `vend validate` on Linux and Windows, and the contract lint and the access rule tests on

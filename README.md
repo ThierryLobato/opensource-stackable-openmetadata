@@ -292,6 +292,7 @@ lake start after `sales__menu`, and `finance__prices_postgres` after `sales__sup
 | [Architecture](docs/architecture.md) | The services and how data and identity move between them |
 | [On Kubernetes](docs/kubernetes.md) | The same platform on a local kind or k3d cluster with the Stackable operators |
 | [On OpenShift](docs/openshift.md) | The same platform on OpenShift: git-sync, Routes, the cluster's registry |
+| [Haven and Haven+](docs/haven.md) | Where the platform stands against the Dutch standard for clusters, and following Haven+ through Argo CD |
 | [Development](docs/development.md) | Linting, tests and how the repository is put together |
 | [Decisions](docs/adr/README.md) | One record per choice that shapes the platform |
 

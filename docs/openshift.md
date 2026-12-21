@@ -126,7 +126,7 @@ whatever address a request comes in on. Its admin console is not on the Route; i
 to be reached on this port:
 
 ```bash
-oc port-forward -n platform svc/keycloak 9082:8080
+oc port-forward -n platform svc/keycloak 18080:8080
 ```
 
 ## When the repository cannot be reached

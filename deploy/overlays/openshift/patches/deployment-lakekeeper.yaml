@@ -5,6 +5,10 @@ metadata: {name: lakekeeper, namespace: platform}
 spec:
   template:
     spec:
+      initContainers:
+        - name: migrate
+          env:
+            - {name: LAKEKEEPER__OPENID_ADDITIONAL_ISSUERS, value: "https://keycloak-platform.apps.cluster.invalid/realms/platform"}
       containers:
         - name: lakekeeper
           env:

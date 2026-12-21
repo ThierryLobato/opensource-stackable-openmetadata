@@ -16,7 +16,7 @@ spec:
             # The one name in every token is the Route's.
             - {name: KC_HOSTNAME, value: "https://keycloak-platform.apps.cluster.invalid"}
             # The admin console is not on the Route; it is reached with a port-forward.
-            - {name: KC_HOSTNAME_ADMIN, value: "http://localhost:9082"}
+            - {name: KC_HOSTNAME_ADMIN, value: "http://localhost:18080"}
             # The router ends TLS; the addresses Keycloak hands the browser are its Route's.
             - {name: KC_PROXY_HEADERS, value: xforwarded}
             # Substituted into the realm file on first import.

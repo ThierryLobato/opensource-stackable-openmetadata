@@ -50,13 +50,25 @@ def test_superset_keeps_every_variable_it_has_on_a_local_cluster() -> None:
     assert variables(BASE / "superset.yaml") <= variables(PATCHES / "superset.yaml")
 
 
-def test_the_local_openshift_cluster_has_no_worker_and_reruns_its_jobs() -> None:
-    rendered = subprocess.run(
-        ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(CRC)],
+def render(directory: Path) -> str:
+    return subprocess.run(
+        ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(directory)],
         capture_output=True,
         text=True,
         check=True,
     ).stdout
+
+
+def test_openshift_keeps_nothing_that_only_a_local_cluster_has() -> None:
+    # The same as a step in CI, here so that it fails before a push.
+    local = re.compile(r"hostPath|[pP]ullPolicy: Never|[nN]odePort|fsGroup: 1000|localhost:9082")
+    for directory in (ROOT / "deploy" / "overlays" / "openshift", CRC):
+        left = [line.strip() for line in render(directory).splitlines() if local.search(line)]
+        assert not left, (directory.name, left)
+
+
+def test_the_local_openshift_cluster_has_no_worker_and_reruns_its_jobs() -> None:
+    rendered = render(CRC)
     found = [d for d in yaml.safe_load_all(rendered) if d]
     trino = next(d for d in found if d["kind"] == "TrinoCluster")
     assert "workers" not in trino["spec"]

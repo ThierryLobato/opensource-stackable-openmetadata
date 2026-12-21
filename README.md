@@ -25,6 +25,14 @@ development, not hardened for production; [Access and secrets](docs/access.md) a
 [SECURITY.md](SECURITY.md) say what does not hold yet. See [`spikes/phase0/`](spikes/phase0/)
 for the proof of the architecture.
 
+## Infrastructure
+
+![The services people use, the services behind them, the stores and the four ways the platform runs](docs/infrastructure.drawio.png)
+
+Every service the platform runs and where it keeps its data. The file opens in
+[draw.io](https://www.drawio.com) for editing: the diagram is stored inside the image.
+How data and identity move between the services is in [Architecture](docs/architecture.md).
+
 ## Quickstart
 
 Requires Docker with Compose v2 and [uv](https://docs.astral.sh/uv/). Give Docker at least

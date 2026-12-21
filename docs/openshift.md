@@ -174,10 +174,11 @@ router's headers, the one issuer in a token fetched inside the cluster, and the 
   local cluster.
 - Object storage is the platform's own pod, on a claim. The cluster's S3 (OpenShift Data
   Foundation) has not been measured: the landing zone needs temporary keys per domain.
-- One Secret holds the values of `.env`, and every container takes only its own keys from
-  it. No identity is granted reading Secrets, but who may create a pod in the namespace
-  can mount any of them: Airflow's scheduler may, to start task pods, and so may the
-  access sync, which may also write any ConfigMap and Secret. A split would narrow that.
+- Every part has a Secret of its own with only the settings it reads. No identity is
+  granted reading Secrets, but who may create a pod in the namespace can still mount any
+  of them: Airflow's scheduler may, to start task pods, and so may the access sync, which
+  may also write any ConfigMap and Secret. The split limits what one Secret gives away,
+  not who can reach them all.
 - DuckDB loads its extensions from the home of user 1000. A task pod runs as that user
   under Stackable's SCC; under any other user it cannot load them.
 - High availability, backups, a second environment, a namespace per domain and an

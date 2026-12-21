@@ -94,7 +94,7 @@ spec:
         containers:
           - name: airflow
             env:
-              - {name: OIDC_AIRFLOW_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_AIRFLOW_SECRET}}}
+              - {name: OIDC_AIRFLOW_SECRET, valueFrom: {secretKeyRef: {name: env-airflow, key: OIDC_AIRFLOW_SECRET}}}
     config:
       resources: {cpu: {min: 100m, max: "1"}, memory: {limit: 1536Mi}}
     roleGroups:

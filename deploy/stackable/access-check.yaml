@@ -26,15 +26,15 @@ spec:
             - {name: SERVICE_CLIENT_ID, valueFrom: {secretKeyRef: {name: identity-domain-sales, key: clientId}}}
             - {name: SERVICE_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: identity-domain-sales, key: clientSecret}}}
             - {name: S3_ENDPOINT, value: "http://s3:9000"}
-            - {name: S3_REGION, valueFrom: {secretKeyRef: {name: platform-env, key: S3_REGION}}}
-            - {name: LANDING_BUCKET, valueFrom: {secretKeyRef: {name: platform-env, key: LANDING_BUCKET}}}
+            - {name: S3_REGION, valueFrom: {secretKeyRef: {name: env-access-check, key: S3_REGION}}}
+            - {name: LANDING_BUCKET, valueFrom: {secretKeyRef: {name: env-access-check, key: LANDING_BUCKET}}}
             - {name: LANDING_WRITER_KEY, valueFrom: {secretKeyRef: {name: identity-landing-sales-writer, key: clientId}}}
             - {name: LANDING_WRITER_SECRET, valueFrom: {secretKeyRef: {name: identity-landing-sales-writer, key: clientSecret}}}
             - {name: LANDING_WRITER_TOKEN, valueFrom: {secretKeyRef: {name: identity-landing-sales-writer, key: session_token}}}
             - {name: LANDING_READER_KEY, valueFrom: {secretKeyRef: {name: identity-landing-sales-reader, key: clientId}}}
             - {name: LANDING_READER_SECRET, valueFrom: {secretKeyRef: {name: identity-landing-sales-reader, key: clientSecret}}}
             - {name: LANDING_READER_TOKEN, valueFrom: {secretKeyRef: {name: identity-landing-sales-reader, key: session_token}}}
-            - {name: DEMO_USER_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: DEMO_USER_PASSWORD}}}
+            - {name: DEMO_USER_PASSWORD, valueFrom: {secretKeyRef: {name: env-access-check, key: DEMO_USER_PASSWORD}}}
           volumeMounts:
             - {name: probes, mountPath: /probes, readOnly: true}
             - {name: tls, mountPath: /tls, readOnly: true}

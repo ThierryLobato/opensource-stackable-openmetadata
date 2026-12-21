@@ -93,7 +93,8 @@ kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs 
 The manifests are a Kustomize base in `deploy/stackable`, the same for every cluster; what
 differs per cluster is an overlay under `deploy/overlays`: `kind` and `k3d` are the local ones.
 
-Secrets go from `.env` into a Kubernetes Secret and are never written into a manifest. The
+Secrets go from `.env` into Kubernetes Secrets, one per part of the platform with only the
+settings that part reads (`env-<name>`), and are never written into a manifest. The
 pods read files straight from the repository, which is mounted into the node, so this
 setup is for a local cluster only. All data lives inside the cluster's one node, a Docker
 container: there is no backup, and deleting the cluster deletes the data.

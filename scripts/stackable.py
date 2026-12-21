@@ -16,9 +16,13 @@ import sys
 import time
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 OVERLAYS = ROOT / "deploy" / "overlays"
 NAMESPACE = "platform"
+# The name of a Secret that holds what one part of the platform reads from .env.
+COMPONENT_SECRET = "env-"
 CLUSTER = "platform"
 STACKABLE = "26.11.0"
 OPERATORS = ("commons", "secret", "listener", "opa", "trino", "airflow", "superset")
@@ -90,8 +94,35 @@ def apply_secret(name: str, values: dict[str, str]) -> None:
     kubectl("apply", "-f", "-", stdin=json.dumps(secret))
 
 
-def apply_platform_secrets(env: dict[str, str]) -> None:
-    apply_secret("platform-env", env)
+def component_secrets(rendered: str, env: dict[str, str]) -> dict[str, dict[str, str]]:
+    """A Secret per part of the platform, holding only the settings its manifests read."""
+    found: dict[str, dict[str, str]] = {}
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            name, key = node.get("name"), node.get("key")
+            if isinstance(name, str) and name.startswith(COMPONENT_SECRET) and key:
+                if key not in env:
+                    sys.exit(f"{name} reads {key}, which .env does not have")
+                found.setdefault(name, {})[key] = env[key]
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    for document in yaml.safe_load_all(rendered):
+        walk(document)
+    return found
+
+
+def apply_platform_secrets(env: dict[str, str], rendered: str) -> None:
+    # The access check is applied by hand, apart from the rest; its Secret is ready for it.
+    check = (ROOT / "deploy" / "stackable" / "access-check.yaml").read_text()
+    for name, values in component_secrets(f"{rendered}\n---\n{check}", env).items():
+        apply_secret(name, values)
+    # What held every setting at once, on a cluster from before each part had its own.
+    kubectl("delete", "secret", "platform-env", "--ignore-not-found")
     apply_secret(
         "trino-catalog-client", {"clientId": "trino", "clientSecret": env["OIDC_TRINO_SECRET"]}
     )
@@ -225,9 +256,9 @@ def main() -> None:
     cluster_with_operators(tool)
     images(tool)
     subprocess.run(["kubectl", "create", "namespace", NAMESPACE], capture_output=True, check=False)
-    apply_platform_secrets(env)
-    delete_finished_jobs()
     built = kubectl("kustomize", "--load-restrictor", "LoadRestrictionsNone", str(OVERLAYS / tool))
+    apply_platform_secrets(env, built)
+    delete_finished_jobs()
     print(kubectl("apply", "-f", "-", stdin=built).strip())
     wait_until_running()
 

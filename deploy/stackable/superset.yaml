@@ -30,9 +30,9 @@ spec:
         containers:
           - name: superset
             env:
-              - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_SUPERSET_SECRET}}}
-              - {name: SUPERSET_SECRET_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_SECRET_KEY}}}
-              - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_DB_PASSWORD}}}
+              - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: env-superset, key: OIDC_SUPERSET_SECRET}}}
+              - {name: SUPERSET_SECRET_KEY, valueFrom: {secretKeyRef: {name: env-superset, key: SUPERSET_SECRET_KEY}}}
+              - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-superset, key: SUPERSET_DB_PASSWORD}}}
             volumeMounts:
               - {name: platform, mountPath: /opt/platform/superset, readOnly: true}
               - {name: tls, mountPath: /opt/platform/tls, readOnly: true}
@@ -96,9 +96,9 @@ spec:
             - {name: TRINO_CA, value: /opt/platform/tls/ca.crt}
             # The name scripts/stackable.py gives the operator's administrator.
             - {name: SUPERSET_LOCAL_ADMIN, value: operator-admin}
-            - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_SUPERSET_SECRET}}}
-            - {name: SUPERSET_SECRET_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_SECRET_KEY}}}
-            - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_DB_PASSWORD}}}
+            - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: env-superset-sync, key: OIDC_SUPERSET_SECRET}}}
+            - {name: SUPERSET_SECRET_KEY, valueFrom: {secretKeyRef: {name: env-superset-sync, key: SUPERSET_SECRET_KEY}}}
+            - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-superset-sync, key: SUPERSET_DB_PASSWORD}}}
           resources: {requests: {memory: 256Mi}, limits: {memory: 1Gi}}
           volumeMounts:
             - {name: platform, mountPath: /opt/platform/superset, readOnly: true}

@@ -1,4 +1,9 @@
-"""Bring the platform up on an OpenShift cluster, as the user logged in with oc.
+"""Bring the platform up on a cluster that is no local one: OpenShift, or any other.
+
+On OpenShift as the user logged in with oc; elsewhere as the user kubectl is, with docker
+logged in to the registry, and with --domain and --registry given. There the overlay is
+deploy/overlays/haven and --admin does not apply: an administrator installs the Stackable
+operators and makes the namespace.
 
     uv run poe openshift --admin      once, as a cluster administrator: the Stackable
                                       operators, the project, its quota and limit range
@@ -63,9 +68,33 @@ def cluster(*args: str) -> str:
     return run("kubectl", *args)
 
 
+def on_openshift() -> bool:
+    """Whether the cluster kubectl points at is OpenShift: it knows Routes."""
+    found = subprocess.run(
+        ["kubectl", "api-resources", "--api-group=route.openshift.io", "-o", "name"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if found.returncode:
+        sys.exit("no cluster answers; log in to it first")
+    return bool(found.stdout.strip())
+
+
 def logged_in() -> None:
     if subprocess.run(["oc", "whoami"], capture_output=True, check=False).returncode:
         sys.exit("log in to the cluster first: oc login")
+
+
+def pulled_from(registry: str, openshift: bool) -> str:
+    """Where a pod finds a pushed image: OpenShift's registry has another address inside."""
+    return INTERNAL_REGISTRY if openshift else registry
+
+
+def given(value: str | None, flag: str, what: str) -> str:
+    if not value:
+        sys.exit(f"pass {what} with {flag}; only OpenShift can be asked for it")
+    return value
 
 
 def repo_source(rendered: str) -> tuple[str, str]:
@@ -198,19 +227,20 @@ def architecture(reported: str) -> str:
     return found.pop()
 
 
-def push_images(registry: str, arch: str) -> dict[str, str]:
-    """Build for the cluster's architecture and push into the project's image streams."""
-    token = run("oc", "whoami", "-t").strip()
-    # The registry reads the token alone; a user's name may hold what docker refuses.
-    login = subprocess.run(
-        ["docker", "login", "-u", "token", "--password-stdin", registry],
-        input=token,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if login.returncode:
-        sys.exit(f"docker login {registry}: {login.stderr.strip()}")
+def push_images(registry: str, arch: str, openshift: bool) -> dict[str, str]:
+    """Build for the cluster's architecture and push; on OpenShift into its image streams."""
+    if openshift:
+        token = run("oc", "whoami", "-t").strip()
+        # The registry reads the token alone; a user's name may hold what docker refuses.
+        login = subprocess.run(
+            ["docker", "login", "-u", "token", "--password-stdin", registry],
+            input=token,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if login.returncode:
+            sys.exit(f"docker login {registry}: {login.stderr.strip()}")
     names = {}
     try:
         for local, tag in image_tags().items():
@@ -222,10 +252,11 @@ def push_images(registry: str, arch: str) -> dict[str, str]:
                 "-t", pushed, context,
             )  # fmt: skip
             run("docker", "push", "-q", pushed)
-            names[local] = pushed_name(local, tag, INTERNAL_REGISTRY)
+            names[local] = pushed_name(local, tag, pulled_from(registry, openshift))
     finally:
-        # The token is not left behind in docker's configuration.
-        subprocess.run(["docker", "logout", registry], capture_output=True, check=False)
+        if openshift:
+            # The token is not left behind in docker's configuration.
+            subprocess.run(["docker", "logout", registry], capture_output=True, check=False)
     return names
 
 
@@ -296,11 +327,16 @@ def arguments() -> argparse.Namespace:
 
 def main() -> None:
     args = arguments()
-    logged_in()
+    openshift = on_openshift()
+    if openshift:
+        logged_in()
     if args.admin:
+        if not openshift:
+            sys.exit("--admin is for OpenShift; elsewhere see docs/haven.md for what to prepare")
         as_cluster_admin()
         return
-    source = CLUSTERS / args.cluster if args.cluster else OVERLAY
+    overlay = OVERLAY if openshift else OVERLAYS / "haven"
+    source = CLUSTERS / args.cluster if args.cluster else overlay
     if not (source / "kustomization.yaml").exists():
         sys.exit(f"no kustomization in {source.relative_to(ROOT)}")
     rendered = kubectl("kustomize", "--load-restrictor", "LoadRestrictionsNone", str(source))
@@ -312,6 +348,9 @@ def main() -> None:
     if differing:
         sys.exit(f"the manifests in deploy/stackable fix {', '.join(differing)}; .env differs")
     operators_present()
+    if not openshift:
+        domain = given(args.domain, "--domain", "the domain the services get their names under")
+        registry = given(args.registry, "--registry", "the registry the cluster pulls from")
     domain = args.domain or lookup(
         "the domain of the Routes",
         "--domain",
@@ -333,9 +372,9 @@ def main() -> None:
             "jsonpath={.items[*].status.nodeInfo.architecture}",
         )  # fmt: skip
     )
-    images = push_images(registry, arch)
+    images = push_images(registry, arch, openshift)
     filled = fill_in(rendered, domain, commit, images)
-    apply_platform_secrets(env)
+    apply_platform_secrets(env, filled)
     if args.cluster:
         # Argo CD applies what is in the repository: the manifests go there, not to the cluster.
         target = source / RENDERED

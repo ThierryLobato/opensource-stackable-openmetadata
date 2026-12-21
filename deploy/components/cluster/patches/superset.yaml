@@ -27,9 +27,9 @@ spec:
         containers:
           - name: superset
             env:
-              - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_SUPERSET_SECRET}}}
-              - {name: SUPERSET_SECRET_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_SECRET_KEY}}}
-              - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_DB_PASSWORD}}}
+              - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: env-superset, key: OIDC_SUPERSET_SECRET}}}
+              - {name: SUPERSET_SECRET_KEY, valueFrom: {secretKeyRef: {name: env-superset, key: SUPERSET_SECRET_KEY}}}
+              - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-superset, key: SUPERSET_DB_PASSWORD}}}
             volumeMounts:
               - {name: git, mountPath: /opt/platform/superset, subPath: platform/current/platform/superset, readOnly: true}
               - {name: tls, mountPath: /opt/platform/tls, readOnly: true}

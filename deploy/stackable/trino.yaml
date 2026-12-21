@@ -59,7 +59,7 @@ spec:
         s3.region: {value: "local-01"}
         s3.path-style-access: {value: "true"}
         s3.aws-access-key: {value: trino}
-        s3.aws-secret-key: {valueFromSecret: {name: platform-env, key: S3_TRINO_SECRET}}
+        s3.aws-secret-key: {valueFromSecret: {name: env-trino-landing, key: S3_TRINO_SECRET}}
 ---
 # The products on Postgres, read-only: people read them here, under the same policy as the
 # lake. Trino's role in Postgres can read the gold schemas and nothing else.
@@ -73,7 +73,7 @@ spec:
       properties:
         connection-url: {value: "jdbc:postgresql://postgres:5432/warehouse"}
         connection-user: {value: trino_reader}
-        connection-password: {valueFromSecret: {name: platform-env, key: WAREHOUSE_TRINO_PASSWORD}}
+        connection-password: {valueFromSecret: {name: env-trino-warehouse, key: WAREHOUSE_TRINO_PASSWORD}}
 ---
 apiVersion: trino.stackable.tech/v1alpha1
 kind: TrinoCluster

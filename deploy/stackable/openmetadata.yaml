@@ -56,8 +56,8 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           command: [./bootstrap/openmetadata-ops.sh, migrate]
           env: &openmetadata-env
-            - {name: DB_USER_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENMETADATA_DB_PASSWORD}}}
-            - {name: FERNET_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: OPENMETADATA_FERNET_KEY}}}
+            - {name: DB_USER_PASSWORD, valueFrom: {secretKeyRef: {name: env-openmetadata, key: OPENMETADATA_DB_PASSWORD}}}
+            - {name: FERNET_KEY, valueFrom: {secretKeyRef: {name: env-openmetadata, key: OPENMETADATA_FERNET_KEY}}}
             - {name: DB_DRIVER_CLASS, value: org.postgresql.Driver}
             - {name: DB_SCHEME, value: postgresql}
             - {name: DB_PARAMS, value: sslmode=disable}
@@ -126,7 +126,7 @@ spec:
           env:
             - {name: OPENMETADATA_URL, value: "http://openmetadata-server:8585"}
             - {name: LAKE_TOKEN_URI, value: "http://keycloak:8080/realms/platform/protocol/openid-connect/token"}
-            - {name: OIDC_OPENMETADATA_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_OPENMETADATA_ADMIN_SECRET}}}
+            - {name: OIDC_OPENMETADATA_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: env-catalog-init, key: OIDC_OPENMETADATA_ADMIN_SECRET}}}
             - {name: AIRFLOW__CORE__AUTH_MANAGER, value: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager}
             - {name: AIRFLOW__CORE__LOAD_EXAMPLES, value: "false"}
             - {name: METADATA_DATABASE_USERNAME, valueFrom: {secretKeyRef: {name: airflow-db, key: username}}}

@@ -98,3 +98,14 @@ def test_the_architecture_is_the_one_all_nodes_share() -> None:
 def test_nodes_of_two_architectures_need_a_choice() -> None:
     with pytest.raises(SystemExit):
         openshift.architecture("arm64 amd64")
+
+
+def test_only_openshift_pulls_from_another_address_than_it_was_pushed_to() -> None:
+    assert openshift.pulled_from("registry.example", openshift=False) == "registry.example"
+    assert openshift.pulled_from("registry.example", openshift=True) == openshift.INTERNAL_REGISTRY
+
+
+def test_what_another_cluster_cannot_be_asked_must_be_given() -> None:
+    assert openshift.given("apps.example", "--domain", "the domain") == "apps.example"
+    with pytest.raises(SystemExit, match="--domain"):
+        openshift.given(None, "--domain", "the domain")

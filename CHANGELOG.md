@@ -69,6 +69,11 @@ and recreate the cluster; both throw the data away.
   profile, no way to gain privileges and no capabilities, on every cluster. Postgres and
   object storage ran as root. On a cluster made before this, once:
   `kubectl -n platform exec deploy/s3 -- chown -R 1000:1000 /data`.
+- Every part of the platform on Kubernetes reads its settings from a Secret of its own,
+  `env-<name>`, holding only the keys its manifests name. Before, one Secret held all of
+  `.env`. The scripts make them and remove the old one.
+- `poe cluster` is `poe openshift` for any cluster: without Routes it takes
+  `deploy/overlays/haven`, logs in nowhere and wants `--domain` and `--registry`.
 - What the OpenShift overlay shares with any other cluster moved to
   `deploy/components/cluster`. Its NetworkPolicy also lets in an ingress controller in
   the namespace `ingress-nginx`.

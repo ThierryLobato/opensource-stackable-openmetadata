@@ -50,6 +50,7 @@ test-policy = { cmd = "docker run --rm -v ./platform/opa:/policies:ro openpolicy
 stackable = { cmd = "python scripts/stackable.py", help = "Bring the platform up on a local kind cluster with the Stackable operators" }
 k3d = { cmd = "python scripts/stackable.py k3d", help = "As stackable, on a local k3d cluster" }
 openshift = { cmd = "python scripts/openshift.py", help = "Bring the platform up on the OpenShift cluster oc is logged in to" }
+cluster = { cmd = "python scripts/openshift.py", help = "As openshift, on any cluster kubectl is logged in to" }
 
 [tool.ruff]
 target-version = "py313"

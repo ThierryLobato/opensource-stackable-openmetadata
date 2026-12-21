@@ -1,8 +1,9 @@
 # What Stackable has no operator for: the database, object storage, the identity provider,
 # the catalog and its authorization store. Same images, scripts and settings as the compose
 # stack; files come from the repository, which kind mounts into the node at /repo.
-# Secrets come from the Secret platform-env, which scripts/stackable.py fills from .env;
-# every container takes only the keys it needs.
+# Every part reads its settings from a Secret of its own, `env-<name>`, which
+# scripts/stackable.py fills from .env with the keys that part's manifests name and no
+# others.
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: postgres, namespace: platform}
@@ -20,10 +21,10 @@ spec:
           imagePullPolicy: Never
           args: ["-c", "max_connections=200", "-c", "shared_preload_libraries=pg_parquet"]
           env:
-            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: POSTGRES_PASSWORD}}}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: env-postgres, key: POSTGRES_PASSWORD}}}
             # The key the warehouse reads the landing zone with, for the products on Postgres.
             - {name: AWS_ACCESS_KEY_ID, value: warehouse}
-            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: S3_WAREHOUSE_SECRET}}}
+            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: env-postgres, key: S3_WAREHOUSE_SECRET}}}
             - {name: AWS_ENDPOINT_URL, value: "http://s3:9000"}
             - {name: AWS_REGION, value: "local-01"}
             - {name: AWS_ALLOW_HTTP, value: "true"}
@@ -61,16 +62,16 @@ spec:
           env:
             - {name: DATABASES, value: lakekeeper keycloak openfga airflow openmetadata superset warehouse}
             - {name: LANDING_BUCKET, value: "landing"}
-            - {name: WAREHOUSE_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: WAREHOUSE_DB_PASSWORD}}}
-            - {name: WAREHOUSE_TRINO_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: WAREHOUSE_TRINO_PASSWORD}}}
-            - {name: WAREHOUSE_CATALOG_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: WAREHOUSE_CATALOG_PASSWORD}}}
-            - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: SUPERSET_DB_PASSWORD}}}
-            - {name: OPENMETADATA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENMETADATA_DB_PASSWORD}}}
-            - {name: AIRFLOW_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: AIRFLOW_DB_PASSWORD}}}
-            - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: POSTGRES_PASSWORD}}}
-            - {name: LAKEKEEPER_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: LAKEKEEPER_DB_PASSWORD}}}
-            - {name: KEYCLOAK_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: KEYCLOAK_DB_PASSWORD}}}
-            - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENFGA_DB_PASSWORD}}}
+            - {name: WAREHOUSE_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-postgres-init, key: WAREHOUSE_DB_PASSWORD}}}
+            - {name: WAREHOUSE_TRINO_PASSWORD, valueFrom: {secretKeyRef: {name: env-postgres-init, key: WAREHOUSE_TRINO_PASSWORD}}}
+            - {name: WAREHOUSE_CATALOG_PASSWORD, valueFrom: {secretKeyRef: {name: env-postgres-init, key: WAREHOUSE_CATALOG_PASSWORD}}}
+            - {name: SUPERSET_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-postgres-init, key: SUPERSET_DB_PASSWORD}}}
+            - {name: OPENMETADATA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-postgres-init, key: OPENMETADATA_DB_PASSWORD}}}
+            - {name: AIRFLOW_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-postgres-init, key: AIRFLOW_DB_PASSWORD}}}
+            - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: env-postgres-init, key: POSTGRES_PASSWORD}}}
+            - {name: LAKEKEEPER_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-postgres-init, key: LAKEKEEPER_DB_PASSWORD}}}
+            - {name: KEYCLOAK_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-postgres-init, key: KEYCLOAK_DB_PASSWORD}}}
+            - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-postgres-init, key: OPENFGA_DB_PASSWORD}}}
           volumeMounts:
             - {name: script, mountPath: /init.sh, readOnly: true}
             - {name: warehouse, mountPath: /warehouse.sql, readOnly: true}
@@ -94,8 +95,8 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           args: [server, /data]
           env:
-            - {name: MINIO_ROOT_USER, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ROOT_USER}}}
-            - {name: MINIO_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ROOT_PASSWORD}}}
+            - {name: MINIO_ROOT_USER, valueFrom: {secretKeyRef: {name: env-s3, key: S3_ROOT_USER}}}
+            - {name: MINIO_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: env-s3, key: S3_ROOT_PASSWORD}}}
           ports: [{containerPort: 9000}]
           readinessProbe: {exec: {command: [mc, ready, local]}, periodSeconds: 3}
           resources: {requests: {memory: 128Mi}, limits: {memory: 512Mi}}
@@ -129,14 +130,14 @@ spec:
           env:
             - {name: LAKE_BUCKET, value: "lake"}
             - {name: LANDING_BUCKET, value: "landing"}
-            - {name: S3_ROOT_USER, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ROOT_USER}}}
-            - {name: S3_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ROOT_PASSWORD}}}
-            - {name: S3_LAKEKEEPER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LAKEKEEPER_SECRET}}}
-            - {name: S3_INGESTION_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_INGESTION_SECRET}}}
-            - {name: S3_LANDING_READER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_LANDING_READER_SECRET}}}
-            - {name: S3_ARTIFACTS_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_ARTIFACTS_SECRET}}}
-            - {name: S3_WAREHOUSE_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_WAREHOUSE_SECRET}}}
-            - {name: S3_TRINO_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: S3_TRINO_SECRET}}}
+            - {name: S3_ROOT_USER, valueFrom: {secretKeyRef: {name: env-s3-init, key: S3_ROOT_USER}}}
+            - {name: S3_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: env-s3-init, key: S3_ROOT_PASSWORD}}}
+            - {name: S3_LAKEKEEPER_SECRET, valueFrom: {secretKeyRef: {name: env-s3-init, key: S3_LAKEKEEPER_SECRET}}}
+            - {name: S3_INGESTION_SECRET, valueFrom: {secretKeyRef: {name: env-s3-init, key: S3_INGESTION_SECRET}}}
+            - {name: S3_LANDING_READER_SECRET, valueFrom: {secretKeyRef: {name: env-s3-init, key: S3_LANDING_READER_SECRET}}}
+            - {name: S3_ARTIFACTS_SECRET, valueFrom: {secretKeyRef: {name: env-s3-init, key: S3_ARTIFACTS_SECRET}}}
+            - {name: S3_WAREHOUSE_SECRET, valueFrom: {secretKeyRef: {name: env-s3-init, key: S3_WAREHOUSE_SECRET}}}
+            - {name: S3_TRINO_SECRET, valueFrom: {secretKeyRef: {name: env-s3-init, key: S3_TRINO_SECRET}}}
           volumeMounts: [{name: script, mountPath: /init.sh, readOnly: true}]
       volumes: [{name: script, hostPath: {path: /repo/platform/s3/init.sh, type: File}}]
 ---
@@ -166,18 +167,18 @@ spec:
             # on. Services still fetch tokens and keys inside the cluster.
             - {name: KC_HOSTNAME, value: "http://localhost:9082"}
             - {name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC, value: "true"}
-            - {name: KC_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: KEYCLOAK_DB_PASSWORD}}}
-            - {name: KC_BOOTSTRAP_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: KEYCLOAK_ADMIN_PASSWORD}}}
+            - {name: KC_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-keycloak, key: KEYCLOAK_DB_PASSWORD}}}
+            - {name: KC_BOOTSTRAP_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: env-keycloak, key: KEYCLOAK_ADMIN_PASSWORD}}}
             # Substituted into the realm file on first import.
-            - {name: OIDC_OPENFGA_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_OPENFGA_SECRET}}}
-            - {name: OIDC_PLATFORM_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_PLATFORM_ADMIN_SECRET}}}
-            - {name: OIDC_TRINO_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_TRINO_SECRET}}}
-            - {name: OIDC_DOMAIN_READER_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_DOMAIN_READER_SECRET}}}
-            - {name: OIDC_AIRFLOW_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_AIRFLOW_SECRET}}}
-            - {name: OIDC_OPENMETADATA_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_OPENMETADATA_ADMIN_SECRET}}}
-            - {name: OIDC_DASHBOARD_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_DASHBOARD_SECRET}}}
-            - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_SUPERSET_SECRET}}}
-            - {name: DEMO_USER_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: DEMO_USER_PASSWORD}}}
+            - {name: OIDC_OPENFGA_SECRET, valueFrom: {secretKeyRef: {name: env-keycloak, key: OIDC_OPENFGA_SECRET}}}
+            - {name: OIDC_PLATFORM_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: env-keycloak, key: OIDC_PLATFORM_ADMIN_SECRET}}}
+            - {name: OIDC_TRINO_SECRET, valueFrom: {secretKeyRef: {name: env-keycloak, key: OIDC_TRINO_SECRET}}}
+            - {name: OIDC_DOMAIN_READER_SECRET, valueFrom: {secretKeyRef: {name: env-keycloak, key: OIDC_DOMAIN_READER_SECRET}}}
+            - {name: OIDC_AIRFLOW_SECRET, valueFrom: {secretKeyRef: {name: env-keycloak, key: OIDC_AIRFLOW_SECRET}}}
+            - {name: OIDC_OPENMETADATA_ADMIN_SECRET, valueFrom: {secretKeyRef: {name: env-keycloak, key: OIDC_OPENMETADATA_ADMIN_SECRET}}}
+            - {name: OIDC_DASHBOARD_SECRET, valueFrom: {secretKeyRef: {name: env-keycloak, key: OIDC_DASHBOARD_SECRET}}}
+            - {name: OIDC_SUPERSET_SECRET, valueFrom: {secretKeyRef: {name: env-keycloak, key: OIDC_SUPERSET_SECRET}}}
+            - {name: DEMO_USER_PASSWORD, valueFrom: {secretKeyRef: {name: env-keycloak, key: DEMO_USER_PASSWORD}}}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /realms/platform/.well-known/openid-configuration, port: 8080}
@@ -210,7 +211,7 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           args: [migrate]
           env: &openfga-env
-            - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENFGA_DB_PASSWORD}}}
+            - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-openfga, key: OPENFGA_DB_PASSWORD}}}
             - {name: OPENFGA_DATASTORE_ENGINE, value: postgres}
             - {name: OPENFGA_DATASTORE_URI, value: "postgres://openfga:$(OPENFGA_DB_PASSWORD)@postgres:5432/openfga?sslmode=disable"}
       containers:
@@ -219,7 +220,7 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           args: [run]
           env:
-            - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: OPENFGA_DB_PASSWORD}}}
+            - {name: OPENFGA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-openfga, key: OPENFGA_DB_PASSWORD}}}
             - {name: OPENFGA_DATASTORE_ENGINE, value: postgres}
             - {name: OPENFGA_DATASTORE_URI, value: "postgres://openfga:$(OPENFGA_DB_PASSWORD)@postgres:5432/openfga?sslmode=disable"}
             - {name: OPENFGA_PLAYGROUND_ENABLED, value: "false"}
@@ -252,9 +253,9 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           args: [migrate]
           env: &lakekeeper-env
-            - {name: LAKEKEEPER_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: LAKEKEEPER_DB_PASSWORD}}}
-            - {name: LAKEKEEPER__PG_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: platform-env, key: LAKEKEEPER_ENCRYPTION_KEY}}}
-            - {name: LAKEKEEPER__OPENFGA__CLIENT_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_OPENFGA_SECRET}}}
+            - {name: LAKEKEEPER_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-lakekeeper, key: LAKEKEEPER_DB_PASSWORD}}}
+            - {name: LAKEKEEPER__PG_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: env-lakekeeper, key: LAKEKEEPER_ENCRYPTION_KEY}}}
+            - {name: LAKEKEEPER__OPENFGA__CLIENT_SECRET, valueFrom: {secretKeyRef: {name: env-lakekeeper, key: OIDC_OPENFGA_SECRET}}}
             - {name: LAKEKEEPER__PG_DATABASE_URL_READ, value: "postgresql://lakekeeper:$(LAKEKEEPER_DB_PASSWORD)@postgres:5432/lakekeeper"}
             - {name: LAKEKEEPER__PG_DATABASE_URL_WRITE, value: "postgresql://lakekeeper:$(LAKEKEEPER_DB_PASSWORD)@postgres:5432/lakekeeper"}
             # Every request needs a token from the identity provider, and every action a grant.

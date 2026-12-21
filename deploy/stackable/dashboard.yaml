@@ -17,7 +17,7 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: Never
           env:
-            - {name: OIDC_DASHBOARD_SECRET, valueFrom: {secretKeyRef: {name: platform-env, key: OIDC_DASHBOARD_SECRET}}}
+            - {name: OIDC_DASHBOARD_SECRET, valueFrom: {secretKeyRef: {name: env-dashboard, key: OIDC_DASHBOARD_SECRET}}}
             - {name: OIDC_REALM_URL, value: "http://keycloak:8080/realms/platform"}
             - {name: OIDC_BROWSER_REALM_URL, value: "http://localhost:9082/realms/platform"}
             - {name: APP_URL, value: "http://localhost:8501"}

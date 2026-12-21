@@ -116,12 +116,26 @@ repository can therefore give a pod any right inside the namespace; none outside
 
 Not run: neither the Application nor the project has been applied to an Argo CD.
 
+### Bring it up
+
+An administrator installs the Stackable operators for Airflow, Trino, Superset and OPA
+with their commons, secret and listener operators, and makes the namespace `platform`.
+Then, logged in with `kubectl` and with `docker` logged in to a registry the cluster
+pulls from:
+
+```bash
+uv run poe cluster --domain <domain> --registry <registry>
+```
+
+It builds and pushes the four images, makes the Secrets from `.env`, fills the domain,
+the commit and the image names into `deploy/overlays/haven` and applies it. With
+`--cluster haven` it writes the manifests for Argo CD instead and applies only the
+Secrets. It is the script `poe openshift` runs; on a cluster without Routes it takes
+this overlay and asks the cluster for nothing. Not run against a cluster that is not
+OpenShift: a registry was not at hand.
+
 ## Gaps
 
-- `scripts/openshift.py` fills in the manifests for OpenShift only: it logs in with
-  `oc` and names images after OpenShift's registry. For another cluster the manifests
-  in `deploy/clusters/haven` are rendered with `kubectl kustomize` and the domain, the
-  commit and the image names filled in by hand.
 - Everything runs as one replica.
 - TLS ends at the ingress; inside the cluster the five services speak plain HTTP.
 - Postgres, object storage and Elasticsearch offer no metrics.
@@ -139,7 +153,7 @@ than the Haven+ documentation lists:
 | Certificates | cert-manager 1.16.2, with issuers for Let's Encrypt that have no solver yet | A certificate per name, asked for by annotation | TLS up to the pod is still to do |
 | Reaching it | ingress-nginx 4.11.2 and Gateway API 1.2.0 | `deploy/overlays/haven`, an Ingress per service | Done, not run behind a controller |
 | Databases | CloudNativePG 0.22.1 | One Postgres Deployment, no backup | A `Cluster` in place of it, with backup and restore |
-| Secrets | Sealed Secrets 2.17.9 | One Secret holding all of `.env` | A sealed secret per component, in git |
+| Secrets | Sealed Secrets 2.17.9 | A Secret per part, with only the settings that part reads, put there by the script | Sealing them, so Argo CD manages them too, is still to do |
 | Policy | Kyverno 3.2.6 with its policies, in `Audit` | Every pod states the restricted level | Done |
 | Monitoring | Not there | No alerts | Nothing to follow yet |
 | Authentication | Not there | Keycloak, the one place where domains exist | Stays as it is |
@@ -154,6 +168,6 @@ that project would be narrower: no cluster-wide resources at all.
 
 ## What comes next
 
-Each one optional and a change of its own: sealed secrets per component; Postgres
-through CloudNativePG; TLS up to the pod; the script for a cluster that is not OpenShift.
+Each one optional and a change of its own: sealing the secrets; Postgres through
+CloudNativePG; TLS up to the pod.
 Alerts wait until Haven+ for Argo CD has monitoring, or are built without it.

@@ -10,6 +10,13 @@ LAYERS = ("bronze", "silver", "gold")
 SEPARATOR = "__"
 NAME = r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"
 _NAME = re.compile(rf"^{NAME}$")
+# What a lake table is called while DuckDB builds it aside, before it takes the place of
+# the one that is there. Not a table of any product: nothing lists it, shares it or reads it.
+BUILDING = "__dbt_tmp"
+
+
+def is_being_built(table: str) -> bool:
+    return table.endswith(BUILDING)
 
 
 def is_valid_name(name: str) -> bool:

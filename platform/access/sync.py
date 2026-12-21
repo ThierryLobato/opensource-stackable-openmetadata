@@ -715,6 +715,7 @@ def lake_gold_tables(catalog: Api, warehouse_id: str) -> list[tuple[str, str]]:
         (schema, found["name"])
         for schema in schemas
         for found in catalog_pages(catalog, f"{base}/{schema}/tables", "identifiers")
+        if not naming.is_being_built(found["name"])
     ]
 
 

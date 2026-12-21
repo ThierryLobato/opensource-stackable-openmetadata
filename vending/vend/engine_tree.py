@@ -157,6 +157,8 @@ PROFILES = {
             "Runs inside the Airflow task, within the memory that task has.",
             "Not a server OpenMetadata can read: the catalog reads its tables in the lake "
             "through Trino, so its database service there carries the type Trino.",
+            "Cannot replace a lake table in one step: it builds the new one aside and swaps "
+            "it in, and for the moment of the swap the table is not there.",
         ),
     ),
     Engine.TRINO: Profile(

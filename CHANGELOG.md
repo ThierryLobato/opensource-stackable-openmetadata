@@ -211,6 +211,8 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
 
 ### Fixed
 
+- A DuckDB build that fails leaves the table as it was. The table was dropped before the
+  new one was made, so a failed build left the product, and whoever reads it, without it.
 - Superset asks for authorization again once a person's session at the identity provider
   has ended. It kept showing an error from the identity provider instead.
 

@@ -70,6 +70,10 @@ and recreate the cluster; both throw the data away.
 
 ### Changed
 
+- `vend validate` refuses a `ref()` it cannot follow: two arguments, a variable or a
+  version. A ref in a comment no longer counts as a read of another product.
+- On kind and k3d a second run restarts what runs an image that was built anew, and
+  waits for an init job that still runs instead of removing it halfway.
 - Every change reaches `main` through a pull request. CI ends in one check, `CI passed`,
   that stands for all its jobs and is the one a merge waits for.
 - CI starts the platform as the quickstart does, with the catalog and Superset, and runs
@@ -156,6 +160,10 @@ and recreate the cluster; both throw the data away.
 
 ### Security
 
+- `vend validate` refuses a custom property on a table that the platform does not read.
+  A misspelt `rowFilter` passed before, and the table was then shown without its filter.
+- The task that keeps OpenMetadata in step gets the settings it names and no longer the
+  whole environment of the Airflow worker.
 - In the warehouse the access sync now decides on every right to read a gold table and
   to use a gold schema, not only on those of other domains: a grant a pipeline gave to
   `PUBLIC` or to a role nobody knows is taken away in the next round. The schema that

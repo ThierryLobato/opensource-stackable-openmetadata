@@ -279,6 +279,9 @@ the grain of each table, a support channel and one example query.
 
 A product that reads another product's tables with `ref()` runs after it. Nothing is
 declared: the order follows from the refs in the dbt models, and `uv run vend list` shows it.
+The refs are read from the text of the models, so a ref is written as `ref('<model>')`,
+one name between quotes; `vend validate` refuses another form, and a ref in a comment is
+no read.
 
 - The last task of every DAG marks the product as updated, only when its contract test passed.
 - A product that reads other products has no `schedule`. It starts when all products it

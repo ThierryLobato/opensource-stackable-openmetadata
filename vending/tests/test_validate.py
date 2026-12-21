@@ -115,6 +115,18 @@ def test_row_filter_on_unknown_column_reported(repo: Path, product_dir: Path) ->
     assert any("filters rows on 'nope'" in issue for issue in issues(repo, product_dir))
 
 
+def test_a_misspelt_row_filter_is_refused_and_not_dropped(repo: Path, product_dir: Path) -> None:
+    for name in ("rowfilter", "row_filter", "RowFilter", "anythingElse"):
+
+        def add(contract: dict, name: str = name) -> None:
+            column = contract["schema"][0]["properties"][0]["name"]
+            contract["schema"][0]["customProperties"] = [{"property": name, "value": column}]
+
+        edit_yaml(product_dir / "contract.odcs.yaml", add)
+        found = issues(repo, product_dir)
+        assert any(f"custom property '{name}'" in issue for issue in found), name
+
+
 def test_row_filter_on_contract_column_accepted(repo: Path, product_dir: Path) -> None:
     def add(contract: dict) -> None:
         column = contract["schema"][0]["properties"][0]["name"]

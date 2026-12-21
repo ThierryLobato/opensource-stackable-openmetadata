@@ -55,6 +55,16 @@ manifests and waits until everything runs. The first run takes some twenty minut
 of it downloading images. It is safe to repeat: after a change to a manifest, the access
 rules or an image, run it again.
 
+What a second run does and does not do by itself:
+
+- An image that was built anew reaches its pods: the script keeps which build every pod
+  was given, in the ConfigMap `local-images`, and restarts what runs another one. The
+  tag stays `local`, so without that nothing would notice.
+- An init job that still runs, from a run started a moment ago, is waited for, five
+  minutes at most. After that the script stops and names the command to remove it.
+- A changed value in `.env` reaches the Secret but not a pod that already runs: restart
+  what reads it, `kubectl rollout restart deployment/<name> -n platform`.
+
 `uv run poe k3d` does the same on a k3d cluster (k3d 5.9, Kubernetes 1.35,
 `deploy/overlays/k3d`), on the same addresses; `k3d cluster stop platform` pauses it and
 `k3d cluster delete platform` removes it. Why there are two is in

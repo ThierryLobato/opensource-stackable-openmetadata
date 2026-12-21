@@ -11,12 +11,39 @@ from vend import naming
 from vend.product import Product
 
 _REF = re.compile(r"""\bref\(\s*['"]([A-Za-z0-9_]+)['"]\s*\)""")
+_ANY_REF = re.compile(r"\bref\s*\(")
+# A comment is no read: a ref in one is not followed, and one that was commented out
+# must not keep a product waiting for another.
+_COMMENT = {
+    ".sql": re.compile(r"\{#.*?#\}|/\*.*?\*/|--[^\n]*", re.DOTALL),
+    ".py": re.compile(r"#[^\n]*"),
+}
+
+
+def _models(product: Product, dbt_dir: Path) -> list[Path]:
+    models = dbt_dir / product.model_path
+    return sorted([*models.rglob("*.sql"), *models.rglob("*.py")])
+
+
+def _code(file: Path) -> str:
+    return _COMMENT[file.suffix].sub("", file.read_text())
 
 
 def referenced_models(product: Product, dbt_dir: Path) -> set[str]:
-    models = dbt_dir / product.model_path
-    files = [*models.rglob("*.sql"), *models.rglob("*.py")]
-    return {name for file in files for name in _REF.findall(file.read_text())}
+    return {name for file in _models(product, dbt_dir) for name in _REF.findall(_code(file))}
+
+
+def unread_refs(product: Product, dbt_dir: Path) -> list[str]:
+    """Models with a ref in a form that is not followed: two arguments, a variable, a version.
+
+    Dependencies are read from the text of the models, so a ref that is written another
+    way than ref('<model>') would be a read nobody sees.
+    """
+    return [
+        file.name
+        for file in _models(product, dbt_dir)
+        if len(_ANY_REF.findall(code := _code(file))) != len(_REF.findall(code))
+    ]
 
 
 def foreign_refs(product: Product, dbt_dir: Path) -> dict[str, str]:

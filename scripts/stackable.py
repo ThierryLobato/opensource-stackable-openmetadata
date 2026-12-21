@@ -52,6 +52,10 @@ OPERATED = (
     "superset-node-default",
 )
 WAIT_SECONDS = 1500
+INIT_JOBS = ("postgres-init", "s3-init", "catalog-init", "superset-sync")
+JOB_WAIT_SECONDS = 300
+# Where the cluster keeps which build of each local image its pods were last given.
+LOCAL_IMAGES = "local-images"
 # Not secret, and written as plain values in the manifests; .env has to agree with them.
 SETTINGS = {
     "LAKE_WAREHOUSE": "lake",
@@ -151,17 +155,31 @@ def apply_platform_secrets(env: dict[str, str], rendered: str) -> None:
     )
 
 
-def delete_finished_jobs() -> None:
-    """A finished Job cannot be changed in place, and the init scripts are safe to repeat."""
-    kubectl(
-        "delete",
-        "job",
-        "postgres-init",
-        "s3-init",
-        "catalog-init",
-        "superset-sync",
-        "--ignore-not-found",
+def at_work(jobs: list[dict]) -> list[str]:
+    """The init jobs that have a pod running: taking one away breaks it off halfway."""
+    return sorted(
+        job["metadata"]["name"]
+        for job in jobs
+        if job["metadata"]["name"] in INIT_JOBS and job["status"].get("active")
     )
+
+
+def delete_finished_jobs() -> None:
+    """A finished Job cannot be changed in place, and the init scripts are safe to repeat.
+
+    One that still runs, from a deployment started a moment ago, is waited for. Not for
+    ever: a job that hangs on something this deployment repairs has to be removed by hand.
+    """
+    deadline = time.monotonic() + JOB_WAIT_SECONDS
+    while running := at_work(json.loads(kubectl("get", "jobs", "-o", "json"))["items"]):
+        if time.monotonic() > deadline:
+            sys.exit(
+                f"still running after {JOB_WAIT_SECONDS // 60} minutes: {', '.join(running)}; "
+                f"to break it off: kubectl delete job {' '.join(running)} -n {NAMESPACE}"
+            )
+        print(f"waiting for {', '.join(running)} to finish")
+        time.sleep(10)
+    kubectl("delete", "job", *INIT_JOBS, "--ignore-not-found")
 
 
 def run(*command: str) -> str:
@@ -208,7 +226,9 @@ def cluster_with_operators(tool: str) -> None:
         run("stackablectl", "operator", "install", *missing)
 
 
-def images(tool: str) -> None:
+def images(tool: str) -> dict[str, str]:
+    """Build and load every local image; answers which build each tag now stands for."""
+    builds = {}
     for tag, (context, dockerfile) in IMAGES.items():
         print(f"building and loading {tag}")
         run("docker", "build", "-q", "-f", dockerfile, "-t", tag, context)
@@ -217,6 +237,48 @@ def images(tool: str) -> None:
         else:
             # Straight into the node; the default route keeps a second copy on the way.
             run("k3d", "image", "import", tag, "--cluster", CLUSTER, "--mode", "direct")
+        builds[tag] = run("docker", "image", "inspect", "-f", "{{.Id}}", tag).strip()
+    return builds
+
+
+def workloads() -> dict[str, set[str]]:
+    """The images every Deployment and StatefulSet runs, by `kind/name`."""
+    found = json.loads(kubectl("get", "deployments,statefulsets", "-o", "json"))["items"]
+    return {
+        f"{item['kind'].lower()}/{item['metadata']['name']}": {
+            container["image"]
+            for pod in [item["spec"]["template"]["spec"]]
+            for container in [*pod.get("initContainers", []), *pod["containers"]]
+        }
+        for item in found
+    }
+
+
+def outdated(
+    running: dict[str, set[str]], before: dict[str, str], now: dict[str, str]
+) -> list[str]:
+    """What runs a local image that was built anew since its pods started.
+
+    The tag stays `local` and is never pulled, so applying the manifests changes nothing
+    for these. A build nobody recorded counts as new.
+    """
+    rebuilt = {tag for tag, build in now.items() if before.get(tag) != build}
+    return sorted(name for name, used in running.items() if used & rebuilt)
+
+
+def recorded_builds() -> dict[str, str]:
+    found = kubectl("get", "configmap", LOCAL_IMAGES, "--ignore-not-found", "-o", "json")
+    return json.loads(json.loads(found)["data"]["builds"]) if found.strip() else {}
+
+
+def record_builds(builds: dict[str, str]) -> None:
+    manifest = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": LOCAL_IMAGES, "namespace": NAMESPACE},
+        "data": {"builds": json.dumps(builds, sort_keys=True)},
+    }
+    kubectl("apply", "-f", "-", stdin=json.dumps(manifest))
 
 
 def lagging() -> list[str]:
@@ -229,6 +291,7 @@ def lagging() -> list[str]:
             item["metadata"]["name"]
             for item in found
             if item["status"].get("readyReplicas", 0) < item["spec"]["replicas"]
+            or item["status"].get("updatedReplicas", 0) < item["spec"]["replicas"]
         ]
     )
 
@@ -254,12 +317,17 @@ def main() -> None:
     if differing:
         sys.exit(f"the manifests in deploy/stackable fix {', '.join(differing)}; .env differs")
     cluster_with_operators(tool)
-    images(tool)
+    builds = images(tool)
     subprocess.run(["kubectl", "create", "namespace", NAMESPACE], capture_output=True, check=False)
     built = kubectl("kustomize", "--load-restrictor", "LoadRestrictionsNone", str(OVERLAYS / tool))
     apply_platform_secrets(env, built)
     delete_finished_jobs()
+    running = workloads()
     print(kubectl("apply", "-f", "-", stdin=built).strip())
+    for name in outdated(running, recorded_builds(), builds):
+        print(f"restarting {name}: its image was built anew")
+        kubectl("rollout", "restart", name)
+    record_builds(builds)
     wait_until_running()
 
 

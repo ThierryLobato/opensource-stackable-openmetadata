@@ -38,6 +38,9 @@ class CustomProperty(_OdcsModel):
 
 # The custom property on a schema object that names the column rows are filtered on.
 ROW_FILTER = "rowFilter"
+# Every custom property the platform reads on a schema object. One it does not know is
+# refused: a misspelt rowFilter would otherwise leave the table without its filter.
+OBJECT_PROPERTIES = frozenset({ROW_FILTER})
 
 
 class ContractObject(_OdcsModel):

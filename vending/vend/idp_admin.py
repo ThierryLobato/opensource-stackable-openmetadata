@@ -10,7 +10,9 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 DOMAIN = re.compile(r"^[a-z][a-z0-9_]*$")
 ROLES = ("owner", "consumer", "tester")
@@ -176,3 +178,103 @@ def add_domain(realm: Realm, domain: str) -> list[str]:
         _join(realm, client, internal_ids[client.client_id], groups[client.group], done)
     _permit(realm, internal_ids, done)
     return done
+
+
+_PLACEHOLDER = re.compile(r"\$\{([A-Z_]+):([^}]*)\}")
+SERVICE_ACCOUNT = "service-account-"
+# What a client says about where a browser may come back to: the platform's own to set.
+CLIENT_ADDRESSES = ("redirectUris", "webOrigins")
+# Settings of the realm itself that the platform switches on and an older realm lacks.
+REALM_SWITCHES = ("bruteForceProtected",)
+
+
+def resolved(value: str, env: Mapping[str, str]) -> str:
+    """A value of realm.json as the identity provider reads it: `${NAME:default}` filled in."""
+    return _PLACEHOLDER.sub(lambda found: env.get(found[1], found[2]), value)
+
+
+def update_realm(realm: Realm, wanted: dict[str, Any], env: Mapping[str, str]) -> list[str]:
+    """Bring a realm that was imported from an older realm.json in line with this one.
+
+    A realm is imported once, so what a release changes in realm.json never reaches a
+    realm that already runs. This sets what is the platform's own: where a browser may
+    come back to, the groups its service accounts are in, and the realm's switches. It
+    only adds a membership and takes none away: the identity provider says who is in a
+    group, and what someone added there stays. Returns what it changed.
+    """
+    done: list[str] = []
+    live = realm.call("GET", "")
+    switches = {name: wanted[name] for name in REALM_SWITCHES if name in wanted}
+    behind = {name: value for name, value in switches.items() if live.get(name) != value}
+    if behind:
+        realm.call("PUT", "", behind)
+        done.extend(f"realm {name} = {str(value).lower()}" for name, value in behind.items())
+    for client in wanted.get("clients", []):
+        found = realm.call("GET", f"/clients?clientId={client['clientId']}")
+        if not found:
+            continue
+        changes = {
+            field: [resolved(value, env) for value in client[field]]
+            for field in CLIENT_ADDRESSES
+            if field in client
+        }
+        changes = {
+            field: values
+            for field, values in changes.items()
+            if sorted(found[0].get(field, [])) != sorted(values)
+        }
+        if changes:
+            realm.call("PUT", f"/clients/{found[0]['id']}", found[0] | changes)
+            done.extend(f"client {client['clientId']} {field}" for field in changes)
+    for user in wanted.get("users", []):
+        if not user["username"].startswith(SERVICE_ACCOUNT) or not user.get("groups"):
+            continue
+        client_id = user["username"].removeprefix(SERVICE_ACCOUNT)
+        found = realm.call("GET", f"/clients?clientId={client_id}")
+        if not found:
+            continue
+        account = realm.call("GET", f"/clients/{found[0]['id']}/service-account-user")["id"]
+        held = {group["name"] for group in realm.call("GET", f"/users/{account}/groups")}
+        for name in (path.rsplit("/", 1)[-1] for path in user["groups"]):
+            if name in held:
+                continue
+            query = urllib.parse.urlencode({"search": name, "exact": "true"})
+            groups = [g for g in realm.call("GET", f"/groups?{query}") if g["name"] == name]
+            if groups:
+                realm.call("PUT", f"/users/{account}/groups/{groups[0]['id']}")
+                done.append(f"{client_id} in {name}")
+    return done
+
+
+def open_redirects(
+    url: str, realm: str, wanted: dict[str, Any], env: Mapping[str, str]
+) -> list[str]:
+    """Clients that still let a browser come back to an address realm.json does not name.
+
+    Asked as a browser would, without logging in: the identity provider answers a request
+    for an address it does not accept with an error, before it shows a login.
+    """
+    still_open = []
+    for client in wanted.get("clients", []):
+        addresses = [resolved(value, env) for value in client.get("redirectUris", [])]
+        if not addresses:
+            continue
+        origin = "/".join(addresses[0].split("/", 3)[:3])
+        query = urllib.parse.urlencode(
+            {
+                "client_id": client["clientId"],
+                "response_type": "code",
+                "scope": "openid",
+                "redirect_uri": f"{origin}/not-an-address-of-the-platform",
+                "code_challenge": "x" * 43,
+                "code_challenge_method": "S256",
+            }
+        )
+        try:
+            with urllib.request.urlopen(
+                f"{url}/realms/{realm}/protocol/openid-connect/auth?{query}", timeout=30
+            ):
+                still_open.append(client["clientId"])
+        except urllib.error.HTTPError:
+            pass
+    return still_open

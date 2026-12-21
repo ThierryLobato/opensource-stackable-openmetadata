@@ -44,6 +44,7 @@ lock = { sequence = [{ cmd = "uv lock" }, { cmd = "uv lock --project platform/ai
 lint = { cmd = "pre-commit run --all-files", help = "Run every pre-commit hook on all files" }
 validate = { cmd = "vend validate --root . --no-lint", help = "Check every product definition" }
 add-domain = { cmd = "vend domain", envfile = ".env", help = "Create a domain in the local identity provider: uv run poe add-domain <name>" }
+update-realm = { cmd = "vend idp update", envfile = ".env", help = "Bring a realm that already runs in line with realm.json, after pulling a release" }
 validate-domains = { cmd = "vend validate --root . --no-lint --idp", envfile = ".env", help = "As validate, and also check each domain against the identity provider" }
 validate-contracts = { cmd = "uv run --group contracts vend validate --root .", help = "As validate, and also lint every contract" }
 test = { cmd = "pytest -q vending/tests scripts/tests", help = "Run the unit tests of the vend CLI and of the deployment scripts" }

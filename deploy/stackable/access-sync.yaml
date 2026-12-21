@@ -34,6 +34,8 @@ spec:
     spec:
       backoffLimit: 0
       template:
+        # It writes ConfigMaps and Secrets through the Kubernetes API.
+        metadata: {labels: {egress.platform/api: "true"}}
         spec:
           serviceAccountName: access-sync
           restartPolicy: Never

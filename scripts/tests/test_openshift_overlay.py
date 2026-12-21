@@ -157,3 +157,28 @@ def test_argo_cd_gets_one_namespace_and_only_the_kinds_the_manifests_hold() -> N
     application = one(ROOT / "deploy" / "argocd" / "application.yaml", "Application")["spec"]
     assert application["project"] == "platform"
     assert application["syncPolicy"]["automated"]["prune"] is False
+
+
+def test_nothing_leaves_the_namespace_but_what_a_policy_names() -> None:
+    for overlay in ("openshift", "haven"):
+        rendered = render(OVERLAYS / overlay)
+        policies = {
+            doc["metadata"]["name"]: doc["spec"]
+            for doc in yaml.safe_load_all(rendered)
+            if doc and doc["kind"] == "NetworkPolicy" and "Egress" in doc["spec"]["policyTypes"]
+        }
+        everyone = policies["default-deny-egress"]
+        assert everyone["podSelector"] == {}
+        assert everyone["egress"][0] == {"to": [{"podSelector": {}}]}
+        assert {port["port"] for port in everyone["egress"][1]["ports"]} == {53, 5353}
+        for name in ("allow-egress-internet", "allow-egress-internet-operated"):
+            (rule,) = policies[name]["egress"]
+            assert rule["ports"] == [{"protocol": "TCP", "port": 443}]
+            assert "10.0.0.0/8" in rule["to"][0]["ipBlock"]["except"]
+        labelled = set()
+        for item in filter(None, yaml.safe_load_all(rendered)):
+            spec = item.get("spec", {})
+            template = spec.get("jobTemplate", {}).get("spec", spec).get("template", {})
+            if template.get("metadata", {}).get("labels", {}).get("egress.platform/internet"):
+                labelled.add(item["metadata"]["name"])
+        assert labelled == {"access-sync", "dashboard", "catalog-init", "superset-sync"}

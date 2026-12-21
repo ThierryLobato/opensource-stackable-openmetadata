@@ -26,7 +26,8 @@ GRANT landing_loader TO warehouse WITH ADMIN OPTION;
 
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA IF NOT EXISTS landing AUTHORIZATION landing_loader;
-GRANT USAGE ON SCHEMA landing TO PUBLIC;
+-- Each domain's role is let in by the access sync; nobody else has business here.
+REVOKE USAGE ON SCHEMA landing FROM PUBLIC;
 
 -- Copies every Parquet file of one landing folder into <domain>__landing.<product>__<resource>
 -- and returns the number of rows. The domain is taken from the role that logged in, so a

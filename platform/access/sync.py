@@ -368,6 +368,7 @@ def warehouse_role(domain: str) -> dict[str, str]:
             # part of the landing zone.
             sql.SQL("CREATE SCHEMA IF NOT EXISTS {} AUTHORIZATION landing_loader").format(landing),
             sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(landing, role),
+            sql.SQL("GRANT USAGE ON SCHEMA landing TO {}").format(role),
             sql.SQL("GRANT EXECUTE ON FUNCTION landing.load(text, text) TO {}").format(role),
             *(
                 sql.SQL("CREATE SCHEMA IF NOT EXISTS {} AUTHORIZATION {}").format(schema, role)
@@ -763,25 +764,25 @@ def share_lake_tables(
 # Every SELECT on a table and every USAGE on a schema in a gold schema, read from the
 # rights themselves rather than from what this script once gave.
 WAREHOUSE_TABLE_RIGHTS = """
-    SELECT n.nspname, c.relname, r.rolname
+    SELECT n.nspname, c.relname, COALESCE(r.rolname, 'public')
     FROM pg_class AS c
     JOIN pg_namespace AS n ON n.oid = c.relnamespace
     CROSS JOIN LATERAL aclexplode(c.relacl) AS a
-    JOIN pg_roles AS r ON r.oid = a.grantee
+    LEFT JOIN pg_roles AS r ON r.oid = a.grantee
     WHERE RIGHT(n.nspname, 6) = '__gold' AND a.privilege_type = 'SELECT'
 """
 WAREHOUSE_SCHEMA_RIGHTS = """
-    SELECT n.nspname, r.rolname
+    SELECT n.nspname, COALESCE(r.rolname, 'public')
     FROM pg_namespace AS n
     CROSS JOIN LATERAL aclexplode(n.nspacl) AS a
-    JOIN pg_roles AS r ON r.oid = a.grantee
+    LEFT JOIN pg_roles AS r ON r.oid = a.grantee
     WHERE RIGHT(n.nspname, 6) = '__gold' AND a.privilege_type = 'USAGE'
 """
 
 
-def other_domain(schema: str, role: str) -> bool:
-    """Whether a role is that of a domain other than the one owning the schema."""
-    return bool(WAREHOUSE_ROLE.match(role)) and role != f"domain_{schema.removesuffix('__gold')}"
+def grantee(role: str) -> sql.Composable:
+    # A right given to everyone has no role to name; PUBLIC is a word of the language.
+    return sql.SQL("PUBLIC") if role == policy.EVERYONE else sql.Identifier(role)
 
 
 def share_warehouse_tables(wanted: set[tuple[str, str, str]], withdraw: bool) -> list[str]:
@@ -799,11 +800,11 @@ def share_warehouse_tables(wanted: set[tuple[str, str, str]], withdraw: bool) ->
         held = {
             (s, t, r)
             for s, t, r in connection.execute(WAREHOUSE_TABLE_RIGHTS)
-            if other_domain(s, r)
+            if policy.outsider(s, r)
         }
         give, take = policy.reconcile(held, wanted, withdraw)
         usage_held = {
-            (s, r) for s, r in connection.execute(WAREHOUSE_SCHEMA_RIGHTS) if other_domain(s, r)
+            (s, r) for s, r in connection.execute(WAREHOUSE_SCHEMA_RIGHTS) if policy.outsider(s, r)
         }
         usage_give, usage_take = policy.reconcile(
             usage_held, {(s, r) for s, _, r in wanted}, withdraw
@@ -817,9 +818,7 @@ def share_warehouse_tables(wanted: set[tuple[str, str, str]], withdraw: bool) ->
         for statement, name, role in statements:
             target = ".".join(name)
             try:
-                connection.execute(
-                    sql.SQL(statement).format(sql.Identifier(*name), sql.Identifier(role))
-                )
+                connection.execute(sql.SQL(statement).format(sql.Identifier(*name), grantee(role)))
             except psycopg.Error as error:
                 failed.append(target)
                 print(f"warehouse: {statement.split()[0]} on {target} failed: {error}")

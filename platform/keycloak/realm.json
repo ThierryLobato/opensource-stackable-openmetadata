@@ -501,7 +501,7 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [
-        "${AIRFLOW_BROWSER_URL:http://localhost:8080}/*"
+        "${AIRFLOW_BROWSER_URL:http://localhost:8080}/auth/oauth-authorized/keycloak"
       ],
       "webOrigins": [
         "${AIRFLOW_BROWSER_URL:http://localhost:8080}"
@@ -524,7 +524,8 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [
-        "${OPENMETADATA_BROWSER_URL:http://localhost:8585}/*"
+        "${OPENMETADATA_BROWSER_URL:http://localhost:8585}/callback",
+        "${OPENMETADATA_BROWSER_URL:http://localhost:8585}/silent-callback"
       ],
       "webOrigins": [
         "${OPENMETADATA_BROWSER_URL:http://localhost:8585}"
@@ -572,8 +573,7 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [
-        "${DASHBOARD_BROWSER_URL:http://localhost:8501}",
-        "${DASHBOARD_BROWSER_URL:http://localhost:8501}/*"
+        "${DASHBOARD_BROWSER_URL:http://localhost:8501}"
       ],
       "webOrigins": [
         "${DASHBOARD_BROWSER_URL:http://localhost:8501}"
@@ -597,7 +597,7 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [
-        "${SUPERSET_BROWSER_URL:http://localhost:8088}/*"
+        "${SUPERSET_BROWSER_URL:http://localhost:8088}/oauth-authorized/keycloak"
       ],
       "webOrigins": [
         "${SUPERSET_BROWSER_URL:http://localhost:8088}"

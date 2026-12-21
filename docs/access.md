@@ -119,9 +119,10 @@ What does not hold yet, and why this stack is for local development only:
 - On Kubernetes the policy engine answers any pod in the cluster: none can change the
   rules or the groups, but each can read who is in which group.
 - A row filter or a column mask does not carry over to the products built from a table.
-- In Postgres a domain owns its tables, so its pipelines can grant them to roles the sync
-  does not watch, such as `PUBLIC`. Grants to another domain's role are taken away in the
-  next round; others are not.
+- In Postgres a domain owns its tables, so its pipelines can grant a gold table to anyone.
+  The sync takes such a grant away in the next round, whoever it was given to, `PUBLIC`
+  included; until then, at most two minutes, it holds. Bronze and silver it does not
+  watch: no schema right lets another role in there, but a domain can give one.
 - A source address is judged once, by name: a source that redirects, or whose next page
   points elsewhere, is followed.
 - A failed round is reported, not acted on: nobody is told unless someone runs

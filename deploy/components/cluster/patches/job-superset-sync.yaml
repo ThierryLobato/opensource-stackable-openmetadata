@@ -4,6 +4,8 @@ kind: Job
 metadata: {name: superset-sync, namespace: platform}
 spec:
   template:
+    # The repository is outside the cluster.
+    metadata: {labels: {egress.platform/internet: "true"}}
     spec:
       initContainers:
         - name: platform

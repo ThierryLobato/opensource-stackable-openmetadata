@@ -12,6 +12,8 @@ spec:
     spec:
       activeDeadlineSeconds: 600
       template:
+        # The repository is outside the cluster.
+        metadata: {labels: {egress.platform/internet: "true"}}
         spec:
           initContainers:
             - name: platform

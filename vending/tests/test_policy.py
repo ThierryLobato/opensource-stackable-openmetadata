@@ -31,3 +31,13 @@ def test_product_that_does_not_load_is_reported_as_broken(repo: Path, product_di
     schema = f"{product_dir.parent.name}__gold"
     assert policy.broken_products(repo / "products") == {schema: [f"{product_dir.name}__"]}
     assert policy.row_filters(repo / "products") == {}
+
+
+def test_the_sync_decides_on_every_right_in_gold_but_the_owners_and_the_platforms() -> None:
+    assert not policy.outsider("sales__gold", "domain_sales")
+    assert not policy.outsider("sales__gold", "trino_reader")
+    assert not policy.outsider("sales__gold", "catalog_reader")
+    assert policy.outsider("sales__gold", "domain_finance")
+    assert policy.outsider("sales__gold", "someone_made_by_hand")
+    assert policy.outsider("sales__gold", policy.EVERYONE)
+    assert policy.outsider("sales_eu__gold", "domain_sales")

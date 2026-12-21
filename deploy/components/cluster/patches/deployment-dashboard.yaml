@@ -4,6 +4,8 @@ kind: Deployment
 metadata: {name: dashboard, namespace: platform}
 spec:
   template:
+    # The repository is outside the cluster.
+    metadata: {labels: {egress.platform/internet: "true"}}
     spec:
       initContainers:
         - name: products

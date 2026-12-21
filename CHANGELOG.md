@@ -141,6 +141,23 @@ and recreate the cluster; both throw the data away.
 - The questions of `vend engine` have new names; `engine_choice` of the example products
   was rewritten.
 
+### Security
+
+- In the warehouse the access sync now decides on every right to read a gold table and
+  to use a gold schema, not only on those of other domains: a grant a pipeline gave to
+  `PUBLIC` or to a role nobody knows is taken away in the next round. The schema that
+  holds the loading function is open to the domains' roles only, no longer to everyone.
+  On a cluster that is upgraded, products on Postgres cannot load until the sync has run
+  once after the database's init job.
+- A login returns to one exact address per service; the realm no longer accepts any path
+  below a service's address. This holds for a realm that is imported anew: in an existing
+  realm, set the redirect addresses of the clients `airflow`, `superset`, `dashboard` and
+  `openmetadata-ui` by hand.
+- On OpenShift and on a Haven cluster nothing leaves the namespace but name lookups, HTTPS
+  to the internet for the pods that fetch the repository or a source, and the Kubernetes
+  API for Airflow and the access sync. [On OpenShift](docs/openshift.md#not-covered) says
+  what that leaves open.
+
 ### Removed
 
 - Polars. `vend new --polars` and the Polars gold template are gone, and the image no longer

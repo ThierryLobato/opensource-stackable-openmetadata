@@ -9,8 +9,25 @@ and recreate the cluster; both throw the data away.
 
 ## Unreleased
 
+### Upgrading from 0.2.0
+
+A stack that runs 0.2.0 can keep its data:
+
+1. Pull, then `uv run poe up`. It adds the new settings to `.env`, builds the images, and
+   the init steps add what is new to Postgres and to object storage.
+2. `uv run poe update-realm`. The realm is imported once, so what this release changed
+   in it does not arrive by itself: the exact addresses a browser may come back to, the groups that let
+   the pipelines of finance read gold of sales, and protection against guessing passwords.
+3. `uv run poe health`. It says so when the realm is behind.
+
+Step 2 was tried on a realm set back to what 0.2.0 imported. That step 1 leaves the data
+of 0.2.0 in place was read from the init scripts and not run from a 0.2.0 stack. A fresh
+start, `uv run poe clean` and `uv run poe up`, works as before and throws the data away.
+
 ### Added
 
+- `poe update-realm` (`vend idp update`) brings a realm that already runs in line with `realm.json`, and
+  `poe health` says when a realm is behind. It adds and never takes a membership away.
 - A hook that looks for a password, key or token in the text of every file, with
   detect-secrets. It runs at a commit and, with the other hooks, in CI.
 - A diagram of the infrastructure in the README, `docs/infrastructure.drawio.png`: every

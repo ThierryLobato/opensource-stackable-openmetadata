@@ -17,6 +17,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A pull request runs the jobs its paths call for; scripts/ci_areas.py holds which.
+  # A push to main and the weekly run do everything.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      contracts: ${{ steps.areas.outputs.contracts }}
+      policy: ${{ steps.areas.outputs.policy }}
+      static: ${{ steps.areas.outputs.static }}
+      images: ${{ steps.areas.outputs.images }}
+      stack: ${{ steps.areas.outputs.stack }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The jobs this change needs
+        id: areas
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only "$BASE...HEAD" > "$RUNNER_TEMP/changed"
+          else
+            echo .github/workflows/ci.yml > "$RUNNER_TEMP/changed"
+          fi
+          python3 scripts/ci_areas.py < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+
   checks:
     name: Lint, tests and product definitions (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -50,6 +79,8 @@ jobs:
 
   contracts:
     name: Contracts
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -66,6 +97,8 @@ jobs:
 
   policy:
     name: Access rules
+    needs: changes
+    if: needs.changes.outputs.policy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -85,6 +118,8 @@ jobs:
 
   static:
     name: Shell scripts and workflows
+    needs: changes
+    if: needs.changes.outputs.static == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -100,6 +135,8 @@ jobs:
   # platform's own services, the access sync and the least-privilege probes really run.
   stack:
     name: The platform starts and passes its health check
+    needs: changes
+    if: needs.changes.outputs.stack == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -133,6 +170,8 @@ jobs:
 
   images:
     name: Images, dbt project and DAGs
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -194,11 +233,12 @@ jobs:
 
   # The one check a pull request needs before it merges: main is protected on this name,
   # so a job that is added, renamed or split above needs no change in the repository's
-  # settings. A job that was skipped or cancelled does not count as passed.
+  # settings. A job counts when it succeeded, or was left out because the change does not
+  # touch what it checks; one skipped because the job before it failed shows as that failure.
   passed:
     name: CI passed
     if: always()
-    needs: [checks, contracts, policy, static, images, stack]
+    needs: [changes, checks, contracts, policy, static, images, stack]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -208,5 +248,5 @@ jobs:
         run: |
           echo "$RESULTS"
           for result in $RESULTS; do
-            [ "$result" = success ] || exit 1
+            [ "$result" = success ] || [ "$result" = skipped ] || exit 1
           done

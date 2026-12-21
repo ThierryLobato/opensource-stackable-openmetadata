@@ -14,6 +14,12 @@ Trino access rules, and `uv run poe lint` runs every hook. [CONTRIBUTING.md](../
 Every change reaches `main` through a pull request, and merges when the check `CI passed`
 is green. That check succeeds only when every job below did.
 
+A pull request runs only the jobs its paths call for: `scripts/ci_areas.py` holds which
+paths start which job, and a test keeps it in step with the workflow. Lint and unit tests
+always run. A change to the workflow, to that script or to the tooling runs everything,
+and so do a push to `main` and the weekly run. A change to the docs alone runs lint and
+unit tests.
+
 | Job | What it proves |
 |---|---|
 | Lint, tests and product definitions | ruff, sqlfluff and the lockfiles; the unit tests of the CLI and the deployment scripts; `vend validate`; `.env` can be generated. On Linux and Windows |

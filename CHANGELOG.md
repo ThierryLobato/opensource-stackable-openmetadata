@@ -11,6 +11,8 @@ and recreate the cluster; both throw the data away.
 
 ### Added
 
+- A hook that looks for a password, key or token in the text of every file, with
+  detect-secrets. It runs at a commit and, with the other hooks, in CI.
 - A diagram of the infrastructure in the README, `docs/infrastructure.drawio.png`: every
   service, the stores and the four ways the platform runs.
   It opens in draw.io for editing.

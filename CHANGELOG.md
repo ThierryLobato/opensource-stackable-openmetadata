@@ -22,6 +22,10 @@ and recreate the cluster; both throw the data away.
   enters the namespace but the router; Keycloak runs in production mode with only the
   platform's realm on its Route; the access sync keeps running when the repository does
   not answer.
+- `poe openshift --cluster <name>` writes the manifests of `deploy/clusters/<name>`,
+  filled in for the cluster, into the repository for Argo CD to deploy, in place of
+  applying them; `deploy/clusters/crc` is for OpenShift Local. The script builds for the
+  architecture of the cluster's nodes. Not yet run on a cluster.
 - A bucket `artifacts`: a run leaves dbt's artifacts and the outcome of its contract test
   there, with a key that only writes its own domain's part, and the catalog sync fetches
   them with a key that only reads. Task pods no longer need to share a volume for it.

@@ -1,0 +1,11 @@
+# One machine has no room for a worker: the coordinator runs the queries itself, as on a
+# local cluster.
+apiVersion: trino.stackable.tech/v1alpha1
+kind: TrinoCluster
+metadata: {name: trino, namespace: platform}
+spec:
+  coordinators:
+    configOverrides:
+      config.properties:
+        node-scheduler.include-coordinator: "true"
+  workers: null

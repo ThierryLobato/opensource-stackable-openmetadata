@@ -4,10 +4,14 @@
                                       operators, the project, its quota and limit range
     uv run poe openshift              as an administrator of the project: build and push
                                       the images, apply the manifests
+    uv run poe openshift --cluster crc    for a cluster Argo CD deploys to: build and push
+                                      the images, and write the manifests, filled in, to
+                                      deploy/clusters/crc/rendered for a commit
 
 Without --admin it reads nothing outside the project when told where things are:
 --domain for the domain of the cluster's Routes, --registry for the address the image
-registry has outside the cluster. Left out, each is looked up, which the cluster may refuse.
+registry has outside the cluster, --arch for the architecture of its nodes. Left out, each
+is looked up, which the cluster may refuse.
 
 Needs Docker, oc and kubectl. The pods take the repository's files from the repository in
 deploy/overlays/openshift: the platform's own code at the commit built here, which must be
@@ -39,6 +43,9 @@ from stackable import (
 )
 
 OVERLAY = OVERLAYS / "openshift"
+CLUSTERS = ROOT / "deploy" / "clusters"
+RENDERED = "rendered/platform.yaml"
+WRITTEN = "deploy/clusters/*/rendered"
 ADMIN = OVERLAY / "admin"
 OPERATOR_NAMESPACE = "stackable-operators"
 # What the overlay holds in place of what only the cluster or this run knows.
@@ -96,7 +103,9 @@ def pushed_commit(repo: str, ref: str) -> str:
     )
     if known.returncode or contained.returncode:
         sys.exit(f"push first: {commit[:12]} is not in {ref} of {repo}, where the pods take it")
-    return commit
+    # Writing the manifests for Argo CD is itself a commit; it changes no code, so the
+    # code stays named after the last commit that did.
+    return run("git", "log", "-1", "--format=%H", "--", ".", f":(exclude){WRITTEN}").strip()
 
 
 def plans_to_approve(plans: list[dict], wanted: set[str]) -> list[str]:
@@ -181,7 +190,15 @@ def pushed_name(local: str, tag: str, registry: str) -> str:
     return f"{registry}/{NAMESPACE}/{name}:{tag}"
 
 
-def push_images(registry: str) -> dict[str, str]:
+def architecture(reported: str) -> str:
+    """The one architecture of the cluster's nodes, from what each node reports."""
+    found = set(reported.split())
+    if len(found) != 1:
+        sys.exit(f"the nodes report {sorted(found) or 'no architecture'}; pass one with --arch")
+    return found.pop()
+
+
+def push_images(registry: str, arch: str) -> dict[str, str]:
     """Build for the cluster's architecture and push into the project's image streams."""
     token = run("oc", "whoami", "-t").strip()
     # The registry reads the token alone; a user's name may hold what docker refuses.
@@ -201,7 +218,7 @@ def push_images(registry: str) -> dict[str, str]:
             pushed = pushed_name(local, tag, registry)
             print(f"building and pushing {pushed}")
             run(
-                "docker", "build", "-q", "--platform", "linux/amd64", "-f", dockerfile,
+                "docker", "build", "-q", "--platform", f"linux/{arch}", "-f", dockerfile,
                 "-t", pushed, context,
             )  # fmt: skip
             run("docker", "push", "-q", pushed)
@@ -270,6 +287,10 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--admin", action="store_true", help="the cluster administrator's part")
     parser.add_argument("--domain", help="the domain of the cluster's Routes, as in apps.<...>")
     parser.add_argument("--registry", help="the image registry's address outside the cluster")
+    parser.add_argument("--arch", help="the architecture of the cluster's nodes: amd64 or arm64")
+    parser.add_argument(
+        "--cluster", help="a directory in deploy/clusters: write its manifests, apply nothing"
+    )
     return parser.parse_args()
 
 
@@ -279,7 +300,10 @@ def main() -> None:
     if args.admin:
         as_cluster_admin()
         return
-    rendered = kubectl("kustomize", "--load-restrictor", "LoadRestrictionsNone", str(OVERLAY))
+    source = CLUSTERS / args.cluster if args.cluster else OVERLAY
+    if not (source / "kustomization.yaml").exists():
+        sys.exit(f"no kustomization in {source.relative_to(ROOT)}")
+    rendered = kubectl("kustomize", "--load-restrictor", "LoadRestrictionsNone", str(source))
     commit = pushed_commit(*repo_source(rendered))
     if not (ROOT / ".env").exists():
         run(sys.executable, str(ROOT / "scripts" / "init_env.py"))
@@ -299,9 +323,26 @@ def main() -> None:
         "get", "route", "default-route", "-n", "openshift-image-registry",
         "-o", "jsonpath={.spec.host}",
     )  # fmt: skip
-    images = push_images(registry)
+    arch = args.arch or architecture(
+        lookup(
+            "the architecture of the nodes",
+            "--arch",
+            "get",
+            "nodes",
+            "-o",
+            "jsonpath={.items[*].status.nodeInfo.architecture}",
+        )  # fmt: skip
+    )
+    images = push_images(registry, arch)
     filled = fill_in(rendered, domain, commit, images)
     apply_platform_secrets(env)
+    if args.cluster:
+        # Argo CD applies what is in the repository: the manifests go there, not to the cluster.
+        target = source / RENDERED
+        target.parent.mkdir(exist_ok=True)
+        target.write_text(filled)
+        print(f"wrote {target.relative_to(ROOT)}: commit and push it, and Argo CD deploys it")
+        return
     delete_finished_jobs()
     print(kubectl("apply", "-f", "-", stdin=filled).strip())
     wait_until_finished()

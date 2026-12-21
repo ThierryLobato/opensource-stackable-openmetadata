@@ -1,6 +1,7 @@
 """The OpenShift overlay replaces whole lists of the base; these keep the two in step."""
 
 import re
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -8,6 +9,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / "deploy" / "stackable"
 PATCHES = ROOT / "deploy" / "overlays" / "openshift" / "patches"
+CRC = ROOT / "deploy" / "clusters" / "crc"
 PLATFORM = "/opt/platform/"
 
 
@@ -46,3 +48,20 @@ def test_superset_keeps_every_variable_it_has_on_a_local_cluster() -> None:
         return {variable["name"] for variable in container["env"]}
 
     assert variables(BASE / "superset.yaml") <= variables(PATCHES / "superset.yaml")
+
+
+def test_the_local_openshift_cluster_has_no_worker_and_reruns_its_jobs() -> None:
+    rendered = subprocess.run(
+        ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(CRC)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    found = [d for d in yaml.safe_load_all(rendered) if d]
+    trino = next(d for d in found if d["kind"] == "TrinoCluster")
+    assert "workers" not in trino["spec"]
+    jobs = [d for d in found if d["kind"] == "Job"]
+    assert jobs
+    assert all(j["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "Sync" for j in jobs)
+    source = next(d for d in found if d["metadata"]["name"] == "repo-source")
+    assert set(source["data"]) == {"repo", "products-ref", "platform-ref"}

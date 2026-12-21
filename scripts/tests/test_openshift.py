@@ -89,3 +89,12 @@ def test_a_rollout_is_finished_when_jobs_succeeded_and_new_pods_are_ready() -> N
         "postgres",
         "trino-worker-default",
     ]
+
+
+def test_the_architecture_is_the_one_all_nodes_share() -> None:
+    assert openshift.architecture("arm64 arm64") == "arm64"
+
+
+def test_nodes_of_two_architectures_need_a_choice() -> None:
+    with pytest.raises(SystemExit):
+        openshift.architecture("arm64 amd64")

@@ -12,7 +12,7 @@ The same platform as on [a local cluster](kubernetes.md), on Red Hat OpenShift. 
 
 - An OpenShift version that Stackable 26.11 supports, without FIPS mode: neither the
   Stackable operators nor the Apache products are FIPS-compliant.
-- Nodes of `amd64`: the images are built for it.
+- Nodes of one architecture: the images are built for the one the nodes report.
 - Room in one namespace, `platform`. Its quota asks at most 12 CPU and 24 GiB of memory
   requested, 48 GiB of memory as limit, and 40 GiB of storage. A single node of 16 vCPU
   and 48 GB is the least to try it on.
@@ -52,9 +52,9 @@ administrator. The script:
 
 1. Refuses a working tree with changes, and a commit that is not in the branch of the
    repository the overlay names: it asks the repository itself.
-2. Builds the four images for `linux/amd64` and pushes them into the registry. An image
-   is tagged after what it is built from, so one that did not change keeps its name and
-   its pods are left alone.
+2. Builds the four images for the architecture of the nodes and pushes them into the
+   registry. An image is tagged after what it is built from, so one that did not change
+   keeps its name and its pods are left alone.
 3. Makes the Secrets from `.env`, as on a local cluster.
 4. Renders the overlay and fills in the cluster's domain, the images and the commit. It
    applies nothing while a placeholder is left.
@@ -63,6 +63,15 @@ administrator. The script:
 
 The repository and the branch are in `deploy/overlays/openshift/kustomization.yaml`
 (`repo-source`).
+
+### For a cluster Argo CD deploys to
+
+Not yet run on a cluster. With `--cluster <name>` the script takes
+`deploy/clusters/<name>` in place of the overlay, builds and pushes the images, makes the
+Secrets, and writes the manifests, filled in, to `deploy/clusters/<name>/rendered`. It
+applies nothing: commit and push that file, and Argo CD deploys what the repository holds.
+`deploy/clusters/crc` is the one for OpenShift Local: no Trino worker, and jobs that Argo
+CD runs anew on every sync.
 
 ### Which code runs
 
@@ -137,7 +146,7 @@ through all four tasks and the catalog sync after it, the NetworkPolicies from a
 namespace, the addresses Airflow, Superset and Keycloak hand out when asked with the
 router's headers, the one issuer in a token fetched inside the cluster, and the access sync with the repository gone. Not tested at all:
 
-- `scripts/openshift.py` beyond its pure functions: the login, the build for `amd64`,
+- `scripts/openshift.py` beyond its pure functions: the login, the build,
   the push, the operators' subscription, whose package names and channel are unverified.
 - A login in a browser through a Route, and the router's own behaviour: path-based Routes
   for Keycloak, passthrough for Trino.

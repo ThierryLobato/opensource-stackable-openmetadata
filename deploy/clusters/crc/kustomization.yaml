@@ -1,0 +1,25 @@
+# OpenShift Local (CRC) on one machine: the OpenShift overlay, sized to fit beside the
+# cluster's own pods, and annotated for Argo CD. scripts/openshift.py --cluster crc renders
+# this into rendered/platform.yaml, filled in for the cluster; Argo CD applies that file.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../overlays/openshift
+configMapGenerator:
+  # The branch this cluster follows, for the products and for Argo CD alike.
+  - name: repo-source
+    namespace: platform
+    behavior: merge
+    literals:
+      - products-ref=openshift-local
+patches:
+  - path: trino.yaml
+  # A finished Job cannot be changed in place: Argo CD runs each anew on every sync, as
+  # the script did on every deployment. They are safe to repeat.
+  - target: {kind: Job}
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          argocd.argoproj.io/hook: Sync
+          argocd.argoproj.io/hook-delete-policy: BeforeHookCreation

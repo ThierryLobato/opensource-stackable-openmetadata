@@ -151,6 +151,10 @@ spec:
             - {name: KC_DB_USERNAME, value: keycloak}
             - {name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin}
             - {name: KC_HEALTH_ENABLED, value: "true"}
+            # One name, the browser's, in every token, whatever address a request comes in
+            # on. Services still fetch tokens and keys inside the cluster.
+            - {name: KC_HOSTNAME, value: "http://localhost:9082"}
+            - {name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC, value: "true"}
             - {name: KC_DB_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: KEYCLOAK_DB_PASSWORD}}}
             - {name: KC_BOOTSTRAP_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: platform-env, key: KEYCLOAK_ADMIN_PASSWORD}}}
             # Substituted into the realm file on first import.
@@ -207,6 +211,7 @@ spec:
             - {name: OPENFGA_PLAYGROUND_ENABLED, value: "false"}
             - {name: OPENFGA_AUTHN_METHOD, value: oidc}
             - {name: OPENFGA_AUTHN_OIDC_ISSUER, value: "http://keycloak:8080/realms/platform"}
+            - {name: OPENFGA_AUTHN_OIDC_ISSUER_ALIASES, value: "http://localhost:9082/realms/platform"}
             - {name: OPENFGA_AUTHN_OIDC_AUDIENCE, value: openfga}
             - {name: OPENFGA_HTTP_TLS_ENABLED, value: "false"}
           ports: [{containerPort: 8081}]
@@ -238,6 +243,8 @@ spec:
             - {name: LAKEKEEPER__PG_DATABASE_URL_WRITE, value: "postgresql://lakekeeper:$(LAKEKEEPER_DB_PASSWORD)@postgres:5432/lakekeeper"}
             # Every request needs a token from the identity provider, and every action a grant.
             - {name: LAKEKEEPER__OPENID_PROVIDER_URI, value: "http://keycloak:8080/realms/platform"}
+            # Where it fetches the keys is above; the name a token carries is this one.
+            - {name: LAKEKEEPER__OPENID_ADDITIONAL_ISSUERS, value: "http://localhost:9082/realms/platform"}
             - {name: LAKEKEEPER__OPENID_AUDIENCE, value: lakekeeper}
             - {name: LAKEKEEPER__AUTHZ_BACKEND, value: openfga}
             - {name: LAKEKEEPER__OPENFGA__ENDPOINT, value: "http://openfga:8081"}

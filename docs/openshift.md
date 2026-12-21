@@ -112,7 +112,9 @@ On every environment a run leaves dbt's artifacts and the outcome of its contrac
 a bucket, where the catalog sync fetches them; see [Access and secrets](access.md).
 
 Airflow and Superset trust the router's headers here, and only here, so a login returns to
-the address the browser used. Keycloak's admin console is not on the Route:
+the address the browser used. Keycloak names itself after its Route in every token,
+whatever address a request comes in on. Its admin console is not on the Route; it expects
+to be reached on this port:
 
 ```bash
 oc port-forward -n platform svc/keycloak 9082:8080
@@ -133,7 +135,7 @@ Nothing has run on OpenShift. On k3d, which has neither Routes, SCCs, OLM nor an
 registry of this kind, the following did run: the overlay without its Routes, a product
 through all four tasks and the catalog sync after it, the NetworkPolicies from another
 namespace, the addresses Airflow, Superset and Keycloak hand out when asked with the
-router's headers, and the access sync with the repository gone. Not tested at all:
+router's headers, the one issuer in a token fetched inside the cluster, and the access sync with the repository gone. Not tested at all:
 
 - `scripts/openshift.py` beyond its pure functions: the login, the build for `amd64`,
   the push, the operators' subscription, whose package names and channel are unverified.
@@ -150,9 +152,6 @@ router's headers, and the access sync with the repository gone. Not tested at al
   what it may do there is decided by that service.
 - The repository is fetched at every pod start. A mirror inside the cluster would take
   that dependency away.
-- Keycloak names itself after the address it is asked on, as everywhere else in this
-  platform: a pod reaches it inside the cluster, the browser through the Route. A fixed
-  name would need every service to accept one issuer, which they do not yet.
 - The realm that is imported holds demo users with one password from `.env`, and it turns
   on brute-force protection only when it is first imported. Use an identity provider of
   the organisation for anything real.

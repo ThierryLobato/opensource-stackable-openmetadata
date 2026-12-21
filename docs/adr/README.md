@@ -23,3 +23,4 @@ which gap it leaves. A record is never rewritten once accepted; a later record s
 | [0016](0016-the-engine-tree-on-measured-facts.md) | The engine tree on measured facts | Accepted |
 | [0017](0017-openshift-as-an-overlay.md) | OpenShift as an overlay | Accepted, supplemented by 0018 |
 | [0018](0018-openshift-after-review.md) | OpenShift after review | Accepted |
+| [0019](0019-one-name-for-the-identity-provider.md) | One name for the identity provider | Accepted |

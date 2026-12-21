@@ -44,6 +44,8 @@ patches:
   - path: patches/job-postgres-init.yaml
   - path: patches/job-s3-init.yaml
   - path: patches/deployment-keycloak.yaml
+  - path: patches/deployment-openfga.yaml
+  - path: patches/deployment-lakekeeper.yaml
   - path: patches/deployment-elasticsearch.yaml
   - path: patches/deployment-openmetadata.yaml
   - path: patches/deployment-dashboard.yaml

@@ -52,6 +52,11 @@ and recreate the cluster; both throw the data away.
 
 ### Changed
 
+- The identity provider has one name in every token, the one the browser uses, whatever
+  address a request comes in on (ADR 0019). Before, a `Host` header decided it. Services
+  still fetch tokens and keys inside the network; Lakekeeper and OpenFGA accept the name
+  beside it. Superset and the app no longer set a `Host` header. Sessions and tokens from
+  before are refused once: log in again.
 - The redirect addresses in the realm come from the environment, with localhost as
   default, so a cluster can give its own.
 - The engine tree rests on what was measured (ADR 0016). Its limits read as a matrix of

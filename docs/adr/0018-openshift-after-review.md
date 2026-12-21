@@ -1,6 +1,7 @@
 # 0018 OpenShift after review
 
-Status: Accepted (2026-12-19)
+Status: Accepted (2026-12-19). The name Keycloak goes by, left open here, is settled in
+[0019](0019-one-name-for-the-identity-provider.md).
 
 Supplements [0017](0017-openshift-as-an-overlay.md), which stays as it is apart from the
 points named here.

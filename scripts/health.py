@@ -65,6 +65,25 @@ def http_ok(url: str) -> bool:
         return False
 
 
+def one_issuer(env: dict[str, str]) -> bool:
+    """The identity provider names itself the same whatever name a request comes in under."""
+    realm = f"http://localhost:{env.get('KEYCLOAK_PORT', '8082')}/realms/platform"
+    names = []
+    for host in (None, "keycloak:8080", "another.example"):
+        request = urllib.request.Request(f"{realm}/.well-known/openid-configuration")
+        if host:
+            request.add_header("Host", host)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                names.append(json.load(response)["issuer"])
+        except (urllib.error.URLError, OSError) as error:
+            print(f"{realm} as {host}: {error}")
+            return False
+    if set(names) != {realm}:
+        print(f"issuers {sorted(set(names))}, expected only {realm}")
+    return set(names) == {realm}
+
+
 def airflow_healthy() -> bool:
     """Airflow answers 200 even when a part of it is down; the answer names each part."""
     url = "http://localhost:8080/api/v2/monitor/health"
@@ -263,12 +282,13 @@ def airflow_follows_domains(env: dict[str, str]) -> bool:
         return False
     seen = {line["user"]: line["dags"] for line in map(json.loads, result.stdout.splitlines())}
     sales = [dag for dag in seen["dave"] if dag.startswith("sales__")]
+    finance = [dag for dag in seen["dave"] if dag.startswith("finance__")]
     return (
         bool(sales)
         and seen["anna"] == sales
         and seen["erin"] == sales
-        and seen["carol"] == []
-        and len(seen["dave"]) >= len(sales)
+        and seen["carol"] == finance
+        and len(seen["dave"]) >= len(sales) + len(finance)
     )
 
 
@@ -326,6 +346,7 @@ def main() -> int:
             lambda: http_ok("http://localhost:8501/_stcore/health"),
         ),
         ("trino", lambda: compose_ok("trino", "curl", "-sf", "http://localhost:8080/v1/info")),
+        ("identity provider: one issuer under every name", lambda: one_issuer(env)),
         ("lakekeeper", lambda: http_ok(f"http://localhost:{env['LAKEKEEPER_PORT']}/health")),
         ("object storage", lambda: compose_ok("s3", "mc", "ready", "local")),
         *((f"dbt target {target}", dbt_check(target)) for target in DBT_TARGETS),

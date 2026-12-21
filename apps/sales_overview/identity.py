@@ -52,14 +52,6 @@ def _tokens(**form: str) -> dict:
     response = requests.post(
         TOKEN_ENDPOINT,
         data={"client_id": CLIENT, "client_secret": SECRET, **form},
-        # The identity provider names itself in a token after the address the browser
-        # used, and refreshes a token only for a request under that same name.
-        # Behind a router that ends TLS it learns the scheme from the second header, and
-        # ignores it elsewhere.
-        headers={
-            "Host": urllib.parse.urlsplit(BROWSER_REALM).netloc,
-            "X-Forwarded-Proto": urllib.parse.urlsplit(BROWSER_REALM).scheme,
-        },
         timeout=30,
     )
     response.raise_for_status()

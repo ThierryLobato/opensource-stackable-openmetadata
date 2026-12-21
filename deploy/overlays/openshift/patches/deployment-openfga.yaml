@@ -1,0 +1,11 @@
+# The name a token carries is that of Keycloak's Route.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: openfga, namespace: platform}
+spec:
+  template:
+    spec:
+      containers:
+        - name: openfga
+          env:
+            - {name: OPENFGA_AUTHN_OIDC_ISSUER_ALIASES, value: "https://keycloak-platform.apps.cluster.invalid/realms/platform"}

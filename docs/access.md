@@ -48,6 +48,9 @@ Least privilege is a requirement of this project. What holds today, and is check
   - Gap: a domain with a right to part of a table reads none of it directly. Only a
     product on Trino reads it, masked and filtered.
 
+- The identity provider names itself the same in every token, after the address the
+  browser uses, whatever name a request comes in under. `poe health` asks it under three
+  names and expects one issuer.
 - Trino accepts queries only over TLS with a token from the identity provider. A policy
   engine (OPA) decides per user: owners work in their own domain, consumers read its gold
   schema, and nobody else gets in. The catalog sync has a read-only identity of its own.

@@ -6,7 +6,7 @@ column masks. What Superset decides is only which datasets a person gets to see.
 """
 
 import os
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import requests
 from flask import Flask
@@ -91,9 +91,8 @@ DB_CONNECTION_MUTATOR = verify_trino
 def refresh_as_the_browser(cls: type, config: dict, refresh_token: str) -> dict:
     """Trade a person's refresh token for a new access token.
 
-    The identity provider names itself in a token after the address the browser used,
-    and only refreshes a token for a request that uses that same name. Superset's own
-    refresh asks under the address inside the network and is refused.
+    Asked inside the network, and a refused refresh is told to Superset in the one way
+    that makes it ask the person to authorize again.
     """
     response = requests.post(
         config["token_request_uri"],
@@ -102,12 +101,6 @@ def refresh_as_the_browser(cls: type, config: dict, refresh_token: str) -> dict:
             "client_secret": config["secret"],
             "refresh_token": refresh_token,
             "grant_type": "refresh_token",
-        },
-        # Under the name and scheme the browser used: behind a router that ends TLS the
-        # identity provider learns the scheme from this header, and ignores it elsewhere.
-        headers={
-            "Host": urlsplit(BROWSER_REALM).netloc,
-            "X-Forwarded-Proto": urlsplit(BROWSER_REALM).scheme,
         },
         timeout=30,
     )

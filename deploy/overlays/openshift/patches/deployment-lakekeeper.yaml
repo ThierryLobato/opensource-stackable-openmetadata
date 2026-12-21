@@ -1,0 +1,11 @@
+# The name a token carries is that of Keycloak's Route.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: lakekeeper, namespace: platform}
+spec:
+  template:
+    spec:
+      containers:
+        - name: lakekeeper
+          env:
+            - {name: LAKEKEEPER__OPENID_ADDITIONAL_ISSUERS, value: "https://keycloak-platform.apps.cluster.invalid/realms/platform"}

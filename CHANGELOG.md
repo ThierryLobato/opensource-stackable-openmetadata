@@ -70,6 +70,8 @@ and recreate the cluster; both throw the data away.
 
 ### Changed
 
+- The access sync has unit tests: what it gives a domain, what it takes away, and that a
+  round in which a domain fails or most domains vanish withdraws nothing it should keep.
 - `vend validate` refuses a `ref()` it cannot follow: two arguments, a variable or a
   version. A ref in a comment no longer counts as a read of another product.
 - On kind and k3d a second run restarts what runs an image that was built anew, and

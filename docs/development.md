@@ -9,7 +9,7 @@ versions taken from `uv.lock`, and they look for a password, key or token in the
 every file. What that scan may pass is listed in `.secrets.baseline`: names of Secrets
 and the passwords of the spike. A real finding is taken out of the change; only a false
 one is added to the list, with `uv run detect-secrets scan --baseline .secrets.baseline`. SQL uses uppercase keywords and lowercase identifiers.
-`uv run poe test` runs the unit tests of the CLI, `uv run poe test-policy` those of the
+`uv run poe test` runs the unit tests of the CLI, the deployment scripts and the access sync, `uv run poe test-policy` those of the
 Trino access rules, and `uv run poe lint` runs every hook. [CONTRIBUTING.md](../CONTRIBUTING.md) has the rest.
 
 ## What CI covers
@@ -42,8 +42,9 @@ Not covered, so checked by hand before a change that touches it:
 - Kubernetes. The manifests are rendered and tested as text; nothing is applied to a
   cluster, with or without the Stackable operators, and neither OpenShift, a Haven
   cluster nor Argo CD is touched.
-- The code under `platform/` has no unit tests of its own; it is exercised only by the
-  health check.
+- Of the code under `platform/` only the access sync has unit tests, in `platform/tests`:
+  what it gives and takes away, against a catalog that exists only in the test. The
+  catalog sync, the DAG factory and the app are exercised only by the health check.
 - Windows runs lint and unit tests only.
 
 There are three lockfiles: `uv.lock` for the tooling in this repository and

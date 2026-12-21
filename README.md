@@ -130,6 +130,9 @@ How the data moves, the same for every product:
 - Gold is replaced before the contract test runs, so for the length of that task consumers
   can read a table that then fails its contract. What the contract calls required or unique
   already fails the build one step earlier.
+- A build that fails leaves the table as it was, on every engine. DuckDB builds the new
+  table aside under `<table>__dbt_tmp` and swaps it in when that has worked; nothing lists
+  or shares a table of that name.
 - A product reads another product only through a table of that product's contract. That
   holds across domains too, on every engine; see
   [what an engine reads of another domain](#which-engine).
@@ -223,7 +226,7 @@ Then the strengths: of the engines left, the one with the most that hold is the 
 
 For every product on it:
 
-- **DuckDB**: Runs inside the Airflow task, within the memory that task has. Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino.
+- **DuckDB**: Runs inside the Airflow task, within the memory that task has. Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino. Cannot replace a lake table in one step: it builds the new one aside and swaps it in, and for the moment of the swap the table is not there.
 - **Trino**: Shares the one Trino node with the contract tests and with the people who query.
 - **Spark**: Runs as a local session inside the Airflow worker: slow to start and no cluster behind it. Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino.
 - **Postgres**: People read it through Trino; a product on a lake engine does not read it. Shares a server with the platform's own databases here.

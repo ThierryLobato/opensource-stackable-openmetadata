@@ -115,6 +115,11 @@ def _model_issues(product: Product, dbt_dir: Path) -> list[str]:
         for layer in naming.LAYERS
         if not (models / layer).is_dir()
     ]
+    issues += [
+        f"model {file.name} ends in '{naming.BUILDING}', the name a table has while it is built"
+        for file in sorted(models.rglob("*"))
+        if file.is_file() and naming.is_being_built(file.stem)
+    ]
     prefix = naming.model_name(product.name, "")
     tested = _column_tests(models / "schema.yml")
     for obj in product.contract.objects:

@@ -131,7 +131,10 @@ def ingest_tables() -> None:
                     "config": {
                         "type": "DatabaseMetadata",
                         **schemas,
-                        "tableFilterPattern": {"includes": tables},
+                        "tableFilterPattern": {
+                            "includes": tables,
+                            "excludes": [f".*{naming.BUILDING}$"],
+                        },
                     }
                 },
             }

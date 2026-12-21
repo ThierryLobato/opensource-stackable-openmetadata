@@ -140,6 +140,21 @@ Share = tuple[str, str, str, str]
 # A right as where it lives sees it, such as schema, table and who holds it.
 Right = tuple[str, ...]
 
+# How a grant to everyone is named where rights are read; no role can carry this name.
+EVERYONE = "public"
+# The platform's own readers of gold in the warehouse: people through Trino, and the catalog.
+WAREHOUSE_READERS = frozenset({"trino_reader", "catalog_reader"})
+
+
+def outsider(schema: str, role: str) -> bool:
+    """Whether a right in a gold schema of the warehouse is one the access sync decides on.
+
+    Everyone but the domain that owns the schema and the platform's readers: another
+    domain's role, a role nobody knows, and everyone at once.
+    """
+    owner = f"domain_{schema.removesuffix(naming.SEPARATOR + 'gold')}"
+    return role != owner and role not in WAREHOUSE_READERS
+
 
 def shares(tables: list[GoldTable], groups_of: dict[str, set[str]]) -> set[Share]:
     """Store, schema, table and reading domain of every direct read that may exist."""

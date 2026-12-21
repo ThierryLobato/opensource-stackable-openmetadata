@@ -1,6 +1,8 @@
-# Who may reach a pod. Nothing from outside the namespace, except the router to the six
-# services that have a Route. Inside the namespace every pod reaches every other, and what
-# a pod may reach outside is not limited: both are named in docs/openshift.md.
+# Who may reach a pod, and what a pod may reach. Nothing comes in from outside the
+# namespace, except the router to the services that have a Route or an Ingress. Nothing
+# goes out of it, except to the cluster's name service, and for the pods named at the end
+# of this file to the internet or to the Kubernetes API. Inside the namespace every pod
+# reaches every other: that is named in docs/openshift.md.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: default-deny-ingress, namespace: platform}
@@ -48,3 +50,77 @@ spec:
             matchLabels: {policy-group.network.openshift.io/ingress: ""}
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-egress, namespace: platform}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {}}]
+    # The name service, wherever the cluster keeps it.
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+        - {protocol: UDP, port: 5353}
+        - {protocol: TCP, port: 5353}
+---
+# The internet over HTTPS, and no private address: not another namespace, not a node, not
+# the cloud's metadata service. For the pods that fetch the repository, labelled so in
+# patches/. A repository or a source on a private address needs a policy of the cluster's own.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-egress-internet, namespace: platform}
+spec:
+  podSelector:
+    matchLabels: {egress.platform/internet: "true"}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+      ports: [{protocol: TCP, port: 443}]
+---
+# The same for what an operator runs, which carries the operator's labels: Airflow, whose
+# tasks fetch a product's source and whose pods fetch the repository, and Superset.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-egress-internet-operated, namespace: platform}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [airflow, superset]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+      ports: [{protocol: TCP, port: 443}]
+---
+# The Kubernetes API. Its address differs per cluster, so this names its ports and not
+# where: these pods reach port 443 and 6443 anywhere, which docs/openshift.md names.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-egress-api, namespace: platform}
+spec:
+  podSelector:
+    matchLabels: {egress.platform/api: "true"}
+  policyTypes: [Egress]
+  egress:
+    - ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 6443}]
+---
+# Airflow starts a pod per task and reads its log.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-egress-api-operated, namespace: platform}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [airflow]}
+      - {key: app.kubernetes.io/component, operator: In, values: [scheduler, webserver]}
+  policyTypes: [Egress]
+  egress:
+    - ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 6443}]

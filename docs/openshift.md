@@ -159,9 +159,18 @@ router's headers, the one issuer in a token fetched inside the cluster, and the 
 
 - TLS ends at the router: between the router and a pod the traffic is plain, inside the
   cluster's network. Trino is the exception.
-- Inside the namespace every pod reaches every other, and what a pod may reach outside is
-  not limited. A task pod runs a domain's code, so it can reach every service's port;
-  what it may do there is decided by that service.
+- Inside the namespace every pod reaches every other. A task pod runs a domain's code, so
+  it can reach every service's port; what it may do there is decided by that service.
+- Out of the namespace a pod reaches the name service and nothing else. Two kinds of pods
+  reach more. Those that fetch the repository or a product's source, which are Airflow,
+  Superset, the app, the access sync and the two jobs that run the repository's code,
+  reach the internet on port 443 and no private address: no other namespace, no node,
+  no metadata service of a cloud. A repository or a source on a private address, or a
+  source over plain HTTP, needs a policy of the cluster's own. Airflow's scheduler and
+  webserver and the access sync reach the Kubernetes API; its address differs per
+  cluster, so they reach port 443 and 6443 anywhere, private addresses included.
+  Narrowing that to the API's address is the cluster's to do.
+- The local clusters, kind and k3d, carry no network policy at all.
 - The repository is fetched at every pod start. A mirror inside the cluster would take
   that dependency away.
 - The realm that is imported holds demo users with one password from `.env`, and it turns

@@ -40,6 +40,8 @@ help first.
 
 ## Changing the platform
 
+- Every change reaches `main` through a pull request, the maintainer's own included. It
+  merges when the check `CI passed` is green, which stands for every job of CI.
 - Keep a change small and say in the pull request what it is for.
 - Before you push: `uv run poe lint`, `uv run poe test`, and `uv run poe test-policy` if you
   touched the access rules; it needs Docker but not a running stack. For a product, also

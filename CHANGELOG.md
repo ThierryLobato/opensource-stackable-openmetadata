@@ -65,6 +65,8 @@ and recreate the cluster; both throw the data away.
 
 ### Changed
 
+- Every change reaches `main` through a pull request. CI ends in one check, `CI passed`,
+  that stands for all its jobs and is the one a merge waits for.
 - Every pod of the platform runs as a user that is not root, with the default seccomp
   profile, no way to gain privileges and no capabilities, on every cluster. Postgres and
   object storage ran as root. On a cluster made before this, once:

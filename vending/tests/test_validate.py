@@ -245,3 +245,20 @@ def test_yaml_alias_in_contract_reported(repo: Path, product_dir: Path) -> None:
 
     edit_yaml(product_dir / "contract.odcs.yaml", repeat_a_column)
     assert any("anchor or alias" in issue for issue in issues(repo, product_dir))
+
+
+def test_a_model_named_as_a_table_being_built_is_refused(repo: Path, product_dir: Path) -> None:
+    gold = repo / "dbt" / "models" / "sales" / "orders" / "gold"
+    (gold / "orders__fct_orders__dbt_tmp.sql").write_text("SELECT 1 AS one\n")
+    assert any("while it is built" in issue for issue in issues(repo, product_dir))
+
+
+def test_the_macro_and_the_syncs_agree_on_the_name_of_a_table_being_built() -> None:
+    root = Path(__file__).resolve().parents[2]
+    from vend import naming
+
+    assert naming.is_being_built("orders__fct_orders" + naming.BUILDING)
+    assert not naming.is_being_built("orders__fct_orders")
+    assert f"~ '{naming.BUILDING}'" in (root / "dbt" / "macros" / "iceberg_table.sql").read_text()
+    assert "naming.is_being_built" in (root / "platform" / "access" / "sync.py").read_text()
+    assert "naming.BUILDING" in (root / "platform" / "catalog" / "sync.py").read_text()

@@ -71,6 +71,8 @@ and recreate the cluster; both throw the data away.
   the health check against it. It also runs shellcheck on the init scripts, actionlint
   on the workflows and a strict check of the access rules.
   [What CI covers](docs/development.md#what-ci-covers) lists what it still leaves out.
+- The image builds try a download again when the server it comes from refuses for a
+  moment; one such refusal by Maven Central failed a build.
 - A pull request runs only the jobs of CI that its paths call for; `scripts/ci_areas.py`
   holds the mapping.
 - Every pod of the platform runs as a user that is not root, with the default seccomp

@@ -28,18 +28,18 @@ RUN UV_PROJECT_ENVIRONMENT="$PLATFORM_VENV" "$UV" sync --frozen --no-cache \
         --project /opt/platform-runtime --python 3.13.18 \
     && jars="$("$PLATFORM_VENV/bin/python" -c 'import pyspark, pathlib; print(pathlib.Path(pyspark.__file__).parent / "jars")')" \
     && base=https://repo1.maven.org/maven2/org/apache/iceberg \
-    && curl -fsSL -o "$jars/iceberg-spark-runtime-${SPARK_SCALA}-${ICEBERG_VERSION}.jar" \
+    && curl -fsSL --retry 5 --retry-delay 15 -o "$jars/iceberg-spark-runtime-${SPARK_SCALA}-${ICEBERG_VERSION}.jar" \
         "$base/iceberg-spark-runtime-${SPARK_SCALA}/${ICEBERG_VERSION}/iceberg-spark-runtime-${SPARK_SCALA}-${ICEBERG_VERSION}.jar" \
-    && curl -fsSL -o "$jars/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" \
+    && curl -fsSL --retry 5 --retry-delay 15 -o "$jars/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" \
         "$base/iceberg-aws-bundle/${ICEBERG_VERSION}/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" \
     && echo "${ICEBERG_SPARK_SHA256}  $jars/iceberg-spark-runtime-${SPARK_SCALA}-${ICEBERG_VERSION}.jar" | sha256sum -c - \
     && echo "${ICEBERG_AWS_SHA256}  $jars/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" | sha256sum -c - \
     && maven=https://repo1.maven.org/maven2 \
-    && curl -fsSL -o "$jars/hadoop-aws-${HADOOP_AWS_VERSION}.jar" \
+    && curl -fsSL --retry 5 --retry-delay 15 -o "$jars/hadoop-aws-${HADOOP_AWS_VERSION}.jar" \
         "$maven/org/apache/hadoop/hadoop-aws/${HADOOP_AWS_VERSION}/hadoop-aws-${HADOOP_AWS_VERSION}.jar" \
-    && curl -fsSL -o "$jars/s3-transfer-manager-${AWS_SDK_VERSION}.jar" \
+    && curl -fsSL --retry 5 --retry-delay 15 -o "$jars/s3-transfer-manager-${AWS_SDK_VERSION}.jar" \
         "$maven/software/amazon/awssdk/s3-transfer-manager/${AWS_SDK_VERSION}/s3-transfer-manager-${AWS_SDK_VERSION}.jar" \
-    && curl -fsSL -o "$jars/apache-client-${AWS_SDK_VERSION}.jar" \
+    && curl -fsSL --retry 5 --retry-delay 15 -o "$jars/apache-client-${AWS_SDK_VERSION}.jar" \
         "$maven/software/amazon/awssdk/apache-client/${AWS_SDK_VERSION}/apache-client-${AWS_SDK_VERSION}.jar" \
     && echo "${HADOOP_AWS_SHA256}  $jars/hadoop-aws-${HADOOP_AWS_VERSION}.jar" | sha256sum -c - \
     && echo "${AWS_TRANSFER_SHA256}  $jars/s3-transfer-manager-${AWS_SDK_VERSION}.jar" | sha256sum -c - \

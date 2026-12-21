@@ -18,6 +18,30 @@ from vend.product import load_valid_products
 
 PLATFORM = Path(os.environ.get("PLATFORM_DIR", "/opt/platform"))
 ENABLED = "catalog" in os.environ.get("COMPOSE_PROFILES", "").split(",")
+# What the sync takes from where it runs, by name: the task gets these and what is listed
+# with it below, and nothing else the worker holds.
+INHERITED = (
+    "PATH",
+    "HOME",
+    "LANG",
+    "TZ",
+    "PYTHONPATH",
+    "PLATFORM_DIR",
+    "DBT_TARGET_DIR",
+    "OPENMETADATA_URL",
+    "KEYCLOAK_URL",
+    "KEYCLOAK_REALM",
+    "LAKE_TOKEN_URI",
+    "TRINO_HOST",
+    "TRINO_PORT",
+    "TRINO_CA",
+    "S3_ENDPOINT",
+    "S3_REGION",
+    "LANDING_BUCKET",
+    "AIRFLOW_BROWSER_URL",
+    "DASHBOARD_BROWSER_URL",
+    "SUPERSET_BROWSER_URL",
+)
 
 if ENABLED:
     assets = [
@@ -35,7 +59,8 @@ if ENABLED:
         BashOperator(
             task_id="sync_openmetadata",
             bash_command="/opt/catalog-venv/bin/python /opt/platform/catalog/sync.py",
-            env={
+            env={name: os.environ[name] for name in INHERITED if name in os.environ}
+            | {
                 "OPENMETADATA_TOKEN": "{{ conn.openmetadata.password }}",
                 "LAKE_CLIENT_ID": "{{ conn.trino_openmetadata.login }}",
                 "LAKE_CLIENT_SECRET": "{{ conn.trino_openmetadata.password }}",
@@ -48,5 +73,5 @@ if ENABLED:
                 "ARTIFACTS_SECRET": "{{ conn.artifacts_reader.password }}",
                 "ARTIFACTS_TOKEN": "{{ conn.artifacts_reader.extra_dejson.session_token }}",
             },
-            append_env=True,
+            append_env=False,
         )

@@ -45,6 +45,38 @@ def test_own_refs_are_not_upstream(two_products: Path) -> None:
     )
 
 
+def test_a_ref_in_a_comment_is_no_read(two_products: Path) -> None:
+    gold = two_products / "dbt" / "models" / "sales" / "menu" / "gold"
+    (gold / "menu__extra.sql").write_text(
+        "-- was: {{ ref('orders__orders') }}\n"
+        "/* and {{ ref('orders__orders') }} */\n"
+        "{# and {{ ref('orders__orders') }} #}\n"
+        "SELECT 1 AS one\n"
+    )
+    (gold / "menu__more.py").write_text(
+        'def model(dbt, session):\n    # dbt.ref("orders__orders")\n    return None\n'
+    )
+    loaded = products(two_products)
+    assert dependencies.foreign_refs(loaded["menu"], two_products / "dbt") == {}
+    assert issues(two_products, "menu") == []
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "{{ ref('sales', 'orders__orders') }}",
+        "{{ ref(model_name) }}",
+        "{{ ref('orders__orders', version=2) }}",
+        "{{ ref ('orders__orders', v=1) }}",
+    ],
+)
+def test_a_ref_that_cannot_be_followed_is_refused(two_products: Path, written: str) -> None:
+    gold = two_products / "dbt" / "models" / "sales" / "menu" / "gold"
+    (gold / "menu__extra.sql").write_text(f"SELECT * FROM {written}\n")
+    found = issues(two_products, "menu")
+    assert any("menu__extra.sql has a ref()" in issue for issue in found), found
+
+
 def test_python_model_refs_count(two_products: Path) -> None:
     gold = two_products / "dbt" / "models" / "sales" / "menu" / "gold"
     (gold / "menu__extra.py").write_text(

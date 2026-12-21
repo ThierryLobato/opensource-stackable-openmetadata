@@ -9,7 +9,7 @@ import yaml
 from pydantic import ValidationError
 
 from vend import dependencies, engine_tree, naming, semantic
-from vend.contract import CLASSIFICATIONS, SUPPORTED_API_VERSION
+from vend.contract import CLASSIFICATIONS, OBJECT_PROPERTIES, SUPPORTED_API_VERSION
 from vend.product import Product, load_product, load_valid_products
 
 CONTRACT_SERVER = "trino"
@@ -49,6 +49,12 @@ def _contract_issues(product: Product) -> list[str]:
     if not contract.is_draft and contract.missing_for_consumers:
         issues.append(f"a contract past draft needs {', '.join(contract.missing_for_consumers)}")
     for obj in contract.objects:
+        for custom in obj.custom_properties:
+            if custom.property not in OBJECT_PROPERTIES:
+                issues.append(
+                    f"{obj.table} has the custom property '{custom.property}', which the "
+                    f"platform does not read; known: {', '.join(sorted(OBJECT_PROPERTIES))}"
+                )
         if obj.row_filter and obj.row_filter not in {column.name for column in obj.properties}:
             issues.append(
                 f"{obj.table} filters rows on '{obj.row_filter}', which is not one of its columns"
@@ -179,6 +185,11 @@ def _dependency_issues(product: Product, dbt_dir: Path) -> list[str]:
             "names must be unique because dbt model names are"
         )
     known = {p.name: p for p in products}
+    for model in dependencies.unread_refs(product, dbt_dir):
+        issues.append(
+            f"{model} has a ref() the platform cannot follow; write ref('<model>') with "
+            "one name between quotes"
+        )
     foreign = dependencies.foreign_refs(product, dbt_dir)
     for model, owner in sorted(foreign.items()):
         if owner not in known:

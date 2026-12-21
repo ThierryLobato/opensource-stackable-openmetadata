@@ -251,6 +251,10 @@ group `domain-sales-store_id-all` gives every row; without any such group there 
 rows. Owners and the contract test see everything. The filter holds for that table only:
 a product built from it does not inherit it and needs a filter of its own.
 
+`rowFilter` is the only custom property a table may carry. `vend validate` refuses any
+other name there, so a misspelt `rowfilter` stops the product and does not leave the
+table without its filter.
+
 ## Querying as a person
 
 The example realm has six people: `anna` (consumer of sales, orders of the Philadelphia

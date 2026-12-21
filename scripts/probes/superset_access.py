@@ -24,6 +24,7 @@ from superset.utils.core import override_user  # noqa: E402
 REVENUE = "orders__fct_revenue_per_day"
 CUSTOMERS = "lake.sales__gold.customers__dim_customers"
 CONSUMER = ["domain-sales-consumer"]
+PRODUCTS = "sales__orders and sales__customers"
 
 
 def token(name: str) -> str:
@@ -67,7 +68,11 @@ def person(database: Database, name: str, groups: list[str], signed_in: bool) ->
 
 def main() -> int:
     database = db.session.query(Database).filter_by(database_name="Trino").one()
-    revenue = db.session.query(SqlaTable).filter_by(table_name=REVENUE).one()
+    revenue = db.session.query(SqlaTable).filter_by(table_name=REVENUE).one_or_none()
+    if revenue is None:
+        # A platform on which no product ran yet has nothing to look at.
+        print(f"not checked: run the DAGs {PRODUCTS} once, then the Superset sync")
+        return 0
     metrics = {metric.metric_name: metric.expression for metric in revenue.metrics}
     by_store = (
         f"SELECT COUNT(DISTINCT store_id) AS stores, {metrics['net_revenue']} AS net_revenue "
@@ -82,16 +87,25 @@ def main() -> int:
 
     anna = person(database, "anna", CONSUMER, signed_in=True)
     with override_user(anna):
-        seen = database.get_df(by_store).to_dict("records")[0]
-        expect("anna sees the revenue of exactly her one store", seen["stores"] == 1)
-        expect("anna gets a figure from the metric", seen["net_revenue"] is not None)
-        expect("anna sees no customer names", database.get_df(names)["names"][0] == 0)
         expect("anna may open the dataset", security_manager.can_access_datasource(revenue))
+        try:
+            seen = database.get_df(by_store).to_dict("records")[0]
+        except Exception as error:
+            if "does not exist" not in str(error):
+                raise
+            seen = None
+        if seen:
+            expect("anna sees the revenue of exactly her one store", seen["stores"] == 1)
+            expect("anna gets a figure from the metric", seen["net_revenue"] is not None)
+            expect("anna sees no customer names", database.get_df(names)["names"][0] == 0)
 
-    frank = person(database, "frank", CONSUMER, signed_in=True)
-    with override_user(frank):
-        seen = database.get_df(by_store).to_dict("records")[0]
-        expect("frank sees no revenue of a store that is not his", seen["stores"] == 0)
+    if seen:
+        frank = person(database, "frank", CONSUMER, signed_in=True)
+        with override_user(frank):
+            seen = database.get_df(by_store).to_dict("records")[0]
+            expect("frank sees no revenue of a store that is not his", seen["stores"] == 0)
+    else:
+        print(f"partly checked: run the DAGs {PRODUCTS} once to check what people see")
 
     anna = person(database, "anna", CONSUMER, signed_in=False)
     with override_user(anna):

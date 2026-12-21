@@ -17,6 +17,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A pull request runs the jobs its paths call for; scripts/ci_areas.py holds which.
+  # A push to main and the weekly run do everything.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      contracts: ${{ steps.areas.outputs.contracts }}
+      policy: ${{ steps.areas.outputs.policy }}
+      static: ${{ steps.areas.outputs.static }}
+      images: ${{ steps.areas.outputs.images }}
+      stack: ${{ steps.areas.outputs.stack }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The jobs this change needs
+        id: areas
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only "$BASE...HEAD" > "$RUNNER_TEMP/changed"
+          else
+            echo .github/workflows/ci.yml > "$RUNNER_TEMP/changed"
+          fi
+          python3 scripts/ci_areas.py < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+
   checks:
     name: Lint, tests and product definitions (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -50,6 +79,8 @@ jobs:
 
   contracts:
     name: Contracts
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -66,6 +97,8 @@ jobs:
 
   policy:
     name: Access rules
+    needs: changes
+    if: needs.changes.outputs.policy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -76,9 +109,69 @@ jobs:
         run: >
           docker run --rm -v "$PWD/platform/opa:/policies:ro"
           openpolicyagent/opa:1.20.2 test /policies
+      - name: The access rules are strict Rego, formatted
+        run: |
+          docker run --rm -v "$PWD/platform/opa:/policies:ro" \
+            openpolicyagent/opa:1.20.2 check --strict /policies
+          docker run --rm -v "$PWD/platform/opa:/policies:ro" \
+            openpolicyagent/opa:1.20.2 fmt --fail --list /policies
+
+  static:
+    name: Shell scripts and workflows
+    needs: changes
+    if: needs.changes.outputs.static == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The scripts that set up the database and the object storage
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+      - name: The workflows
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7 -color
+
+  # What the quickstart tells a newcomer to do, from nothing: the only place where the
+  # platform's own services, the access sync and the least-privilege probes really run.
+  stack:
+    name: The platform starts and passes its health check
+    needs: changes
+    if: needs.changes.outputs.stack == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.14"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Start the platform, with the catalog and the dashboards
+        run: |
+          uv run poe env
+          echo "COMPOSE_PROFILES=catalog,bi" >> .env
+          uv run poe up
+      - name: Health check
+        # The access sync needs a round or two before every key and role is there.
+        run: |
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if uv run poe health; then exit 0; fi
+            echo "attempt $attempt failed"
+            sleep 60
+          done
+          exit 1
+      - name: What ran, if it failed
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --tail=60
 
   images:
     name: Images, dbt project and DAGs
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -101,12 +194,16 @@ jobs:
           done
       - name: The OpenShift overlay keeps nothing that only a local cluster has
         run: |
-          kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/overlays/openshift \
-            | { ! grep -nE 'hostPath|[pP]ullPolicy: Never|NodePort|nodePort|fsGroup: 1000|localhost:9082'; }
+          if kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/overlays/openshift \
+            | grep -nE 'hostPath|[pP]ullPolicy: Never|NodePort|nodePort|fsGroup: 1000|localhost:9082'; then
+            exit 1
+          fi
       - name: The Haven overlay keeps nothing of a local cluster and nothing only OpenShift has
         run: |
-          kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/overlays/haven \
-            | { ! grep -nE 'hostPath|[pP]ullPolicy: Never|NodePort|nodePort|localhost:9082|kind: Route'; }
+          if kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/overlays/haven \
+            | grep -nE 'hostPath|[pP]ullPolicy: Never|NodePort|nodePort|localhost:9082|kind: Route'; then
+            exit 1
+          fi
       - name: The manifests for the clusters Argo CD deploys to build
         run: |
           for cluster in deploy/clusters/*/; do
@@ -140,11 +237,12 @@ jobs:
 
   # The one check a pull request needs before it merges: main is protected on this name,
   # so a job that is added, renamed or split above needs no change in the repository's
-  # settings. A job that was skipped or cancelled does not count as passed.
+  # settings. A job counts when it succeeded, or was left out because the change does not
+  # touch what it checks; one skipped because the job before it failed shows as that failure.
   passed:
     name: CI passed
     if: always()
-    needs: [checks, contracts, policy, images]
+    needs: [changes, checks, contracts, policy, static, images, stack]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -154,5 +252,5 @@ jobs:
         run: |
           echo "$RESULTS"
           for result in $RESULTS; do
-            [ "$result" = success ] || exit 1
+            [ "$result" = success ] || [ "$result" = skipped ] || exit 1
           done

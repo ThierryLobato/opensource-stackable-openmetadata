@@ -286,7 +286,9 @@ def probe(
     """Run a script from scripts/probes inside a service and show what it reports."""
     script = (ROOT / "scripts" / "probes" / name).read_text()
     result = compose(service, python, "-", stdin=script, env=env)
-    report = result.stdout.strip() or (result.stderr.strip()[-500:] if result.returncode else "")
+    # A probe that broke off says why on the other channel, whatever it printed before.
+    why = result.stderr.strip()[-800:] if result.returncode else ""
+    report = "\n".join(filter(None, [result.stdout.strip(), why]))
     if report:
         print(report)
     return result.returncode == 0

@@ -88,7 +88,7 @@ kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs 
 | OpenMetadata, Elasticsearch | `deploy/stackable/openmetadata.yaml` | plain manifests, same login as compose |
 | Streamlit app | `deploy/stackable/dashboard.yaml` | plain manifest; queries Trino as the person logged in |
 | Superset 6.1, as on compose | `deploy/stackable/superset.yaml` | Stackable operator with its own image; the configuration of compose is appended to the operator's, so login, roles and queries as the person are the same. A Job loads the datasets and dashboards. The operator requires a local administrator; its password is made anew on every run and kept nowhere, there is no form to log in with it, and the Job switches the account off |
-| Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data to a ConfigMap, the service identities and landing zone keys to Secrets and Airflow connections, and the domain roles to Airflow |
+| Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data and how its last round ended to ConfigMaps, the service identities and landing zone keys to Secrets and Airflow connections, and the domain roles to Airflow |
 
 The manifests are a Kustomize base in `deploy/stackable`, the same for every cluster; what
 differs per cluster is an overlay under `deploy/overlays`: `kind` and `k3d` are the local ones.

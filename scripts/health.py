@@ -5,10 +5,13 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+
+from vend import sync_status
 
 ROOT = Path(__file__).resolve().parent.parent
 DBT_TARGETS = ("duckdb", "trino", "spark", "postgres")
@@ -121,6 +124,31 @@ def policy_data_is_fresh() -> bool:
     if result.returncode != 0:
         print((result.stdout.strip() or result.stderr.strip())[-300:])
     return result.returncode == 0
+
+
+SYNC_RECORDS = """
+import json, os, requests
+headers = {"Authorization": f"Bearer {os.environ['OPA_ADMIN_TOKEN']}"}
+url = f"{os.environ['OPA_URL']}/v1/data/access_sync"
+print(json.dumps(requests.get(url, headers=headers, timeout=10).json().get("result", {})))
+"""
+
+
+def last_sync_round_succeeded() -> bool:
+    """The policy data is written first in a round, so its age hides a round that failed."""
+    result = compose("access-watch", "python", "-c", SYNC_RECORDS)
+    if result.returncode != 0:
+        print(result.stderr.strip()[-300:])
+        return False
+    kept = json.loads(result.stdout.strip().splitlines()[-1])
+    wrong = sync_status.verdict(kept.get(sync_status.LAST_ROUND.replace("-", "_")), time.time_ns())
+    if wrong:
+        good = kept.get(sync_status.LAST_SUCCESS.replace("-", "_"))
+        since = (
+            f"{(time.time_ns() - good['finished_ns']) / 1e9:.0f}s ago" if good else "not recorded"
+        )
+        print(f"{wrong}; the last round without failures: {since}")
+    return not wrong
 
 
 def compose(
@@ -367,6 +395,7 @@ def main() -> int:
             ),
         ),
         ("access sync: the policy engine's data is recent", policy_data_is_fresh),
+        ("access sync: the last round finished without failures", last_sync_round_succeeded),
         (
             "least privilege: a domain's landing zone keys stop at that domain",
             lambda: probe("landing_access.py"),

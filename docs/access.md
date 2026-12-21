@@ -83,6 +83,12 @@ Least privilege is a requirement of this project. What holds today, and is check
   only the identity provider. The policy engine refuses everything once that data is five
   rounds old, so a sync that has stopped does not leave yesterday's rights standing;
   `uv run poe health` reports the age.
+- Every round leaves a record of how it ended: when it started and finished and, if it
+  failed, why. That data's age cannot tell, as it is written first. `uv run poe health`
+  fails on a last round that failed and on one that did not come, and names the last
+  round without failures. The records live beside the policy data: in the policy engine
+  on compose, on Kubernetes in the ConfigMaps `access-sync-last-round` and
+  `access-sync-last-success`. A reason is kept as the log has it, without command lines.
 - A domain that fails in a round does not stop the others. Nothing is withdrawn in a round
   in which most domain groups seem to have gone at once; in a round in which a domain
   failed only the direct reads of another domain's tables are.
@@ -118,8 +124,8 @@ What does not hold yet, and why this stack is for local development only:
   next round; others are not.
 - A source address is judged once, by name: a source that redirects, or whose next page
   points elsewhere, is followed.
-- `uv run poe health` reports the age of the policy data, not whether the last round of
-  the sync failed; that shows in the sync's own log and, on Kubernetes, as a failed Job.
+- A failed round is reported, not acted on: nobody is told unless someone runs
+  `uv run poe health`, and on Kubernetes unless someone reads the ConfigMap or the Jobs.
 - Product names are unique across domains, because dbt model names are.
 - Keycloak runs in development mode over plain HTTP. All published ports listen on this
   machine only.

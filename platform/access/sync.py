@@ -47,6 +47,7 @@ import re
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -57,7 +58,7 @@ import requests
 from botocore.exceptions import BotoCoreError, ClientError
 from psycopg import sql
 
-from vend import naming, policy
+from vend import naming, policy, sync_status
 
 KEYCLOAK = os.environ.get("KEYCLOAK_URL", "http://keycloak:8080")
 REALM = os.environ.get("KEYCLOAK_REALM", "platform")
@@ -970,11 +971,48 @@ def main() -> None:
         raise RuntimeError(f"failed this round: {', '.join(failed)}")
 
 
+def keep(name: str, document: dict[str, Any]) -> None:
+    """Leave a record where the policy data lives, with the rights this script has."""
+    if NAMESPACE:
+        kube_apply(
+            "configmaps",
+            {"metadata": {"name": name}, "data": {"record.json": json.dumps(document)}},
+        )
+        return
+    response = requests.put(
+        f"{OPA}/v1/data/access_sync/{name.replace('-', '_')}",
+        json=document,
+        headers={"Authorization": f"Bearer {os.environ['OPA_ADMIN_TOKEN']}"},
+        timeout=30,
+    )
+    response.raise_for_status()
+
+
+def recorded(a_round: Callable[[], None]) -> None:
+    """Run a round and leave behind how it ended, so a failed one does not pass unseen."""
+    started = time.time_ns()
+    error: BaseException | None = None
+    try:
+        a_round()
+    except Exception as caught:
+        error = caught
+        raise
+    finally:
+        last = sync_status.record(started, time.time_ns(), ROUND_SECONDS, error)
+        try:
+            keep(sync_status.LAST_ROUND, last)
+            if not error:
+                keep(sync_status.LAST_SUCCESS, {"finished_ns": last["finished_ns"]})
+        except SYNC_ERRORS as unkept:
+            # The round stands as it ended; a record that is missing shows as a late round.
+            print(f"the record of this round was not kept: {unkept}")
+
+
 def repeat(seconds: int) -> None:
     while True:
         time.sleep(seconds)
         try:
-            main()
+            recorded(main)
         except SYNC_ERRORS as error:
             # Keep going: the next round may find the service back.
             print(f"sync failed, retrying in {seconds}s: {error}")
@@ -987,4 +1025,4 @@ if __name__ == "__main__":
     if every:
         repeat(every)
     else:
-        main()
+        recorded(main)

@@ -22,6 +22,9 @@ and recreate the cluster; both throw the data away.
   enters the namespace but the router; Keycloak runs in production mode with only the
   platform's realm on its Route; the access sync keeps running when the repository does
   not answer.
+- The access sync records how every round ended, and `poe health` fails on a last round
+  that failed or did not come. Before, a round that failed after writing the policy data
+  looked healthy. On Kubernetes the record is in the ConfigMap `access-sync-last-round`.
 - `poe openshift --cluster <name>` writes the manifests of `deploy/clusters/<name>`,
   filled in for the cluster, into the repository for Argo CD to deploy, in place of
   applying them; `deploy/clusters/crc` is for OpenShift Local. The script builds for the

@@ -38,7 +38,7 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
   git-sync, the browser comes in through Routes, images come from the cluster's registry,
   and every pod takes the user OpenShift gives it. Tested on k3d and under an arbitrary
   user; not yet on OpenShift. See `docs/openshift.md` and ADR 0017.
-  After a team review (ADR 0018): the platform's own code is held at the deployed commit
+  After a team review: the platform's own code is held at the deployed commit
   while products follow the branch; `--admin` does the cluster administrator's part and
   the rest runs as a project administrator; logging in works behind the router; nothing
   enters the namespace but the router; Keycloak runs in production mode with only the
@@ -128,7 +128,7 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
   before are refused once: log in again.
 - The redirect addresses in the realm come from the environment, with localhost as
   default, so a cluster can give its own.
-- The engine tree rests on what was measured (ADR 0016). Its limits read as a matrix of
+- The engine tree rests on what was measured (ADR 0012). Its limits read as a matrix of
   engines; each engine has two strengths that do not overlap, written as statements; what
   holds on every engine is said once. The question about size is gone, and growing by
   adding machines is a strength of Trino. Readers miss a table built anew in full on DuckDB

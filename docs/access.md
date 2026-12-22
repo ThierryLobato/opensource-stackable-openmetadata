@@ -100,15 +100,14 @@ Least privilege is a requirement of this project. What holds today, and is check
 
 What does not hold yet, and why this stack is for local development only:
 
-- **Airflow is one zone of trust.** The tasks of every domain run as the same user next to
-  Airflow's own secrets. On compose that is the scheduler's container, with the database
-  address and the key the connections are encrypted with. On Kubernetes every task has a
-  pod of its own, but all of one kind: the operator gives each the database address and
-  the secret that signs Airflow's API tokens. The code of a
-  product, a dbt Python model for one, is code the platform runs. Handing a task only its
-  own keys keeps honest products apart; it does not stop a product that goes looking for
-  the keys of another domain. Reviewing what a product's pull request runs is the control
-  until tasks of a domain run under an identity of their own.
+- **On compose Airflow is one zone of trust.** The tasks of every domain run as the same
+  user in the scheduler's container, with the database address and the key the connections
+  are encrypted with. The code of a product, a dbt Python model for one, is code the
+  platform runs. Handing a task only its own keys keeps honest products apart; it does not
+  stop a product that goes looking for the keys of another domain. Reviewing what a
+  product's pull request runs is the control there. On Kubernetes that code runs in a pod
+  that has nothing of Airflow and only the keys its task needs
+  ([ADR 0022](adr/0022-product-code-runs-in-a-pod-without-airflow.md)).
 - Trino reaches the catalog as one identity with rights on the whole warehouse, so the
   policy engine is the only thing between a Trino user and every table.
 - The access sync can read the secret of every client in the realm, is the catalog's
@@ -141,7 +140,7 @@ example realm that has the domains `sales` and `finance`.
 |---|---|
 | group `domain-<domain>-owner` | schemas `<domain>__bronze`, `__silver`, `__gold`; a catalog role that may read and write them |
 | group `domain-<domain>-consumer` | reading `<domain>__gold` through Trino; nothing in the catalog |
-| client `svc-<domain>` | the identity the domain's DAGs run as, stored as an Airflow connection |
+| client `svc-<domain>` | the identity the domain's DAGs run as, stored as an Airflow connection on compose and as a Secret on Kubernetes |
 | group `domain-<domain>-tester` and client `svc-<domain>-test` | the identity the domain's contract tests run as |
 
 | group `domain-<domain>-<classification>` | consumers in it see the columns of that classification unmasked |

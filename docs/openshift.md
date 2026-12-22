@@ -159,18 +159,20 @@ router's headers, the one issuer in a token fetched inside the cluster, and the 
 
 - TLS ends at the router: between the router and a pod the traffic is plain, inside the
   cluster's network. Trino is the exception.
-- Inside the namespace every pod reaches every other. A task pod runs a domain's code, so
-  it can reach every service's port; what it may do there is decided by that service.
+- Inside the namespace every pod reaches every other, but for the pod that runs a product's
+  code: that one reaches Keycloak, the catalog, object storage and Trino, and Postgres when
+  the product builds there. Because it fetches the repository it also reaches the internet
+  on port 443, in every task and not in the ingest alone.
 - Out of the namespace a pod reaches the name service and nothing else. Two kinds of pods
   reach more. Those that fetch the repository or a product's source, which are Airflow,
-  Superset, the app, the access sync and the two jobs that run the repository's code,
+  the tasks of products, Superset, the app, the access sync and the two jobs that run the repository's code,
   reach the internet on port 443 and no private address: no other namespace, no node,
   no metadata service of a cloud. A repository or a source on a private address, or a
-  source over plain HTTP, needs a policy of the cluster's own. Airflow's scheduler and
-  webserver and the access sync reach the Kubernetes API; its address differs per
+  source over plain HTTP, needs a policy of the cluster's own. Airflow's scheduler,
+  webserver and own task pods and the access sync reach the Kubernetes API; its address differs per
   cluster, so they reach port 443 and 6443 anywhere, private addresses included.
   Narrowing that to the API's address is the cluster's to do.
-- The local clusters, kind and k3d, carry no network policy at all.
+- On the local clusters, kind and k3d, only the pods of product tasks have a network policy.
 - The repository is fetched at every pod start. A mirror inside the cluster would take
   that dependency away.
 - The realm that is imported holds demo users with one password from `.env`, and it turns
@@ -185,10 +187,11 @@ router's headers, the one issuer in a token fetched inside the cluster, and the 
   Foundation) has not been measured: the landing zone needs temporary keys per domain.
 - Every part has a Secret of its own with only the settings it reads. No identity is
   granted reading Secrets, but who may create a pod in the namespace can still mount any
-  of them: Airflow's scheduler may, to start task pods, and so may the access sync, which
+  of them: Airflow may, to start task pods, and so may the access sync, which
   may also write any ConfigMap and Secret. The split limits what one Secret gives away,
   not who can reach them all.
-- DuckDB loads its extensions from the home of user 1000. A task pod runs as that user
-  under Stackable's SCC; under any other user it cannot load them.
+- DuckDB loads its extensions from `/stackable` in the image. The pod of a product's task
+  gets a user from OpenShift, which may read there because its group is 0; tried on k3d
+  with such a user, not on OpenShift.
 - High availability, backups, a second environment, a namespace per domain and an
   identity provider of the organisation.

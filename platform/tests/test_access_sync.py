@@ -198,7 +198,6 @@ def test_a_domain_is_a_group_named_as_one(access_sync: ModuleType) -> None:
 
 
 def test_small_names(access_sync: ModuleType) -> None:
-    assert access_sync.secret_name("landing_sales_writer") == "identity-landing-sales-writer"
     sql = access_sync.sql
     assert access_sync.grantee("public") == sql.SQL("PUBLIC")
     assert access_sync.grantee("domain_sales") == sql.Identifier("domain_sales")
@@ -384,3 +383,56 @@ def test_the_policy_engine_is_told_who_is_in_which_group_and_for_how_long(
     assert '"anna": [\n  "domain-sales-owner",\n  "domain-sales-consumer"\n ]' in document
     assert f"valid_ns := {5 * 120 * 1_000_000_000}" in document
     assert 'landing_bucket := "landing"' in document
+
+
+@pytest.fixture
+def on_kubernetes(
+    access_sync: ModuleType, a_round: Round, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, set[str]]:
+    """The Secrets a round stores and removes on a cluster."""
+    secrets: dict[str, set[str]] = {"stored": set(), "removed": set()}
+    monkeypatch.setattr(access_sync, "NAMESPACE", "platform")
+    monkeypatch.setattr(access_sync, "store_secrets", secrets["stored"].update)
+    monkeypatch.setattr(access_sync, "remove_secret", secrets["removed"].add)
+    return secrets
+
+
+def test_on_kubernetes_airflow_holds_no_key_of_a_domain(
+    access_sync: ModuleType, a_round: Round, on_kubernetes: dict[str, set[str]]
+) -> None:
+    a_round.kept_connections = {"landing_sales_writer", "domain_sales", "artifacts_reader"}
+    access_sync.main()
+    assert set(a_round.stored) == {"artifacts_reader", "catalog_warehouse"}
+    assert sorted(a_round.deleted) == ["domain_sales", "landing_sales_writer"]
+    assert {"landing_sales_writer", "landing_finance_writer", "artifacts_reader"} <= (
+        on_kubernetes["stored"]
+    )
+    assert not on_kubernetes["removed"] & on_kubernetes["stored"]
+
+
+def test_on_kubernetes_the_secrets_of_a_domain_go_with_it(
+    access_sync: ModuleType,
+    a_round: Round,
+    catalog: FakeCatalog,
+    on_kubernetes: dict[str, set[str]],
+) -> None:
+    catalog.roles = {"domain-gone-owner": "r-gone", "domain-sales-owner": "r-sales"}
+    access_sync.main()
+    assert access_sync.domain_connections("gone") <= on_kubernetes["removed"]
+    # What a domain that is still there no longer has goes as well.
+    assert "warehouse_sales" in on_kubernetes["removed"]
+    assert "domain-gone-owner" not in catalog.roles
+
+
+def test_on_kubernetes_a_round_that_does_not_withdraw_removes_no_secret(
+    access_sync: ModuleType,
+    a_round: Round,
+    catalog: FakeCatalog,
+    on_kubernetes: dict[str, set[str]],
+) -> None:
+    catalog.roles = {"domain-gone-owner": "r-gone"}
+    a_round.failing = {"finance"}
+    with pytest.raises(RuntimeError):
+        access_sync.main()
+    assert on_kubernetes["removed"] == set()
+    assert "domain-gone-owner" in catalog.roles

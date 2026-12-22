@@ -16,8 +16,9 @@ spec:
     volumes:
       - {name: git, emptyDir: {sizeLimit: 1Gi}}
       - {name: links, emptyDir: {sizeLimit: 16Mi}}
-      # What dbt and the contract test write in a task, until it leaves them in the bucket.
+      # Where the catalog sync puts the artifacts it takes from the bucket.
       - {name: work, emptyDir: {sizeLimit: 1Gi}}
+      - {name: product-task, configMap: {name: product-task}}
       - name: tls
         ephemeral:
           volumeClaimTemplate:
@@ -34,6 +35,7 @@ spec:
       - {name: links, mountPath: /opt/platform, readOnly: true}
       - {name: work, mountPath: /opt/platform/work}
       - {name: tls, mountPath: /opt/platform/tls, readOnly: true}
+      - {name: product-task, mountPath: /opt/product-task, readOnly: true}
   webservers:
     envOverrides: &env
       AIRFLOW__CORE__DAGS_FOLDER: /opt/platform/dags

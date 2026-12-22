@@ -419,13 +419,22 @@ def kube_apply(kind: str, body: dict[str, Any]) -> None:
     response.raise_for_status()
 
 
-def secret_name(connection: str) -> str:
-    return f"identity-{connection.replace('_', '-')}"
+def domain_connections(domain: str) -> set[str]:
+    """Every name a domain's identities and keys can go by, whether it has them or not."""
+    return {
+        f"domain_{domain}",
+        f"test_{domain}",
+        f"warehouse_{domain}",
+        f"artifacts_{domain}",
+        *(f"landing_{domain}_{kind}" for kind in LANDING_KEYS),
+    }
 
 
 def remove_secret(connection: str) -> None:
     session, namespace = kube()
-    response = session.delete(f"{namespace}/secrets/{secret_name(connection)}", timeout=30)
+    response = session.delete(
+        f"{namespace}/secrets/{naming.identity_secret(connection)}", timeout=30
+    )
     if response.status_code != 404:
         response.raise_for_status()
 
@@ -435,7 +444,7 @@ def store_secrets(connections: dict[str, dict[str, str]]) -> None:
         kube_apply(
             "secrets",
             {
-                "metadata": {"name": secret_name(name)},
+                "metadata": {"name": naming.identity_secret(name)},
                 "stringData": {
                     "clientId": connection["login"],
                     "clientSecret": connection["password"],
@@ -932,10 +941,6 @@ def main() -> None:
             identities[connection] = reader
     if withdraw:
         retire_warehouse_roles(set(domains(groups)))
-    for name, role_id in roles_before.items():
-        if withdraw and GROUP.match(name) and name not in groups:
-            catalog.call("DELETE", f"/management/v1/role/{role_id}")
-            print(f"catalog: removed role {name}, its group is gone")
     # The catalog lists what the warehouse holds, as a role that can read no table.
     catalog_reader = {
         "catalog_warehouse": {
@@ -953,20 +958,34 @@ def main() -> None:
             for name, who in identities.items()
         }
     )
+    current = set(domains(groups))
+    in_airflow = connections
     if NAMESPACE:
         store_secrets(connections)
         print(f"kubernetes: stored identities {', '.join(sorted(connections)) or '(none)'}")
-    ensure_airflow_roles(sorted(domains(groups)))
-    store_connections(connections)
-    for name in stored_connections() - set(connections):
+        # The sync may not list Secrets. The catalog still has a role for a domain that is
+        # gone, which is why its Secrets go before that role does.
+        known = current | set(domains(dict.fromkeys(roles_before, [])))
+        of_domains = set().union(*map(domain_connections, known))
+        if withdraw:
+            for name in sorted(of_domains - set(connections)):
+                remove_secret(name)
+        # Airflow gives any task any connection, so there it holds none of a domain: the
+        # pod of a product's task takes them from the Secrets.
+        in_airflow = {name: held for name, held in connections.items() if name not in of_domains}
+    for name, role_id in roles_before.items():
+        if withdraw and GROUP.match(name) and name not in groups:
+            catalog.call("DELETE", f"/management/v1/role/{role_id}")
+            print(f"catalog: removed role {name}, its group is gone")
+    ensure_airflow_roles(sorted(current))
+    store_connections(in_airflow)
+    for name in stored_connections() - set(in_airflow):
         if withdraw and name.startswith(OWNED_CONNECTIONS):
             subprocess.run(
                 ["airflow", "connections", "delete", name], check=True, capture_output=True
             )
-            if NAMESPACE:
-                remove_secret(name)
-            print(f"airflow: removed connection {name}, its domain is gone")
-    print(f"airflow: stored connections {', '.join(sorted(connections)) or '(none)'}")
+            print(f"airflow: removed connection {name}")
+    print(f"airflow: stored connections {', '.join(sorted(in_airflow)) or '(none)'}")
     if failed:
         raise RuntimeError(f"failed this round: {', '.join(failed)}")
 

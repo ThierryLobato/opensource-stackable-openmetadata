@@ -56,4 +56,5 @@ RUN UV_PROJECT_ENVIRONMENT="$CATALOG_VENV" uv sync --frozen --no-cache \
 RUN install -d -o airflow -g 0 /opt/platform/work
 
 USER airflow
-RUN "$PLATFORM_VENV/bin/python" -c "import duckdb; duckdb.sql('INSTALL httpfs; INSTALL iceberg')"
+# iceberg loads avro, and fetches it from the internet in every task when it is not here.
+RUN "$PLATFORM_VENV/bin/python" -c "import duckdb; duckdb.sql('INSTALL httpfs; INSTALL avro; INSTALL iceberg')"

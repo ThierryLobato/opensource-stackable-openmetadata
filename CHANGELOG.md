@@ -186,6 +186,14 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
 
 ### Security
 
+- On Kubernetes the code of a product runs in a pod that has nothing of Airflow: no token,
+  no setting, no way to Airflow, to the Kubernetes API or, unless it builds there, to
+  Postgres. It gets the keys its task needs from Secrets; Airflow no longer holds the keys
+  of a domain, and the access sync removes the ones it has. Before, a task could ask
+  Airflow for the identity of any domain. Compose is unchanged. See ADR 0022. The volume
+  `airflow-work` is no longer used; on a cluster that is upgraded, remove its claim by hand.
+  Build the images anew first: DuckDB's extension `avro` is now in them, where every DuckDB
+  task fetched it from the internet before.
 - `vend validate` refuses a custom property on a table that the platform does not read.
   A misspelt `rowFilter` passed before, and the table was then shown without its filter.
 - The task that keeps OpenMetadata in step gets the settings it names and no longer the

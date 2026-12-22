@@ -15,3 +15,9 @@ patches:
       kind: Job
       metadata: {name: all}
       spec: {template: {spec: {securityContext: {runAsUser: null, fsGroup: null}}}}
+  # The same for the pods of product tasks, whose group the DAG factory sets from this.
+  - target: {kind: AirflowCluster}
+    patch: |-
+      - {op: remove, path: /spec/webservers/envOverrides/PRODUCT_TASK_FS_GROUP}
+      - {op: remove, path: /spec/schedulers/envOverrides/PRODUCT_TASK_FS_GROUP}
+      - {op: remove, path: /spec/kubernetesExecutors/envOverrides/PRODUCT_TASK_FS_GROUP}

@@ -18,6 +18,11 @@ configMapGenerator:
       - products-ref=main
       - platform-ref=0000000000000000000000000000000000000000
     options: {disableNameSuffixHash: true}
+  - name: product-task
+    namespace: platform
+    behavior: replace
+    files: [product-task/pod.yaml]
+    options: {disableNameSuffixHash: true}
   # Files a pod needs at start that are no part of a product: as ConfigMaps, so the pod
   # runs without the repository.
   - name: postgres-files
@@ -54,7 +59,6 @@ patches:
   - path: patches/service-keycloak.yaml
   - path: patches/service-trino-host.yaml
   - path: patches/trino.yaml
-  - path: patches/pvc-airflow-work.yaml
   - path: patches/pvc-postgres-data.yaml
   - path: patches/pvc-s3-data.yaml
   - path: patches/pvc-elasticsearch-data.yaml

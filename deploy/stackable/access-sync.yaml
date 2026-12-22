@@ -1,7 +1,8 @@
 # The access sync, every two minutes: namespaces, roles and grants in the catalog, the
 # policy engine's data as a ConfigMap, the service identities and each domain's temporary
-# landing zone keys as Secrets and as Airflow connections, and one Airflow role per domain
-# group. The only holder of the two landing zone identities those keys are derived from.
+# landing zone keys as Secrets, those of the platform's own tasks as Airflow connections,
+# and one Airflow role per domain group. The only holder of the two landing zone identities
+# those keys are derived from.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: access-sync, namespace: platform}

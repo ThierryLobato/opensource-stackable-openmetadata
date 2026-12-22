@@ -60,6 +60,11 @@ def artifacts_path(domain: str, product: str) -> str:
     return f"{domain}/{product}"
 
 
+def identity_secret(connection: str) -> str:
+    """The Kubernetes Secret that holds what an Airflow connection of this name would."""
+    return f"identity-{connection.replace('_', '-')}"
+
+
 def asset_name(domain: str, product: str) -> str:
     """The Airflow asset a product updates when a run passed its contract test."""
     return f"product/{domain}/{product}"

@@ -32,3 +32,4 @@ number is never used again, so a missing one is a record that went.
 | [0019](0019-one-name-for-the-identity-provider.md) | One name for the identity provider | Accepted |
 | [0020](0020-haven-as-the-measure.md) | Haven as the measure, Haven+ through Argo CD | Accepted |
 | [0021](0021-one-overlay-for-haven-and-openshift.md) | One overlay for Haven and OpenShift | Accepted |
+| [0022](0022-product-code-runs-in-a-pod-without-airflow.md) | Product code runs in a pod without Airflow | Accepted |

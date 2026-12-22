@@ -179,7 +179,7 @@ class DAG:
 
     def __init__(self, **made_with: object) -> None:
         self.made_with = made_with
-        self.tasks: dict[str, BashOperator] = {}
+        self.tasks: dict[str, Operator] = {}
 
     def __enter__(self) -> "DAG":
         DAG.current = self
@@ -189,15 +189,31 @@ class DAG:
         DAG.current = None
 
 
-class BashOperator:
+class Operator:
     def __init__(self, **made_with: object) -> None:
         self.made_with = made_with
         self.then: list[str] = []
         DAG.current.tasks[made_with["task_id"]] = self
 
-    def __rshift__(self, other: "BashOperator") -> "BashOperator":
+    def __rshift__(self, other: "Operator") -> "Operator":
         self.then.append(other.made_with["task_id"])
         return other
+
+
+class BashOperator(Operator):
+    """Runs next to Airflow."""
+
+
+class KubernetesPodOperator(Operator):
+    """Runs in a pod of its own."""
+
+
+@dataclass(frozen=True)
+class Secret:
+    deploy_type: str
+    deploy_target: str
+    secret: str
+    key: str
 
 
 class Stopped(Exception):

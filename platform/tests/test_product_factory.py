@@ -8,11 +8,11 @@ from types import ModuleType
 
 import pytest
 from conftest import a_product
-from platform_doubles import DAG, Asset
+from platform_doubles import DAG, Asset, BashOperator, KubernetesPodOperator
 
 from vend.product import Engine
 
-Factory = Callable[[], ModuleType]
+Factory = Callable[..., ModuleType]
 TASKS = ("ingest", "dbt_bronze", "dbt_build", "contract_test")
 
 
@@ -216,3 +216,97 @@ def test_a_product_that_does_not_load_takes_no_other_dag_down_but_that_of_its_re
     assert isinstance(factory.sales__menu, DAG)
     assert not hasattr(factory, "sales__orders")
     assert not hasattr(factory, "finance__prices")
+
+
+ON_KUBERNETES = {"PRODUCT_TASK_TEMPLATE": "/opt/product-task/pod.yaml"}
+
+
+def secrets(dag: DAG, task: str) -> dict[str, tuple[str, str]]:
+    """Variable to the Secret and the key in it that fill it, of a task in a pod."""
+    given = dag.tasks[task].made_with["secrets"]
+    assert {one.deploy_type for one in given} == {"env"}
+    return {one.deploy_target: (one.secret, one.key) for one in given}
+
+
+@pytest.mark.parametrize("engine", list(Engine))
+def test_on_kubernetes_a_pod_gets_the_secrets_of_its_own_domain_and_no_template(
+    product_factory: Factory, tmp_path: Path, engine: Engine
+) -> None:
+    a_product(tmp_path, "sales", "orders", engine)
+    dag = product_factory(**ON_KUBERNETES).sales__orders
+    build = "warehouse" if engine is Engine.POSTGRES else "domain"
+    itself = engine in (Engine.DUCKDB, Engine.SPARK)
+    expected = {
+        "ingest": {"identity-landing-sales-writer"},
+        "dbt_bronze": {f"identity-{build}-sales"}
+        | ({"identity-landing-sales-reader"} if itself else set()),
+        "dbt_build": {f"identity-{build}-sales", "identity-artifacts-sales"},
+        "contract_test": {"identity-test-sales", "identity-artifacts-sales"},
+    }
+    for task in TASKS:
+        assert isinstance(dag.tasks[task], KubernetesPodOperator)
+        assert {secret for secret, _ in secrets(dag, task).values()} == expected[task]
+        assert "conn." not in str(dag.tasks[task].made_with)
+
+
+def test_on_kubernetes_a_pod_runs_the_command_of_compose_with_the_same_keys(
+    product_factory: Factory, tmp_path: Path
+) -> None:
+    a_product(tmp_path, "sales", "orders", Engine.POSTGRES)
+    here = product_factory().sales__orders
+    there = product_factory(**ON_KUBERNETES).sales__orders
+    for task in TASKS:
+        assert isinstance(here.tasks[task], BashOperator)
+        assert there.tasks[task].made_with["cmds"] == ["bash", "-c"]
+        assert there.tasks[task].made_with["arguments"] == [
+            here.tasks[task].made_with["bash_command"]
+        ]
+        assert there.tasks[task].then == here.tasks[task].then
+        assert there.tasks[task].made_with.get("retries") == here.tasks[task].made_with.get(
+            "retries"
+        )
+        filled = {name for name, value in env(here, task).items() if "conn." in value}
+        # Where the warehouse is, is no secret: the template of the pod says it.
+        assert set(secrets(there, task)) == filled - {"WAREHOUSE_HOST"}
+    assert secrets(there, "dbt_build")["WAREHOUSE_PASSWORD"] == (
+        "identity-warehouse-sales",
+        "clientSecret",
+    )
+    assert secrets(there, "dbt_build")["ARTIFACTS_TOKEN"][1] == "session_token"
+
+
+def test_on_kubernetes_a_pod_reaches_the_internet_and_the_warehouse_only_where_it_must(
+    product_factory: Factory, tmp_path: Path
+) -> None:
+    a_product(tmp_path, "sales", "orders", Engine.POSTGRES)
+    a_product(tmp_path, "sales", "menu", Engine.DUCKDB)
+    factory = product_factory(**ON_KUBERNETES)
+
+    def reach(dag: DAG) -> dict[str, set[str]]:
+        labels = {task: dag.tasks[task].made_with["labels"] for task in TASKS}
+        return {
+            task: {name.split("/")[1] for name in found if name.startswith("egress.platform/")}
+            for task, found in labels.items()
+        }
+
+    assert reach(factory.sales__orders) == {
+        "ingest": {"internet"},
+        "dbt_bronze": {"warehouse"},
+        "dbt_build": {"warehouse"},
+        "contract_test": set(),
+    }
+    assert reach(factory.sales__menu) == {task: set() for task in TASKS} | {"ingest": {"internet"}}
+
+
+def test_on_kubernetes_a_pod_picks_a_group_only_where_the_cluster_does_not(
+    product_factory: Factory, tmp_path: Path
+) -> None:
+    a_product(tmp_path, "sales", "orders")
+    made = product_factory(**ON_KUBERNETES).sales__orders.tasks["ingest"].made_with
+    assert made["security_context"] == {
+        "runAsNonRoot": True,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    assert made["name"] == "sales--orders-ingest"
+    grouped = product_factory(**ON_KUBERNETES, PRODUCT_TASK_FS_GROUP="1000").sales__orders
+    assert grouped.tasks["ingest"].made_with["security_context"]["fsGroup"] == 1000

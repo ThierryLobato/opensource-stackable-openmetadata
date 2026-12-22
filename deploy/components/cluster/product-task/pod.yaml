@@ -1,0 +1,101 @@
+# The pod of deploy/stackable/product-task on a cluster that is no local one: its files come
+# from the repository through git-sync, the platform's code at the commit of this
+# deployment and the products from the branch, as in patches/airflow.yaml.
+apiVersion: v1
+kind: Pod
+metadata:
+  labels: {app: product-task, egress.platform/internet: "true"}
+spec:
+  restartPolicy: Never
+  serviceAccountName: product-task
+  automountServiceAccountToken: false
+  # Without this every service in the namespace is named in the environment.
+  enableServiceLinks: false
+  volumes:
+    - {name: git, emptyDir: {sizeLimit: 1Gi}}
+    - {name: links, emptyDir: {sizeLimit: 16Mi}}
+    - {name: work, emptyDir: {sizeLimit: 1Gi}}
+    # Only the public certificate of the cluster's authority, to verify Trino.
+    - name: tls
+      ephemeral:
+        volumeClaimTemplate:
+          metadata:
+            annotations:
+              secrets.stackable.tech/class: tls
+              secrets.stackable.tech/scope: pod
+          spec:
+            storageClassName: secrets.stackable.tech
+            accessModes: [ReadWriteOnce]
+            resources: {requests: {storage: "1"}}
+  initContainers:
+    - name: platform
+      image: opensource-stackable-openmetadata/airflow-stackable:local
+      imagePullPolicy: IfNotPresent
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      command: [/stackable/git-sync, --one-time, --root=/git/platform, --link=current, --depth=1, --init-period=5s, --init-max-failures=6]
+      env:
+        - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
+        - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: platform-ref}}}
+        - {name: HOME, value: /tmp}
+      # Credentials or a proxy for the repository, where the cluster needs them.
+      envFrom: [{secretRef: {name: repo-access, optional: true}}]
+      resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
+      volumeMounts: [{name: git, mountPath: /git}]
+    - name: products
+      image: opensource-stackable-openmetadata/airflow-stackable:local
+      imagePullPolicy: IfNotPresent
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      command: [/stackable/git-sync, --one-time, --root=/git/products, --link=current, --depth=1, --init-period=5s, --init-max-failures=6]
+      env:
+        - {name: GITSYNC_REPO, valueFrom: {configMapKeyRef: {name: repo-source, key: repo}}}
+        - {name: GITSYNC_REF, valueFrom: {configMapKeyRef: {name: repo-source, key: products-ref}}}
+        - {name: HOME, value: /tmp}
+      # Credentials or a proxy for the repository, where the cluster needs them.
+      envFrom: [{secretRef: {name: repo-access, optional: true}}]
+      resources: {requests: {memory: 64Mi, cpu: 50m}, limits: {memory: 256Mi}}
+      volumeMounts: [{name: git, mountPath: /git}]
+    - name: links
+      image: opensource-stackable-openmetadata/airflow-stackable:local
+      imagePullPolicy: IfNotPresent
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      command:
+        - sh
+        - -ec
+        - |
+          cd /links
+          mkdir -p vending work tls
+          for link in access:platform/current/platform/access \
+              ingestion:platform/current/platform/ingestion \
+              vending/vend:platform/current/vending/vend \
+              dbt:products/current/dbt products:products/current/products; do
+            ln -sfn "/git/${link#*:}" "${link%%:*}"
+          done
+      resources: {requests: {memory: 32Mi, cpu: 50m}, limits: {memory: 64Mi}}
+      volumeMounts: [{name: links, mountPath: /links}]
+  containers:
+    - name: base
+      image: opensource-stackable-openmetadata/airflow-stackable:local
+      imagePullPolicy: IfNotPresent
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {requests: {cpu: 250m, memory: 1Gi}, limits: {cpu: "2", memory: 2Gi}}
+      volumeMounts:
+        - {name: git, mountPath: /git, readOnly: true}
+        - {name: links, mountPath: /opt/platform, readOnly: true}
+        - {name: work, mountPath: /opt/platform/work}
+        - {name: tls, mountPath: /opt/platform/tls, readOnly: true}
+      env:
+        - {name: PYTHONPATH, value: /opt/platform/vending}
+        - {name: PLATFORM_DIR, value: /opt/platform}
+        - {name: DBT_PROFILES_DIR, value: /opt/platform/dbt}
+        - {name: DBT_PROJECT_DIR, value: /opt/platform/dbt}
+        - {name: DBT_LOG_PATH, value: /tmp/dbt-logs}
+        - {name: LAKE_CATALOG_URI, value: "http://lakekeeper:8181/catalog"}
+        - {name: LAKE_WAREHOUSE, value: lake}
+        - {name: LAKE_TOKEN_URI, value: "http://keycloak:8080/realms/platform/protocol/openid-connect/token"}
+        - {name: S3_ENDPOINT, value: "http://s3:9000"}
+        - {name: S3_REGION, value: local-01}
+        - {name: LANDING_BUCKET, value: landing}
+        - {name: TRINO_HOST, value: trino-coordinator.platform.svc.cluster.local}
+        - {name: TRINO_PORT, value: "8443"}
+        - {name: TRINO_CA, value: /opt/platform/tls/ca.crt}
+        - {name: WAREHOUSE_HOST, value: postgres}

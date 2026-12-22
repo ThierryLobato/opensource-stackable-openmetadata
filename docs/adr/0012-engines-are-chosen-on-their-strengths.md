@@ -20,6 +20,10 @@ asks them and explains the advice; `vend new` does the same when it gets no `--e
 the tree and the table in the docs are generated from it, and a test fails when they
 differ.
 
+**The README opens with it.** An earlier drawing had fifteen questions and could not be
+followed, and the tables that replaced it did not show how a choice comes about. The tree
+now has five steps. What speaks for and against each engine is a table further down.
+
 **The advice advises, the team decides.** The answers are recorded in `product.yml` as
 `engine_choice`. `vend validate` notes it, without failing, when the engine differs from
 where the answers lead.
@@ -27,10 +31,18 @@ where the answers lead.
 **No default.** `engine` is required in `product.yml`, and `vend new` never picks one by
 itself.
 
-**The questions are the strengths.** Every engine has two, one about the work and one about
-the team or where the product is going, that do not overlap. The advice is the engine with
-the most statements that hold. On a tie, or when none holds, there is no advice and the
-team chooses from what is shown.
+**The tree ends in one engine.** It is walked from the top and the first step that holds
+names the engine. The order goes from what leaves one engine (reading part of another
+domain's table, reading the warehouse), by what a team already has (Postgres, Spark), to
+the size of the work, where Trino and DuckDB each need a reason of their own. So there is
+no engine for whoever says no to everything: then there is no advice and the team chooses.
+
+Until 2026-12-22 the advice was the engine with the most strengths that held, and a tie had
+none. That was even-handed, but it could not be drawn as a tree that ends somewhere, and a
+team that asks which engine to take was left without an answer.
+
+**The strengths** are two per engine, one about the work and one about the team or where the
+product is going, that do not overlap.
 
 **Limits rule out, and rest on what was measured** on k3d:
 
@@ -51,18 +63,17 @@ limits and that rule the same.
 
 - A table to read. It asks nothing, and nobody can tell afterwards whether it was read.
 - Letting the tree decide. The choice belongs to the team that owns the product.
-- Weights per strength. More precise on paper, but the weights would be invented; counting
-  statements that hold can be read back by anyone.
-- A fixed order with a question of its own for DuckDB. The order would still decide between
-  two engines that both fit.
+- Counting the strengths that hold, as it was. See above.
+- Weights per strength. More precise on paper, but the weights would be invented.
 
 ## Consequences
 
-- There is not always an advice. That is the price of having no default, and it is shown
-  rather than hidden.
+- The order decides where two engines fit: a product with Spark code that also runs every
+  hour is advised Spark. The explanation still shows what holds for the other engines, and
+  the team may choose one of those.
+- There is no advice where nothing holds. That is the price of having no default.
 - `vend new` without a terminal needs `--engine`, or answers that lead to one engine.
-- The statements are few and equal in weight. A team for which one matters more than two
-  others chooses against the count. They do not weigh cost or the size of a team.
+- The statements are few. They do not weigh cost or the size of a team.
 - `engine_choice` is what someone answered, not something the platform can check.
-- A product that must always be readable is advised Spark or Postgres, or loads
-  incrementally.
+- A product that must always be readable is advised Spark, or Postgres where it is for
+  Postgres, or it loads incrementally.

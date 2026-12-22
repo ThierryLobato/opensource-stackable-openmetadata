@@ -26,6 +26,8 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
 
 ### Added
 
+- The README opens with the decision tree for the engine and tells the platform from that
+  choice. What speaks for and against each engine is one table.
 - `poe update-realm` (`vend idp update`) brings a realm that already runs in line with `realm.json`, and
   `poe health` says when a realm is behind. It adds and never takes a membership away.
 - A hook that looks for a password, key or token in the text of every file, with
@@ -65,8 +67,8 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
   catalog `warehouse`, under the same policy as the lake. `sales/supplies` is the example.
 - Architecture decision records in `docs/adr`.
 - Advice on the engine, from what each engine is good at. Every engine has two strengths,
-  each a statement about the product; `vend engine` asks them and advises the engine with
-  the most that hold, showing the count for all four. `vend engine --compare` shows the
+  each a statement about the product; `vend engine` asks them, walks a tree that
+  ends in one engine and shows what holds for all four. `vend engine --compare` shows the
   four side by side. `vend new` without `--engine` asks the same and records the answers
   in `product.yml` as `engine_choice`; `vend validate` notes it when a product's engine
   differs from what its answers call for. The README's diagram and engine table are
@@ -149,7 +151,7 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
   semantic model and development each have a page under `docs/`.
 - No engine is the default. `engine` is required in `product.yml`, and `vend new` without
   `--engine` asks, or without a terminal wants `--engine` or answers that lead to one
-  engine. Where two engines fit equally there is no advice and the team chooses.
+  engine. Where nothing in the tree holds there is no advice and the team chooses.
 - Every engine builds bronze itself; it was DuckDB's work for every product. Spark reads the
   landing zone over s3a, Trino through a catalog `landing`, Postgres with pg_parquet. The
   bronze of `sales/menu` and `sales/stores` moved to their own engine.

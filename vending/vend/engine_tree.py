@@ -4,10 +4,10 @@ The one place this is written down. The command line asks these questions, `vend
 compares a product's recorded answers with its engine, the catalog shows every engine with
 the same text, and the README is generated from it.
 
-The four engines are equals: none is the fallback and none is prescribed. A limit that
-holds for a product rules an engine out; of the engines that are left, the one with the
-most strengths that hold is the advice. The tree advises; the team that owns the product
-decides.
+The four engines are equals: none is the fallback and none is prescribed. The tree is walked
+from the top and the first step that holds names the engine: first what only one engine can
+do, then what a team already has, then the size of the work. The tree advises; the team
+that owns the product decides.
 """
 
 from dataclasses import dataclass
@@ -53,10 +53,20 @@ class Profile:
 
 
 @dataclass(frozen=True)
+class Step:
+    # As the diagram shows it.
+    question: str
+    # The step holds when one of these does, and none of `unless`.
+    keys: tuple[str, ...]
+    engine: Engine
+    why: str
+    unless: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Advice:
-    # The engines left with the most strengths that hold: one, several on a tie, none when
-    # no statement holds or every engine is ruled out.
-    engines: tuple[Engine, ...]
+    # The engine the tree ends in; none when no step holds or every engine is ruled out.
+    engine: Engine | None
     # Per engine, the strengths the answers call for.
     matched: dict[Engine, tuple[Strength, ...]]
     # Per engine, the limits that rule it out.
@@ -88,10 +98,9 @@ LIMITS = (
         "readers must never miss the table while it is built anew in full",
         "Must readers never miss the table while it is built anew in full?",
         (Engine.DUCKDB, Engine.TRINO),
-        "DuckDB drops the table and then creates it, Trino builds a new one and renames it "
-        "into place: for a moment there is no table, measured at 0.2 seconds, and a DuckDB "
-        "build that fails in between leaves none. A model that loads incrementally keeps its "
-        "table on both",
+        "both build the new table aside and then put it in place of the old one: for a moment "
+        "there is no table, measured at 0.2 seconds. A model that loads incrementally keeps "
+        "its table on both",
     ),
     Limit(
         "fields_by_themselves",
@@ -154,7 +163,7 @@ PROFILES = {
         ),
         "`delete+insert` on a unique key",
         (
-            "Runs inside the Airflow task, within the memory that task has.",
+            "Runs inside the task, within the memory that task has.",
             "Not a server OpenMetadata can read: the catalog reads its tables in the lake "
             "through Trino, so its database service there carries the type Trino.",
             "Cannot replace a lake table in one step: it builds the new one aside and swaps "
@@ -204,8 +213,7 @@ PROFILES = {
         ),
         "`merge` on a unique key",
         (
-            "Runs as a local session inside the Airflow worker: slow to start and no cluster "
-            "behind it.",
+            "Runs as a local session inside the task: slow to start and no cluster behind it.",
             "Not a server OpenMetadata can read: the catalog reads its tables in the lake "
             "through Trino, so its database service there carries the type Trino.",
         ),
@@ -240,13 +248,62 @@ STRENGTHS = tuple(strength for profile in PROFILES.values() for strength in prof
 QUESTIONS: tuple[Limit | Strength, ...] = (*LIMITS, *STRENGTHS)
 KEYS = tuple(question.key for question in QUESTIONS)
 
+# From the top: the first step that holds names the engine. The order goes from what leaves
+# one engine to what is a preference, so a step never names an engine a limit rules out.
+TREE = (
+    Step(
+        "Does it read another domain's table without the right to all of it?",
+        ("other_domain_partly",),
+        Engine.TRINO,
+        "the only one that masks columns<br/>and filters rows as it reads",
+    ),
+    Step(
+        "Does it read tables in the warehouse,<br/>or is it for Postgres and needs no lake?",
+        ("reads_warehouse", "in_postgres", "postgres_tools"),
+        Engine.POSTGRES,
+        "its tables are in Postgres itself",
+        unless=("in_the_lake", "reads_lake"),
+    ),
+    Step(
+        "Is there Spark code or a Spark cluster to come,<br/>"
+        "or must the table stay readable during a full rebuild?",
+        ("spark_code", "to_a_cluster", "always_readable"),
+        Engine.SPARK,
+        "runs Spark code as it is and<br/>replaces a table in one step",
+    ),
+    Step(
+        "Must new fields of the source arrive by themselves?",
+        ("fields_by_themselves",),
+        Engine.DUCKDB,
+        "takes a new field without a change",
+    ),
+    Step(
+        "large joins, or room to<br/>grow by adding machines",
+        ("large_joins", "scale_out"),
+        Engine.TRINO,
+        "built for large queries",
+    ),
+    Step(
+        "a quick start every hour,<br/>or a build on a laptop",
+        ("runs_often", "on_a_laptop"),
+        Engine.DUCKDB,
+        "the fastest start, one library",
+    ),
+)
+
 
 def limits_of(engine: Engine) -> tuple[Limit, ...]:
     return tuple(limit for limit in LIMITS if engine in limit.rules_out)
 
 
+def _holds(step: Step, answers: dict[str, bool]) -> bool:
+    return any(answers.get(key, False) for key in step.keys) and not any(
+        answers.get(key, False) for key in step.unless
+    )
+
+
 def advise(answers: dict[str, bool]) -> Advice:
-    """The engines no limit rules out, of which the strengths hold most. No answer is a no."""
+    """The engine the tree ends in. No answer is a no."""
     ruled_out = {
         engine: tuple(limit for limit in limits_of(engine) if answers.get(limit.key, False))
         for engine in PROFILES
@@ -257,12 +314,8 @@ def advise(answers: dict[str, bool]) -> Advice:
     }
     known = {key: answer for key, answer in answers.items() if key in KEYS}
     left = [engine for engine in PROFILES if not ruled_out[engine]]
-    most = max((len(matched[engine]) for engine in left), default=0)
-    engines = tuple(engine for engine in left if most and len(matched[engine]) == most)
-    # One engine left is an advice by itself: the limits decided.
-    if not engines and len(left) == 1 and any(ruled_out.values()):
-        engines = (left[0],)
-    return Advice(engines, matched, ruled_out, known)
+    engine = next((step.engine for step in TREE if left and _holds(step, answers)), None)
+    return Advice(engine, matched, ruled_out, known)
 
 
 def next_question(answers: dict[str, bool]) -> Limit | Strength | None:
@@ -271,10 +324,13 @@ def next_question(answers: dict[str, bool]) -> Limit | Strength | None:
         if limit.key not in answers:
             return limit
     gone = {engine for limit in LIMITS if answers[limit.key] for engine in limit.rules_out}
-    for engine, profile in PROFILES.items():
-        for strength in profile.strengths:
-            if engine not in gone and strength.key not in answers:
-                return strength
+    strengths = {strength.key: strength for strength in STRENGTHS}
+    for step in TREE:
+        if len(gone) == len(PROFILES) or _holds(step, answers):
+            return None
+        for key in step.keys:
+            if key in strengths and step.engine not in gone and key not in answers:
+                return strengths[key]
     return None
 
 
@@ -307,31 +363,28 @@ def describe(engine: Engine) -> str:
 
 def explain(advice: Advice) -> str:
     """The advice as text for the command line."""
-    titles = [PROFILES[engine].title for engine in advice.engines]
     out = [PROFILES[engine].title for engine, limits in advice.ruled_out.items() if limits]
-    if len(titles) == 1:
-        lines = [f"advice: {titles[0]}"]
-    elif titles:
-        lines = [f"no single advice: {' and '.join(titles)} fit equally; the team chooses"]
+    if advice.engine:
+        lines = [f"advice: {PROFILES[advice.engine].title}"]
     elif len(out) == len(PROFILES):
         lines = [
             "no advice: every engine is ruled out by a limit; see below what stands in the way"
         ]
     else:
-        lines = ["no advice: none of the strengths holds for this product; the team chooses"]
+        lines = ["no advice: nothing in the tree holds for this product; the team chooses"]
     lines += ["", "what the answers say, per engine:"]
     for engine, profile in PROFILES.items():
         if advice.ruled_out[engine]:
             lines.append(f"   {profile.title}: ruled out")
             lines += [f"       - {limit.when}" for limit in advice.ruled_out[engine]]
             continue
-        mark = "*" if engine in advice.engines else " "
+        mark = "*" if engine is advice.engine else " "
         count = f"{len(advice.matched[engine])} of {len(profile.strengths)}"
         lines.append(f" {mark} {profile.title}: {count} strengths")
         lines += [f"       + {strength.gain}" for strength in advice.matched[engine]]
-    for engine in advice.engines:
-        lines += ["", f"what holds for every product on {PROFILES[engine].title}:"]
-        lines += [f"  - {text}" for text in PROFILES[engine].always]
+    if advice.engine:
+        lines += ["", f"what holds for every product on {PROFILES[advice.engine].title}:"]
+        lines += [f"  - {text}" for text in PROFILES[advice.engine].always]
     lines += ["", "what holds on every engine:", *(f"  - {text}" for text in PLATFORM)]
     lines += ["", "the choice stays with the team: --engine takes any of the four"]
     return "\n".join(lines)
@@ -352,8 +405,61 @@ def compare() -> str:
     return "\n".join([*lines, NOT_OFFERED])
 
 
+# Fill, border and text of what the diagram shows, readable on a light and a dark page.
+COLOURS = {
+    "question": ("#dbeafe", "#1d4ed8", "#0b1f4d"),
+    Engine.DUCKDB.value: ("#fef08a", "#a16207", "#3b2a04"),
+    Engine.TRINO.value: ("#fbcfe8", "#be185d", "#4a0a26"),
+    Engine.SPARK.value: ("#fed7aa", "#c2410c", "#431407"),
+    Engine.POSTGRES.value: ("#bbf7d0", "#15803d", "#052e13"),
+}
+
+
+def diagram() -> str:
+    """The tree as a diagram: every step ends in an engine or goes on to the next."""
+    lines = [
+        "```mermaid",
+        "%%{init: {'flowchart': {'wrappingWidth': 420, 'nodeSpacing': 40, 'rankSpacing': 35}}}%%",
+        "flowchart TD",
+    ]
+
+    def leaf(name: str, step: Step) -> str:
+        title = PROFILES[step.engine].title
+        return f'{name}["<b>{title}</b><br/>{step.why}"]:::{step.engine.value}'
+
+    *asked, large, small = TREE
+    for number, step in enumerate(asked, 1):
+        lines += [
+            f'    step{number}{{{{"{number}. {step.question}"}}}}:::question',
+            # No first, so the tree runs to the lower left: GitHub puts buttons over the right.
+            f'    step{number} -- "no" --> step{number + 1}',
+            f'    step{number} -- "yes" --> {leaf(f"end{number}", step)}',
+        ]
+    last = len(asked) + 1
+    lines += [
+        f'    step{last}{{{{"{last}. What does the work ask for most?"}}}}:::question',
+        f'    step{last} -- "{large.question}" --> {leaf("large", large)}',
+        f'    step{last} -- "{small.question}" --> {leaf("small", small)}',
+    ]
+    for name, (fill, border, text) in COLOURS.items():
+        lines += [f"    classDef {name} fill:{fill},stroke:{border},color:{text}"]
+    return "\n".join([*lines, "```"])
+
+
+def for_and_against() -> list[str]:
+    """A table with what speaks for an engine and what speaks against it."""
+    rows = ["| Engine | For | Against |", "|---|---|---|"]
+    for engine, profile in PROFILES.items():
+        good = "<br/>".join(f"+ {_sentence(strength.gain)}" for strength in profile.strengths)
+        bad = [*profile.always, *(f"Not when {limit.when}." for limit in limits_of(engine))]
+        rows.append(
+            f"| **{profile.title}** | {good} | {'<br/>'.join(f'- {text}' for text in bad)} |"
+        )
+    return rows
+
+
 def markdown() -> str:
-    """The section of the README that is generated from this file."""
+    """The tables of the README that are generated from this file."""
     engines = list(PROFILES)
     limits = [
         "| Limit: a yes rules out | " + " | ".join(PROFILES[e].title for e in engines) + " |",
@@ -366,31 +472,28 @@ def markdown() -> str:
         ),
     ]
     rows = [
-        "| Engine | Stores as | Choose it when | Reads of another domain "
-        "| Loads incrementally with |",
-        "|---|---|---|---|---|",
+        "| Engine | Stores as | Reads of another domain | Loads incrementally with |",
+        "|---|---|---|---|",
     ]
     for engine, profile in PROFILES.items():
-        when = "<br/>".join(_sentence(strength.when) for strength in profile.strengths)
         rows.append(
-            f"| `{engine.value}` | {profile.stores} | {when} | {profile.reads_other_domain} | "
+            f"| `{engine.value}` | {profile.stores} | {profile.reads_other_domain} | "
             f"{_sentence(profile.incremental)} |"
         )
-    always = [f"- **{profile.title}**: {' '.join(profile.always)}" for profile in PROFILES.values()]
     return "\n".join(
         [
-            "First the limits: a yes rules an engine out.",
+            "**For and against.** The same for every engine, side by side.",
+            "",
+            *for_and_against(),
+            "",
+            "**The limits in one view.** A yes rules an engine out.",
             "",
             *limits,
             "",
-            "Then the strengths: of the engines left, the one with the most that hold is the "
-            "advice. A tie, or none that holds, leaves the choice to the team.",
+            "**What else differs.** Where the tables are kept, what an engine reads of another "
+            "domain and how it loads incrementally.",
             "",
             *rows,
-            "",
-            "For every product on it:",
-            "",
-            *always,
             "",
             "On every engine:",
             "",

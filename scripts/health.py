@@ -412,6 +412,10 @@ def main() -> int:
             lambda: http_ok("http://localhost:8501/_stcore/health"),
         ),
         ("trino", lambda: compose_ok("trino", "curl", "-sf", "http://localhost:8080/v1/info")),
+        (
+            "clickhouse",
+            lambda: compose_ok("clickhouse", "wget", "-qO-", "http://127.0.0.1:8123/ping"),
+        ),
         ("identity provider: one issuer under every name", lambda: one_issuer(env)),
         ("identity provider: the realm is as realm.json has it", lambda: realm_is_current(env)),
         ("lakekeeper", lambda: http_ok(f"http://localhost:{env['LAKEKEEPER_PORT']}/health")),

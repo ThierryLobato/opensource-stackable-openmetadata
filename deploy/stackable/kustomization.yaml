@@ -10,10 +10,16 @@ resources:
   - access-sync.yaml
   - trino.yaml
   - airflow.yaml
+  - product-task.yaml
   - openmetadata.yaml
   - dashboard.yaml
   - superset.yaml
 configMapGenerator:
+  # What the pod of a product's task looks like; Airflow reads it when it starts one.
+  - name: product-task
+    namespace: platform
+    files: [product-task/pod.yaml]
+    options: {disableNameSuffixHash: true}
   # The access rules; the OPA operator loads every ConfigMap with this label.
   - name: trino-policy
     namespace: platform

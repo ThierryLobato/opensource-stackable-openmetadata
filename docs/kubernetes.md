@@ -81,7 +81,9 @@ The services are on fixed addresses on the host, and log in through Keycloak:
 | Keycloak | <http://localhost:9082> |
 | Trino | `https://localhost:9443`; its certificate names the cluster address, not localhost |
 
-Start the DAGs in Airflow as usual; every task runs in its own pod. After the DAGs
+Start the DAGs in Airflow as usual. Every task runs in a pod of Airflow, and for a product
+that pod only starts and follows a second one, `<domain>--<product>-<task>-…`, in which the
+product's code runs without anything of Airflow. A pod that fails is kept, to read. After the DAGs
 `sales__customers` and `sales__orders` have run, the same access check as on compose runs
 with:
 
@@ -89,16 +91,20 @@ with:
 kubectl apply -f deploy/stackable/access-check.yaml && kubectl -n platform logs -f job/access-check
 ```
 
+The same file starts `job/product-task-check`: it stands where a product's code does and
+tries to reach Airflow, Postgres, the Kubernetes API and the rest that must be out of reach.
+
 | What | Where | How |
 |---|---|---|
 | Trino 483, where compose runs 484: the newest the operator release offers. OPA 1.20, as on compose | `deploy/stackable/trino.yaml` | Stackable operators; TLS from the secret operator, tokens from Keycloak through a config override |
+| The pod of a product's task: its account, what it may reach, its template | `deploy/stackable/product-task.yaml`, `deploy/stackable/product-task/pod.yaml` | plain manifests; the DAG factory adds the command and the Secrets per task |
 | Airflow 3.3, where compose runs 3.4: the newest the operator release offers | `deploy/stackable/airflow.yaml` | Stackable operator with the image from `platform/airflow/Dockerfile.stackable`; Kubernetes executor; the same DAG factory and login |
 | Postgres, object storage, Keycloak, OpenFGA, Lakekeeper | `deploy/stackable/platform.yaml` | plain manifests, same images and init scripts as compose. Postgres holds the warehouse too |
 | Trino catalogs `landing` and `warehouse` | `deploy/stackable/trino.yaml` | the operator's generic connector, with the settings of compose; the keys come from the Secret |
 | OpenMetadata, Elasticsearch | `deploy/stackable/openmetadata.yaml` | plain manifests, same login as compose |
 | Streamlit app | `deploy/stackable/dashboard.yaml` | plain manifest; queries Trino as the person logged in |
 | Superset 6.1, as on compose | `deploy/stackable/superset.yaml` | Stackable operator with its own image; the configuration of compose is appended to the operator's, so login, roles and queries as the person are the same. A Job loads the datasets and dashboards. The operator requires a local administrator; its password is made anew on every run and kept nowhere, there is no form to log in with it, and the Job switches the account off |
-| Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data and how its last round ended to ConfigMaps, the service identities and landing zone keys to Secrets and Airflow connections, and the domain roles to Airflow |
+| Access sync | `deploy/stackable/access-sync.yaml` | a CronJob; writes the policy data and how its last round ended to ConfigMaps, the service identities and landing zone keys to Secrets, those of the platform's own tasks to Airflow connections, and the domain roles to Airflow |
 
 The manifests are a Kustomize base in `deploy/stackable`, the same for every cluster; what
 differs per cluster is an overlay under `deploy/overlays`: `kind` and `k3d` are the local ones.

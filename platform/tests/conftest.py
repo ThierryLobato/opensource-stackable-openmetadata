@@ -40,13 +40,26 @@ def _module(name: str, **holds: object) -> ModuleType:
 def _doubles() -> dict[str, ModuleType]:
     """Packages a test reads back from: these stand in also where the real one is there."""
     bash = "airflow.providers.standard.operators.bash"
-    parents = [bash.rsplit(".", up)[0] for up in range(1, 5)]
+    kubernetes = "airflow.providers.cncf.kubernetes"
+    parents = {
+        name.rsplit(".", up)[0]
+        for name in (bash, f"{kubernetes}.operators.pod")
+        for up in range(1, 6)
+    }
     trino = _module("trino", dbapi=_module("trino.dbapi"), auth=_module("trino.auth"))
     return {
         **{name: _module(name) for name in parents},
         bash: _module(bash, BashOperator=platform_doubles.BashOperator),
+        f"{kubernetes}.operators.pod": _module(
+            f"{kubernetes}.operators.pod",
+            KubernetesPodOperator=platform_doubles.KubernetesPodOperator,
+        ),
+        f"{kubernetes}.secret": _module(f"{kubernetes}.secret", Secret=platform_doubles.Secret),
         "airflow.sdk": _module(
-            "airflow.sdk", DAG=platform_doubles.DAG, Asset=platform_doubles.Asset
+            "airflow.sdk",
+            DAG=platform_doubles.DAG,
+            Asset=platform_doubles.Asset,
+            BaseOperator=platform_doubles.Operator,
         ),
         "streamlit": platform_doubles.Page(),
         "trino": trino,
@@ -153,18 +166,19 @@ def bootstrap(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
 
 
 @pytest.fixture
-def product_factory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], ModuleType]:
+def product_factory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., ModuleType]:
     """Loads the DAG factory on the products a test has put under tmp_path by then."""
     (tmp_path / "products").mkdir()
     for name in [name for name in os.environ if name.startswith("AIRFLOW")]:
         monkeypatch.delenv(name)
 
-    def factory() -> ModuleType:
+    def factory(**settings: str) -> ModuleType:
         return load(
             "airflow/dags/product_factory.py",
             monkeypatch,
             PLATFORM_DIR=str(tmp_path),
             DBT_TARGET_DIR=str(tmp_path / "target"),
+            **settings,
         )
 
     return factory

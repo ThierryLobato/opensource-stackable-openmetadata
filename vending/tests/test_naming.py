@@ -24,3 +24,7 @@ def test_derived_names() -> None:
 
 def test_artifacts_are_kept_under_the_domain() -> None:
     assert naming.artifacts_path("sales", "orders") == "sales/orders"
+
+
+def test_a_connection_and_a_secret_of_one_identity_are_named_alike() -> None:
+    assert naming.identity_secret("landing_sales_writer") == "identity-landing-sales-writer"

@@ -53,4 +53,5 @@ RUN UV_PROJECT_ENVIRONMENT="$CATALOG_VENV" "$UV" sync --frozen --no-cache \
 
 # By number: Kubernetes cannot tell from a name that the user is not root.
 USER 1000
-RUN "$PLATFORM_VENV/bin/python" -c "import duckdb; duckdb.sql('INSTALL httpfs; INSTALL iceberg')"
+# iceberg loads avro, and fetches it from the internet in every task when it is not here.
+RUN "$PLATFORM_VENV/bin/python" -c "import duckdb; duckdb.sql('INSTALL httpfs; INSTALL avro; INSTALL iceberg')"

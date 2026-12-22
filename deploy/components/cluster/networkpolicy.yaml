@@ -2,7 +2,8 @@
 # namespace, except the router to the services that have a Route or an Ingress. Nothing
 # goes out of it, except to the cluster's name service, and for the pods named at the end
 # of this file to the internet or to the Kubernetes API. Inside the namespace every pod
-# reaches every other: that is named in docs/openshift.md.
+# reaches every other, which docs/openshift.md names, but for the task of a product: that
+# reaches what deploy/stackable/product-task.yaml names.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: default-deny-ingress, namespace: platform}
@@ -55,7 +56,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: default-deny-egress, namespace: platform}
 spec:
-  podSelector: {}
+  podSelector:
+    matchExpressions: [{key: app, operator: NotIn, values: [product-task]}]
   policyTypes: [Egress]
   egress:
     - to: [{podSelector: {}}]
@@ -66,25 +68,9 @@ spec:
         - {protocol: UDP, port: 5353}
         - {protocol: TCP, port: 5353}
 ---
-# The internet over HTTPS, and no private address: not another namespace, not a node, not
-# the cloud's metadata service. For the pods that fetch the repository, labelled so in
-# patches/. A repository or a source on a private address needs a policy of the cluster's own.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: allow-egress-internet, namespace: platform}
-spec:
-  podSelector:
-    matchLabels: {egress.platform/internet: "true"}
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
-      ports: [{protocol: TCP, port: 443}]
----
-# The same for what an operator runs, which carries the operator's labels: Airflow, whose
-# tasks fetch a product's source and whose pods fetch the repository, and Superset.
+# The internet over HTTPS, as deploy/stackable/product-task.yaml gives it to a pod that is
+# labelled for it, for what an operator runs and labels itself: Airflow and Superset,
+# whose pods fetch the repository.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: allow-egress-internet-operated, namespace: platform}
@@ -112,7 +98,7 @@ spec:
   egress:
     - ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 6443}]
 ---
-# Airflow starts a pod per task and reads its log.
+# Airflow starts a pod per task, and that one starts the pod a product's task runs in.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: allow-egress-api-operated, namespace: platform}
@@ -120,7 +106,7 @@ spec:
   podSelector:
     matchExpressions:
       - {key: app.kubernetes.io/name, operator: In, values: [airflow]}
-      - {key: app.kubernetes.io/component, operator: In, values: [scheduler, webserver]}
+      - {key: app.kubernetes.io/component, operator: In, values: [scheduler, webserver, executor]}
   policyTypes: [Egress]
   egress:
     - ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 6443}]

@@ -168,7 +168,10 @@ def test_nothing_leaves_the_namespace_but_what_a_policy_names() -> None:
             if doc and doc["kind"] == "NetworkPolicy" and "Egress" in doc["spec"]["policyTypes"]
         }
         everyone = policies["default-deny-egress"]
-        assert everyone["podSelector"] == {}
+        # The pod of a product's task has a policy of its own, and policies add up.
+        assert everyone["podSelector"] == {
+            "matchExpressions": [{"key": "app", "operator": "NotIn", "values": ["product-task"]}]
+        }
         assert everyone["egress"][0] == {"to": [{"podSelector": {}}]}
         assert {port["port"] for port in everyone["egress"][1]["ports"]} == {53, 5353}
         for name in ("allow-egress-internet", "allow-egress-internet-operated"):
@@ -182,3 +185,80 @@ def test_nothing_leaves_the_namespace_but_what_a_policy_names() -> None:
             if template.get("metadata", {}).get("labels", {}).get("egress.platform/internet"):
                 labelled.add(item["metadata"]["name"])
         assert labelled == {"access-sync", "dashboard", "catalog-init", "superset-sync"}
+
+
+def product_pod(rendered: str) -> dict:
+    """The pod a task of a product runs in, as Airflow reads it."""
+    config = next(
+        d
+        for d in yaml.safe_load_all(rendered)
+        if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "product-task"
+    )
+    return yaml.safe_load(config["data"]["pod.yaml"])
+
+
+def test_the_pod_of_a_product_has_nothing_of_airflow_or_of_the_cluster() -> None:
+    for overlay in ("k3d", "kind", "openshift", "haven"):
+        rendered = render(OVERLAYS / overlay)
+        pod = product_pod(rendered)["spec"]
+        assert pod["serviceAccountName"] == "product-task", overlay
+        assert pod["automountServiceAccountToken"] is False, overlay
+        assert "securityContext" not in pod, overlay
+        containers = pod.get("initContainers", []) + pod["containers"]
+        for container in containers:
+            own = container["securityContext"]
+            assert own == {
+                "allowPrivilegeEscalation": False,
+                "capabilities": {"drop": ["ALL"]},
+            }, (overlay, container["name"])
+        # The first container is the one the DAG factory adds the command and the keys to.
+        base = pod["containers"][0]
+        assert base["name"] == "base"
+        assert all("valueFrom" not in variable for variable in base["env"]), overlay
+        assert not [v["name"] for v in base["env"] if v["name"].startswith("AIRFLOW")], overlay
+        paths = {mount["mountPath"] for mount in base["volumeMounts"]}
+        assert not {path for path in paths if "airflow" in path or "dags" in path}, overlay
+        bound = [
+            subject
+            for item in filter(None, yaml.safe_load_all(rendered))
+            if item["kind"] == "RoleBinding"
+            for subject in item["subjects"]
+            if subject["name"] == "product-task"
+        ]
+        assert bound == [], overlay
+
+
+def test_the_pod_of_a_product_has_the_same_paths_and_settings_on_every_cluster() -> None:
+    local = product_pod(render(OVERLAYS / "k3d"))["spec"]
+    paths = {mount["mountPath"] for mount in local["containers"][0]["volumeMounts"]}
+    for overlay in ("openshift", "haven"):
+        pod = product_pod(render(OVERLAYS / overlay))["spec"]
+        assert pod["containers"][0]["env"] == local["containers"][0]["env"]
+        script = next(c for c in pod["initContainers"] if c["name"] == "links")["command"][-1]
+        links = dict(re.findall(r"([\w./]+):([\w./]+)", script))
+        assert all((ROOT / target.split("/", 2)[2]).exists() for target in links.values()), links
+        mounted = {mount["mountPath"] for mount in pod["containers"][0]["volumeMounts"]}
+        assert paths <= {PLATFORM + link for link in links} | mounted
+
+
+def test_the_pod_of_a_product_reaches_neither_airflow_nor_the_kubernetes_api() -> None:
+    for overlay in ("k3d", "openshift", "haven"):
+        policies = {
+            d["metadata"]["name"]: d["spec"]
+            for d in yaml.safe_load_all(render(OVERLAYS / overlay))
+            if d and d["kind"] == "NetworkPolicy"
+        }
+        own = policies["product-task"]
+        assert own["podSelector"] == {"matchLabels": {"app": "product-task"}}
+        assert set(own["policyTypes"]) == {"Ingress", "Egress"} and "ingress" not in own
+        reached = {
+            value
+            for rule in own["egress"]
+            for to in rule.get("to", [])
+            for value in to["podSelector"]["matchLabels"].values()
+        }
+        assert reached == {"keycloak", "lakekeeper", "s3", "trino"}
+        anywhere = [rule for rule in own["egress"] if "to" not in rule]
+        assert {port["port"] for rule in anywhere for port in rule["ports"]} == {53, 5353}
+        warehouse = policies["product-task-warehouse"]["podSelector"]["matchLabels"]
+        assert warehouse["egress.platform/warehouse"] == "true"

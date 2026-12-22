@@ -1,0 +1,62 @@
+# The pod a task of a product runs in: the image, the files and where things are. What it
+# runs and which Secrets it gets, the DAG factory adds per task; so does the pod's security
+# context, whose group differs per cluster. Nothing of Airflow belongs in here.
+apiVersion: v1
+kind: Pod
+metadata:
+  labels: {app: product-task}
+spec:
+  restartPolicy: Never
+  serviceAccountName: product-task
+  automountServiceAccountToken: false
+  # Without this every service in the namespace is named in the environment.
+  enableServiceLinks: false
+  volumes:
+    - {name: access, hostPath: {path: /repo/platform/access}}
+    - {name: dbt, hostPath: {path: /repo/dbt}}
+    - {name: ingestion, hostPath: {path: /repo/platform/ingestion}}
+    - {name: products, hostPath: {path: /repo/products}}
+    - {name: vend, hostPath: {path: /repo/vending/vend}}
+    - {name: work, emptyDir: {sizeLimit: 1Gi}}
+    # Only the public certificate of the cluster's authority, to verify Trino.
+    - name: tls
+      ephemeral:
+        volumeClaimTemplate:
+          metadata:
+            annotations:
+              secrets.stackable.tech/class: tls
+              secrets.stackable.tech/scope: pod
+          spec:
+            storageClassName: secrets.stackable.tech
+            accessModes: [ReadWriteOnce]
+            resources: {requests: {storage: "1"}}
+  containers:
+    - name: base
+      image: opensource-stackable-openmetadata/airflow-stackable:local
+      imagePullPolicy: Never
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {cpu: "2", memory: 1536Mi}}
+      volumeMounts:
+        - {name: access, mountPath: /opt/platform/access, readOnly: true}
+        - {name: dbt, mountPath: /opt/platform/dbt, readOnly: true}
+        - {name: ingestion, mountPath: /opt/platform/ingestion, readOnly: true}
+        - {name: products, mountPath: /opt/platform/products, readOnly: true}
+        - {name: vend, mountPath: /opt/platform/vending/vend, readOnly: true}
+        - {name: work, mountPath: /opt/platform/work}
+        - {name: tls, mountPath: /opt/platform/tls, readOnly: true}
+      env:
+        - {name: PYTHONPATH, value: /opt/platform/vending}
+        - {name: PLATFORM_DIR, value: /opt/platform}
+        - {name: DBT_PROFILES_DIR, value: /opt/platform/dbt}
+        - {name: DBT_PROJECT_DIR, value: /opt/platform/dbt}
+        - {name: DBT_LOG_PATH, value: /tmp/dbt-logs}
+        - {name: LAKE_CATALOG_URI, value: "http://lakekeeper:8181/catalog"}
+        - {name: LAKE_WAREHOUSE, value: lake}
+        - {name: LAKE_TOKEN_URI, value: "http://keycloak:8080/realms/platform/protocol/openid-connect/token"}
+        - {name: S3_ENDPOINT, value: "http://s3:9000"}
+        - {name: S3_REGION, value: local-01}
+        - {name: LANDING_BUCKET, value: landing}
+        - {name: TRINO_HOST, value: trino-coordinator.platform.svc.cluster.local}
+        - {name: TRINO_PORT, value: "8443"}
+        - {name: TRINO_CA, value: /opt/platform/tls/ca.crt}
+        - {name: WAREHOUSE_HOST, value: postgres}

@@ -1,6 +1,0 @@
-# A task keeps what dbt and the contract test write in its own pod: a claim that many pods
-# on several nodes write to at once would need storage that allows it.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata: {name: airflow-work, namespace: platform}
-$patch: delete

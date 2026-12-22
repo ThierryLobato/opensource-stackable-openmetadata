@@ -1,10 +1,6 @@
 # Airflow through the Stackable operator, with this platform's image, DAG factory and login.
-# Every task runs in its own pod. Files come from the repository, as in compose.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata: {name: airflow-work, namespace: platform}
-spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
----
+# Every task runs in its own pod, and what a product brings in another one that has nothing
+# of Airflow: see product-task.yaml. Files come from the repository, as in compose.
 apiVersion: airflow.stackable.tech/v1alpha2
 kind: AirflowCluster
 metadata: {name: airflow, namespace: platform}
@@ -29,8 +25,10 @@ spec:
       - {name: boards, hostPath: {path: /repo/platform/superset/dashboards}}
       - {name: access, hostPath: {path: /repo/platform/access}}
       - {name: login, hostPath: {path: /repo/platform/airflow/webserver_config.py, type: File}}
-      # What dbt and the contract test write, shared between the task pods.
-      - {name: work, persistentVolumeClaim: {claimName: airflow-work}}
+      # Where the catalog sync puts the artifacts it takes from the bucket.
+      - {name: work, emptyDir: {sizeLimit: 1Gi}}
+      # What the pod of a product's task looks like.
+      - {name: product-task, configMap: {name: product-task}}
       # Only the public certificate of the cluster's authority, to verify Trino.
       - name: tls
         ephemeral:
@@ -56,6 +54,7 @@ spec:
       - {name: access, mountPath: /opt/platform/access, readOnly: true}
       - {name: login, mountPath: /opt/platform/webserver_config.py, readOnly: true}
       - {name: tls, mountPath: /opt/platform/tls, readOnly: true}
+      - {name: product-task, mountPath: /opt/product-task, readOnly: true}
   webservers:
     envOverrides: &env
       AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
@@ -64,6 +63,11 @@ spec:
       # A task's log lives in its pod; keep the pod of a failed task so it can be read.
       AIRFLOW__KUBERNETES_EXECUTOR__DELETE_WORKER_PODS_ON_FAILURE: "False"
       PYTHONPATH: /stackable/app/log_config:/opt/platform/vending
+      # Six seconds at rest, but every task loads the DAGs and a full node passes the usual 30.
+      AIRFLOW__CORE__DAGBAG_IMPORT_TIMEOUT: "120"
+      PRODUCT_TASK_TEMPLATE: /opt/product-task/pod.yaml
+      # Who may read the certificate in that pod; OpenShift picks the group itself.
+      PRODUCT_TASK_FS_GROUP: "1000"
       DBT_PROFILES_DIR: /opt/platform/dbt
       DBT_PROJECT_DIR: /opt/platform/dbt
       DBT_TARGET_DIR: /opt/platform/work/target

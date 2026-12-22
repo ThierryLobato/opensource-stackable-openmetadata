@@ -3,6 +3,10 @@
 Each DAG has the same four tasks: land the source data, build bronze and then silver and
 gold with dbt on the product's engine, and check the result against its contract.
 
+What a product brings is code, so on Kubernetes each task runs in a pod of its own that
+has nothing of Airflow and only the Secrets it needs; the task in Airflow starts that pod
+and follows it. On compose it runs next to Airflow, for local development only.
+
 A product that reads another product's tables has no schedule of its own: it starts
 once every product it reads has finished a run that passed its contract test.
 """
@@ -14,7 +18,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from airflow.providers.standard.operators.bash import BashOperator
-from airflow.sdk import DAG, Asset
+from airflow.sdk import DAG, Asset, BaseOperator
 
 from vend import naming
 from vend.dependencies import missing_upstream, upstream_products
@@ -51,11 +55,93 @@ INHERITED = (
     "TRINO_CA",
 )
 
+# The pod a task of a product runs in on Kubernetes; without it a task runs where Airflow
+# does. The template says where things are and what the pod may do on the cluster.
+POD_TEMPLATE = os.environ.get("PRODUCT_TASK_TEMPLATE")
+# The group that may read the certificate in the pod. OpenShift picks it itself.
+POD_GROUP = os.environ.get("PRODUCT_TASK_FS_GROUP")
+POD_START_SECONDS = 300
+# What a field of a connection is called in the Secret of the same identity. A field that
+# is not here is no secret: the template says it.
+SECRET_KEYS = {
+    "login": "clientId",
+    "password": "clientSecret",  # pragma: allowlist secret
+    "extra_dejson.session_token": "session_token",
+}
+# Variable to the connection and the field of it that fill it.
+Keys = dict[str, tuple[str, str]]
+
 log = logging.getLogger(__name__)
 
 
 def task_env(**own: str) -> dict[str, str]:
     return {name: os.environ[name] for name in INHERITED if name in os.environ} | own
+
+
+def product_task(
+    product: Product,
+    task_id: str,
+    command: str,
+    keys: Keys,
+    settings: dict[str, str] | None = None,
+    internet: bool = False,
+    **options: object,
+) -> BaseOperator:
+    """A task that runs a product's command with these keys and nothing else that is secret."""
+    if POD_TEMPLATE:
+        return pod_task(product, task_id, command, keys, settings or {}, internet, **options)
+    filled = {name: f"{{{{ conn.{of}.{field} }}}}" for name, (of, field) in keys.items()}
+    return BashOperator(
+        task_id=task_id,
+        bash_command=command,
+        env=task_env(**filled, **(settings or {})),
+        append_env=False,
+        **options,
+    )
+
+
+def pod_task(
+    product: Product,
+    task_id: str,
+    command: str,
+    keys: Keys,
+    settings: dict[str, str],
+    internet: bool,
+    **options: object,
+) -> BaseOperator:
+    from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+    from airflow.providers.cncf.kubernetes.secret import Secret
+
+    # The network policies go by these: only who loads a source reaches the internet, only
+    # who builds in the warehouse reaches Postgres.
+    reach = {"internet": internet, "warehouse": "WAREHOUSE_USER" in keys}
+    return KubernetesPodOperator(
+        task_id=task_id,
+        name=f"{product.dag_id}-{task_id}".replace("_", "-"),
+        pod_template_file=POD_TEMPLATE,
+        cmds=["bash", "-c"],
+        arguments=[command],
+        env_vars=settings,
+        secrets=[
+            Secret("env", name, naming.identity_secret(of), SECRET_KEYS[field])
+            for name, (of, field) in keys.items()
+            if field in SECRET_KEYS
+        ],
+        labels={
+            "domain": product.domain,
+            "engine": product.spec.engine.value,
+            **{f"egress.platform/{to}": "true" for to, needed in reach.items() if needed},
+        },
+        security_context={
+            "runAsNonRoot": True,
+            "seccompProfile": {"type": "RuntimeDefault"},
+            **({"fsGroup": int(POD_GROUP)} if POD_GROUP else {}),
+        },
+        startup_timeout_seconds=POD_START_SECONDS,
+        # The pod of a failed task stays, so it can be looked at.
+        on_finish_action="delete_succeeded_pod",
+        **options,
+    )
 
 
 def ingest_command(product: Product) -> str:
@@ -133,8 +219,10 @@ def contract_command(product: Product) -> str:
             product.schema("gold"),
         ]
     )
+    # In a pod of its own nothing has made the directory yet.
+    ready = shlex.join(["mkdir", "-p", str(result.parent)])
     return with_trino_token(
-        "DATACONTRACT_TRINO_JWT_TOKEN", f'contract=$({here}) && {test} "$contract"'
+        "DATACONTRACT_TRINO_JWT_TOKEN", f'{ready} && contract=$({here}) && {test} "$contract"'
     )
 
 
@@ -154,12 +242,18 @@ def publishing(product: Product, directory: Path, path: str, *files: str, after:
     return f"{after}; status=$?; {publish} && exit $status"
 
 
-def artifacts_key(product: Product) -> dict[str, str]:
-    key = f"conn.artifacts_{product.domain}"
+def storage_key(prefix: str, connection: str) -> Keys:
     return {
-        "ARTIFACTS_KEY": f"{{{{ {key}.login }}}}",
-        "ARTIFACTS_SECRET": f"{{{{ {key}.password }}}}",
-        "ARTIFACTS_TOKEN": f"{{{{ {key}.extra_dejson.session_token }}}}",
+        f"{prefix}_KEY": (connection, "login"),
+        f"{prefix}_SECRET": (connection, "password"),
+        f"{prefix}_TOKEN": (connection, "extra_dejson.session_token"),
+    }
+
+
+def lake_identity(connection: str) -> Keys:
+    return {
+        "LAKE_CLIENT_ID": (connection, "login"),
+        "LAKE_CLIENT_SECRET": (connection, "password"),
     }
 
 
@@ -193,68 +287,60 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
         # of the product's own domain: writing for ingestion, reading for bronze. Silver
         # and gold use the catalog's short-lived credentials. The build and the contract test
         # get a key that only writes the domain's part of the artifacts bucket.
-        writer = f"conn.landing_{product.domain}_writer"
-        reader = f"conn.landing_{product.domain}_reader"
-        ingest = BashOperator(
-            task_id="ingest",
-            bash_command=ingest_command(product),
+        ingest = product_task(
+            product,
+            "ingest",
+            ingest_command(product),
+            {
+                "S3_ACCESS_KEY": (f"landing_{product.domain}_writer", "login"),
+                "S3_SECRET_KEY": (f"landing_{product.domain}_writer", "password"),
+                "S3_SESSION_TOKEN": (
+                    f"landing_{product.domain}_writer",
+                    "extra_dejson.session_token",
+                ),
+            },
+            internet=True,
             # The source is on the internet; a build or a failed contract is not retried
             # by itself more than once, because the same input gives the same result.
             retries=2,
-            env=task_env(
-                S3_ACCESS_KEY=f"{{{{ {writer}.login }}}}",
-                S3_SECRET_KEY=f"{{{{ {writer}.password }}}}",
-                S3_SESSION_TOKEN=f"{{{{ {writer}.extra_dejson.session_token }}}}",
-            ),
-            append_env=False,
         )
         # The product's own engine builds all three layers, as the product's domain: the
         # catalog, or the warehouse for a product on Postgres, refuses writes outside it.
         engine = product.spec.engine
         if engine is Engine.POSTGRES:
-            domain = f"conn.warehouse_{product.domain}"
-            identity = {
-                "WAREHOUSE_HOST": f"{{{{ {domain}.host }}}}",
-                "WAREHOUSE_USER": f"{{{{ {domain}.login }}}}",
-                "WAREHOUSE_PASSWORD": f"{{{{ {domain}.password }}}}",
+            role = f"warehouse_{product.domain}"
+            identity: Keys = {
+                "WAREHOUSE_HOST": (role, "host"),
+                "WAREHOUSE_USER": (role, "login"),
+                "WAREHOUSE_PASSWORD": (role, "password"),
             }
         else:
-            domain = f"conn.domain_{product.domain}"
-            identity = {
-                "LAKE_CLIENT_ID": f"{{{{ {domain}.login }}}}",
-                "LAKE_CLIENT_SECRET": f"{{{{ {domain}.password }}}}",
-            }
+            identity = lake_identity(f"domain_{product.domain}")
         # DuckDB and Spark run inside the task and read the landing zone themselves, with the
         # read-only key of the product's domain, which only the bronze task receives. Trino
         # and Postgres are servers that read it with a key of their own.
         landing_key = (
-            {
-                "LANDING_READ_KEY": f"{{{{ {reader}.login }}}}",
-                "LANDING_READ_SECRET": f"{{{{ {reader}.password }}}}",
-                "LANDING_READ_TOKEN": f"{{{{ {reader}.extra_dejson.session_token }}}}",
-            }
+            storage_key("LANDING_READ", f"landing_{product.domain}_reader")
             if engine in (Engine.DUCKDB, Engine.SPARK)
             else {}
         )
+        artifacts_key = storage_key("ARTIFACTS", f"artifacts_{product.domain}")
 
         def dbt(layers: tuple[str, ...]) -> str:
             command = dbt_command(product, engine.value, layers)
             return with_trino_token("TRINO_TOKEN", command) if engine is Engine.TRINO else command
 
-        dbt_bronze = BashOperator(
-            task_id="dbt_bronze",
-            bash_command=dbt(("bronze",)),
-            retries=1,
-            env=task_env(**identity, **landing_key),
-            append_env=False,
+        dbt_bronze = product_task(
+            product, "dbt_bronze", dbt(("bronze",)), identity | landing_key, retries=1
         )
         # A table that was just built anew is a new table to the catalog, and a reader in
         # another domain gets it back in the next round of the access sync. Such a reader
         # waits for that round instead of failing on it.
         crosses_domains = any(p.domain != product.domain for p in upstream)
-        dbt_build = BashOperator(
-            task_id="dbt_build",
-            bash_command=publishing(
+        dbt_build = product_task(
+            product,
+            "dbt_build",
+            publishing(
                 product,
                 TARGET / product.dag_id / engine.value,
                 f"/{engine.value}",
@@ -262,14 +348,13 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
                 "run_results.json",
                 after=dbt(("silver", "gold")),
             ),
-            env=task_env(**identity, **artifacts_key(product)),
-            append_env=False,
+            identity | artifacts_key,
             retries=3 if crosses_domains else 1,
         )
-        tester = f"conn.test_{product.domain}"
-        contract_test = BashOperator(
-            task_id="contract_test",
-            bash_command=publishing(
+        contract_test = product_task(
+            product,
+            "contract_test",
+            publishing(
                 product,
                 TARGET / product.dag_id,
                 "",
@@ -278,14 +363,11 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
             ),
             # The domain's own test identity: it reads this domain's gold as the contract
             # describes it and can change nothing.
-            env=task_env(
-                LAKE_CLIENT_ID=f"{{{{ {tester}.login }}}}",
-                LAKE_CLIENT_SECRET=f"{{{{ {tester}.password }}}}",
-                DATACONTRACT_TRINO_AUTHENTICATION="jwt",
-                REQUESTS_CA_BUNDLE=os.environ.get("TRINO_CA", ""),
-                **artifacts_key(product),
-            ),
-            append_env=False,
+            lake_identity(f"test_{product.domain}") | artifacts_key,
+            {
+                "DATACONTRACT_TRINO_AUTHENTICATION": "jwt",
+                "REQUESTS_CA_BUNDLE": os.environ.get("TRINO_CA", ""),
+            },
             outlets=[asset(product)],
         )
         ingest >> dbt_bronze >> dbt_build >> contract_test

@@ -5,7 +5,7 @@ The same platform as on [a local cluster](kubernetes.md), on Red Hat OpenShift. 
 `deploy/components/cluster`, and leaves the choice of user to OpenShift
 (`deploy/components/openshift`). [The overlay for Haven](haven.md) runs on OpenShift too,
 with an Ingress in place of Routes. This one changes only what OpenShift does differently; why is in ADR
-[0017](adr/0017-openshift-as-an-overlay.md) and [0018](adr/0018-openshift-after-review.md).
+[0017](adr/0017-openshift-as-an-overlay.md).
 
 > It has not yet run on OpenShift. The overlay has run on k3d, and every image the platform
 > runs itself has run under an arbitrary user and group 0, as OpenShift starts it. What

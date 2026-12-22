@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-21)
 
-Settles the point [0018](0018-openshift-after-review.md) left open.
+Settles the point the review of [0017](0017-openshift-as-an-overlay.md) left open.
 
 ## Context
 

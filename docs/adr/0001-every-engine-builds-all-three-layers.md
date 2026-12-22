@@ -14,8 +14,14 @@ was therefore partly a DuckDB product, and the choice of engine was not a whole 
 The engine a product chooses builds all three layers. DuckDB, Trino, Spark and Postgres
 are equals: each has a bronze, a silver and a gold template, and each reads landing itself.
 
+An engine that cannot do that on its own is not one. That is why Polars, which was a gold
+model inside dbt-duckdb, was taken out (2026-12-18, was 0011): dbt has no adapter for it,
+so it could not read landing or write to the lake. It can come back when it can.
+
 ## Consequences
 
+- Every model of every product is SQL, in the dialect of its engine. Logic that is easier in
+  DataFrame code has no place for now.
 - Every engine needs its own way to read Parquet files from object storage; records 0003,
   0004 and 0005 say how.
 - The bronze models of the existing Trino and Spark products move to their own engine.

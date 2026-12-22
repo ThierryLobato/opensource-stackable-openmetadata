@@ -157,7 +157,7 @@ def test_a_contract_is_tested_on_the_engine_that_built_the_product(
     factory = product_factory()
     words = shlex.split(factory.contract_command(product))
     assert words[2:5] == [str(product.contract_path), engine.value, "sales__gold"]
-    assert words[5].endswith("sales__orders/contract_test.json")
+    assert Path(words[5]).parts[-2:] == ("sales__orders", "contract_test.json")
     given = connections(factory.sales__orders, "contract_test")
     own = {Engine.POSTGRES: "test_sales__warehouse", Engine.CLICKHOUSE: "test_sales__clickhouse"}
     assert given == {own.get(engine, "test_sales"), "artifacts_sales"}

@@ -1,7 +1,14 @@
 # opensource-stackable-openmetadata
 
-A data product vending machine: an open source data platform where a team orders a data product by opening a pull request.
-The pull request contains a data contract and a product definition; the platform provides
+A team that wants to share data usually waits for a central team to build the pipeline, or
+builds its own and leaves the access rules, the tests and the documentation for later. This
+platform takes that wait away without giving those up. The team that knows the data orders a
+product with two files; the platform builds it, tests it against its contract, shows it in
+the catalog and lets people see only what their groups allow. It is for data platform
+engineers who want to see such a platform work end to end, with open source parts only.
+
+It works as a vending machine: a team orders a data product by opening a pull request. The
+pull request contains a data contract and a product definition; the platform provides
 ingestion, medallion layers, contract checks and metadata registration.
 
 **Every product chooses its own engine.** One line in the product definition, `engine:
@@ -14,7 +21,57 @@ keeps its tables in a warehouse, and consumers query all of them through Trino u
 set of rules. In OpenMetadata every engine is a database service of its own, so a table
 shows both what built it and where it is stored.
 
-**Status:** the vending machine works for products fed by a REST API, on each of those
+## Which engine fits your product
+
+Every question is asked, from the top, and a yes takes engines out. Of the engines that are
+left, the one that fits the product best is the advice; the team decides.
+
+<!-- engine-diagram:start -->
+```mermaid
+%%{init: {'flowchart': {'wrappingWidth': 420, 'nodeSpacing': 25, 'rankSpacing': 28}}}%%
+flowchart TD
+    limit1{{"Must the table stay readable during a full rebuild?"}}:::question
+    limit1 -- "yes" --> limit1out["Rules out DuckDB and Trino"]:::out
+    limit1out --> limit2
+    limit1 -- "no" --> limit2
+    limit2{{"Must new source fields arrive by themselves?"}}:::question
+    limit2 -- "yes" --> limit2out["Rules out Trino"]:::out
+    limit2out --> limit3
+    limit2 -- "no" --> limit3
+    limit3{{"Must the tables be in the lake?<br/>or: Does it read products in the lake?"}}:::question
+    limit3 -- "yes" --> limit3out["Rules out Postgres"]:::out
+    limit3out --> limit4
+    limit3 -- "no" --> limit4
+    limit4{{"Does it read products in the warehouse?"}}:::question
+    limit4 -- "yes" --> limit4out["Rules out DuckDB, Trino and Spark"]:::out
+    limit4out --> limit5
+    limit4 -- "no" --> limit5
+    limit5{{"Does it read a table of another domain that it may see only in part?"}}:::question
+    limit5 -- "yes" --> limit5out["Rules out DuckDB, Spark and Postgres"]:::out
+    limit5out --> strengths
+    limit5 -- "no" --> strengths
+    strengths{{"Of the engines left: which fits the product best?"}}:::question
+    strengths --> duckdb["<b>DuckDB</b><br/>the product<br/>runs every hour or more often<br/>is built and tested on a laptop"]:::duckdb
+    strengths --> trino["<b>Trino</b><br/>the product<br/>joins large tables, or many<br/>must grow by adding machines"]:::trino
+    strengths --> spark["<b>Spark</b><br/>the product<br/>reuses Spark code<br/>moves to a Spark cluster later"]:::spark
+    strengths --> postgres["<b>Postgres</b><br/>the product<br/>is meant for a Postgres database<br/>comes from a team that works in Postgres"]:::postgres
+    strengths -- "a tie, or none" --> team["<b>The team chooses</b>"]:::team
+    classDef question fill:#dbeafe,stroke:#1d4ed8,color:#0b1f4d
+    classDef out fill:#fee2e2,stroke:#b91c1c,color:#4c0d0d
+    classDef team fill:#f3f4f6,stroke:#4b5563,color:#111827
+    classDef duckdb fill:#fef08a,stroke:#a16207,color:#3b2a04
+    classDef trino fill:#fbcfe8,stroke:#be185d,color:#4a0a26
+    classDef spark fill:#fed7aa,stroke:#c2410c,color:#431407
+    classDef postgres fill:#bbf7d0,stroke:#15803d,color:#052e13
+```
+<!-- engine-diagram:end -->
+
+[Which engine](#which-engine) has what speaks for and against each engine and the limits in
+full; `uv run vend engine` asks the questions one by one.
+
+## Status
+
+The vending machine works for products fed by a REST API, on each of those
 engines: `vend new` scaffolds a product and Airflow runs it end to end. There are two
 domains, `sales` and `finance`, and ten products. Domains come from the identity provider
 and are enforced in the catalog and the warehouse (per table), in Trino (per domain,
@@ -180,9 +237,9 @@ joins its own data to a table Spark built, read by consumers through Trino.
 
 #### Which engine
 
-The four engines are equals: none is the default, none is prescribed, and `product.yml`
-has to name one. What sets them apart is what each is good at and where each stops, so that
-is what the choice goes by, in two steps:
+None of the four is the default and `product.yml` has to name one. What sets them apart is
+what each is good at and where each stops, so that is what the choice goes by, in the two steps
+[the tree at the top](#which-engine-fits-your-product) draws:
 
 1. **Limits.** Each is a question about the product; a yes rules out the engines that cannot
    do it. What a product reads of other products is among them.
@@ -204,7 +261,16 @@ there is no advice and `vend new` wants an `--engine`: it never picks one by its
 answers rule out or do not call for, `vend validate` says so in a note and does not fail.
 
 <!-- engine-tree:start -->
-First the limits: a yes rules an engine out.
+**For and against.** The same for every engine, side by side.
+
+| Engine | For | Against |
+|---|---|---|
+| **DuckDB** | + The fastest start of the four: it runs inside the task, with no server or session to start.<br/>+ One library: the build that runs in the task runs on a laptop as it is. | − Runs inside the task, within the memory that task has.<br/>− Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino.<br/>− Cannot replace a lake table in one step: it builds the new one aside and swaps it in, and for the moment of the swap the table is not there.<br/>− Not when readers must never miss the table while it is built anew in full.<br/>− Not when the product reads tables of other products that are kept in the warehouse.<br/>− Not when it reads another domain's table without the right to all its columns and rows. |
+| **Trino** | + Built for large queries and joins over many tables.<br/>+ A server that grows by adding workers; here it has one node. | − Shares the one Trino node with the contract tests and with the people who query.<br/>− Not when readers must never miss the table while it is built anew in full.<br/>− Not when a new field of the source must arrive in bronze without a change to the product.<br/>− Not when the product reads tables of other products that are kept in the warehouse. |
+| **Spark** | + Spark code a team already has runs as it is.<br/>+ The same models run on a Spark cluster; here Spark runs as a local session. | − Runs as a local session inside the task: slow to start and no cluster behind it.<br/>− Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino.<br/>− Not when the product reads tables of other products that are kept in the warehouse.<br/>− Not when it reads another domain's table without the right to all its columns and rows. |
+| **Postgres** | + The tables are in Postgres itself, under a role of the product's own domain.<br/>+ Known by most teams: the same SQL runs in their own Postgres. | − People read it through Trino; a product on a lake engine does not read it.<br/>− Shares a server with the platform's own databases here.<br/>− Not when the tables must be in the lake, as Iceberg.<br/>− Not when the product reads tables of other products that are kept in the lake.<br/>− Not when it reads another domain's table without the right to all its columns and rows. |
+
+**The limits in one view.** A yes rules an engine out.
 
 | Limit: a yes rules out | DuckDB | Trino | Spark | Postgres |
 |---|---|---|---|---|
@@ -215,21 +281,14 @@ First the limits: a yes rules an engine out.
 | Does the product read tables of other products that are kept in the warehouse? | ruled out | ruled out | ruled out |  |
 | Does it read another domain's table without the right to all its columns and rows? | ruled out |  | ruled out | ruled out |
 
-Then the strengths: of the engines left, the one with the most that hold is the advice. A tie, or none that holds, leaves the choice to the team.
+**What else differs.** Where the tables are kept, what an engine reads of another domain and how it loads incrementally.
 
-| Engine | Stores as | Choose it when | Reads of another domain | Loads incrementally with |
-|---|---|---|---|---|
-| `duckdb` | Iceberg tables on Parquet files, in the lake | It runs at least once an hour, so start-up time counts.<br/>The team wants to build and test it on a laptop in seconds. | Tables in the lake, whole, so only where the reading domain holds the right to all its columns and rows | `delete+insert` on a unique key. |
-| `trino` | Iceberg tables on Parquet files, in the lake | It joins large tables, or tables of several products.<br/>Its build must be able to grow by adding machines, without changing the product. | Tables in the lake, through the policy engine: masked per column and filtered per row, so also with a right to part of a table | `merge` on a unique key, with `views_enabled=false`: the catalog of the lake takes no view from Trino. |
-| `spark` | Iceberg tables on Parquet files, in the lake | There is Spark code, PySpark or Spark SQL, the product should reuse.<br/>It is meant to move to a Spark cluster or Databricks later. | Tables in the lake, whole, so only where the reading domain holds the right to all its columns and rows | `merge` on a unique key. |
-| `postgres` | Tables of Postgres itself, in the database `warehouse` | The product is meant for a Postgres database, such as one an application uses.<br/>The team writes and tests its SQL in Postgres. | Tables in the warehouse, whole, so only where the reading domain holds the right to all its columns and rows | `merge` on a unique key. |
-
-For every product on it:
-
-- **DuckDB**: Runs inside the Airflow task, within the memory that task has. Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino. Cannot replace a lake table in one step: it builds the new one aside and swaps it in, and for the moment of the swap the table is not there.
-- **Trino**: Shares the one Trino node with the contract tests and with the people who query.
-- **Spark**: Runs as a local session inside the Airflow worker: slow to start and no cluster behind it. Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino.
-- **Postgres**: People read it through Trino; a product on a lake engine does not read it. Shares a server with the platform's own databases here.
+| Engine | Stores as | Reads of another domain | Loads incrementally with |
+|---|---|---|---|
+| `duckdb` | Iceberg tables on Parquet files, in the lake | Tables in the lake, whole, so only where the reading domain holds the right to all its columns and rows | `delete+insert` on a unique key. |
+| `trino` | Iceberg tables on Parquet files, in the lake | Tables in the lake, through the policy engine: masked per column and filtered per row, so also with a right to part of a table | `merge` on a unique key, with `views_enabled=false`: the catalog of the lake takes no view from Trino. |
+| `spark` | Iceberg tables on Parquet files, in the lake | Tables in the lake, whole, so only where the reading domain holds the right to all its columns and rows | `merge` on a unique key. |
+| `postgres` | Tables of Postgres itself, in the database `warehouse` | Tables in the warehouse, whole, so only where the reading domain holds the right to all its columns and rows | `merge` on a unique key. |
 
 On every engine:
 

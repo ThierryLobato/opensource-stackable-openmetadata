@@ -20,6 +20,12 @@ asks them and explains the advice; `vend new` does the same when it gets no `--e
 the tree and the table in the docs are generated from it, and a test fails when they
 differ.
 
+**The README draws it.** An earlier drawing had fifteen questions and could not be
+followed, and the tables that replaced it did not show how a choice comes about. The
+drawing now has six steps: limits that rule out the same engines are one question, and the
+strengths are a single step at the end. What speaks for and against each engine is a table
+under it.
+
 **The advice advises, the team decides.** The answers are recorded in `product.yml` as
 `engine_choice`. `vend validate` notes it, without failing, when the engine differs from
 where the answers lead.

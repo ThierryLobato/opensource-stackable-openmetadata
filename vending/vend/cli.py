@@ -162,7 +162,7 @@ def engine(
 ) -> None:
     """Advise an engine for a product: what it needs, set against what each engine is good at."""
     if markdown:
-        typer.echo(engine_tree.markdown())
+        typer.echo(f"{engine_tree.diagram()}\n\n{engine_tree.markdown()}")
     elif compare:
         typer.echo(engine_tree.compare())
     else:

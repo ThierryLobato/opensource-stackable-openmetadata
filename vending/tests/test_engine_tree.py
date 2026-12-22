@@ -83,9 +83,29 @@ def test_the_catalog_text_names_what_an_engine_is_good_at_and_its_limits() -> No
 
 def test_the_readme_has_the_tree_as_it_is_written_here() -> None:
     readme = (ROOT / "README.md").read_text()
-    start, end = "<!-- engine-tree:start -->\n", "\n<!-- engine-tree:end -->"
-    shown = readme[readme.index(start) + len(start) : readme.index(end)]
-    assert shown == engine_tree.markdown(), "update it with: uv run vend engine --markdown"
+    written = {"engine-diagram": engine_tree.diagram(), "engine-tree": engine_tree.markdown()}
+    for name, text in written.items():
+        start, end = f"<!-- {name}:start -->\n", f"\n<!-- {name}:end -->"
+        shown = readme[readme.index(start) + len(start) : readme.index(end)]
+        assert shown == text, "update it with: uv run vend engine --markdown"
+
+
+def test_the_diagram_asks_every_limit_and_ends_in_every_engine() -> None:
+    shown = engine_tree.diagram()
+    for limit in engine_tree.LIMITS:
+        assert shown.count(limit.short) == 1
+    for engine, profile in engine_tree.PROFILES.items():
+        assert f"strengths --> {engine.value}[" in shown
+        assert all(strength.short in shown for strength in profile.strengths)
+
+
+def test_for_and_against_names_every_strength_and_every_limit_of_an_engine() -> None:
+    rows = engine_tree.for_and_against()[2:]
+    for row, (engine, profile) in zip(rows, engine_tree.PROFILES.items(), strict=True):
+        good, bad = row.split(" | ")[1:]
+        assert good.count("+ ") == len(profile.strengths)
+        assert all(limit.when in bad for limit in engine_tree.limits_of(engine))
+        assert all(text in bad for text in profile.always)
 
 
 def test_new_records_the_answers_that_chose_the_engine(tmp_path: Path) -> None:

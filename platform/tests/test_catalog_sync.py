@@ -352,6 +352,32 @@ def test_a_metric_is_computed_from_its_table_and_belongs_to_the_domain(
     assert edge["toEntity"] == {"id": "id-orders_orders_count", "type": "metric"}
 
 
+def test_a_metric_of_a_table_that_is_not_built_yet_is_kept_without_lineage(
+    catalog_sync: ModuleType, api: FakeOpenMetadata, orders: Product
+) -> None:
+    assert catalog_sync.publish_metrics(api, orders) == {"orders_orders_count"}
+    assert len(api.wrote("PUT", "/metrics")) == 1
+    assert api.wrote("PUT", "/lineage") == []
+
+
+def test_a_dashboard_is_built_on_the_tables_that_are_there(
+    catalog_sync: ModuleType, lake: FakeOpenMetadata, orders: Product
+) -> None:
+    board = SimpleNamespace(
+        slug="board",
+        title="Board",
+        description="d",
+        tables=[
+            ("lake", "sales__gold", "orders__fct_orders"),
+            ("lake", "sales__gold", "orders__fct_later"),
+        ],
+        metrics=["orders_orders_count"],
+    )
+    assert catalog_sync.publish_dashboard(lake, board) == 2
+    sources = [sent.json["edge"]["fromEntity"]["id"] for sent in lake.wrote("PUT", "/lineage")]
+    assert sources == ["t-orders__fct_orders", "id-orders_orders_count"]
+
+
 class Run:
     """One run of main with every step replaced, and which steps it took for what."""
 

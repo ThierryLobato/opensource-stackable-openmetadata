@@ -244,6 +244,18 @@ class Api:
         return self.call("GET", "/tables", params={"databaseSchema": fqn, "limit": 1000})["data"]
 
 
+def built_table(api: Api, schema: str, name: str) -> dict[str, Any] | None:
+    """The table, or None while its product has not built it yet.
+
+    That it is a gold table of a contract was checked when the semantic model was read.
+    """
+    address = table_address(schema, name)
+    table = api.call("GET", f"/tables/name/{address}", accept=(404,))
+    if not table:
+        print(f"{address} is not built yet: left out of the lineage")
+    return table or None
+
+
 def reference(entity: dict[str, Any], kind: str) -> dict[str, str]:
     return {"id": entity["id"], "type": kind}
 
@@ -565,8 +577,9 @@ def publish_dashboard(api: Api, dashboard: superset.Dashboard) -> int:
         body |= {"domains": [domain], "owners": [reference(team, "team")]}
     entity = api.put("/dashboards", body)
     sources = [
-        reference(api.call("GET", f"/tables/name/{table_address(schema, table)}"), "table")
-        for _, schema, table in dashboard.tables
+        reference(table, "table")
+        for _, schema, name in dashboard.tables
+        if (table := built_table(api, schema, name))
     ] + [
         reference(api.call("GET", f"/metrics/name/{name}"), "metric") for name in dashboard.metrics
     ]
@@ -598,7 +611,9 @@ def publish_metrics(api: Api, product: Product) -> set[str]:
         if metric.table is None:
             continue
         _, schema, name = metric.table.split(".")
-        table = api.call("GET", f"/tables/name/{table_address(schema, name)}")
+        table = built_table(api, schema, name)
+        if table is None:
+            continue
         api.put(
             "/lineage",
             {

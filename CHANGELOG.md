@@ -243,6 +243,12 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
 - Superset asks for authorization again once a person's session at the identity provider
   has ended. It kept showing an error from the identity provider instead.
 
+- The catalog sync no longer fails while a product has not been built yet. Its metrics and
+  the dashboards on them are shown, and get their lineage in the first sync after the build.
+
+- Elasticsearch has 1 GB of heap on Kubernetes instead of 512 MB. With the tables of all
+  example products it ran full and refused requests, and the catalog sync failed on that.
+
 ## 0.2.0 - 2026-12-15
 
 A semantic model per product, Superset on top of it, and a command to add a domain.

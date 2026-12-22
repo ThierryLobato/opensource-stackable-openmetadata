@@ -16,7 +16,7 @@ spec:
           env:
             - {name: discovery.type, value: single-node}
             - {name: xpack.security.enabled, value: "false"}
-            - {name: ES_JAVA_OPTS, value: "-Xms512m -Xmx512m"}
+            - {name: ES_JAVA_OPTS, value: "-Xms1g -Xmx1g"}
             # A local disk is shared with everything else and usually fairly full; without
             # this, the search engine stops placing indexes at 90 percent.
             - {name: cluster.routing.allocation.disk.threshold_enabled, value: "false"}
@@ -24,7 +24,7 @@ spec:
           readinessProbe:
             httpGet: {path: /_cluster/health, port: 9200}
             periodSeconds: 10
-          resources: {requests: {memory: 768Mi}, limits: {memory: 1280Mi}}
+          resources: {requests: {memory: 1536Mi}, limits: {memory: 2Gi}}
           volumeMounts: [{name: data, mountPath: /usr/share/elasticsearch/data}]
       # The image runs as user 1000; the volume must be writable for it.
       securityContext: {runAsNonRoot: true, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}

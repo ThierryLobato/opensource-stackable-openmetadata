@@ -154,7 +154,8 @@ class FakeOpenMetadata:
             return self.answers[(method, path)]
         name = path.rsplit("/", 1)[-1]
         if method == "GET" and path.startswith("/tables/name/"):
-            return next(t for t in self.held.values() if t["fullyQualifiedName"] == name)
+            found = [t for t in self.held.values() if t["fullyQualifiedName"] == name]
+            return {} if not found and 404 in accept else found[0]
         if method == "GET" and path.startswith("/tables/"):
             return self.held[name]
         if method == "GET":

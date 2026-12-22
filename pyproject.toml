@@ -47,7 +47,7 @@ add-domain = { cmd = "vend domain", envfile = ".env", help = "Create a domain in
 update-realm = { cmd = "vend idp update", envfile = ".env", help = "Bring a realm that already runs in line with realm.json, after pulling a release" }
 validate-domains = { cmd = "vend validate --root . --no-lint --idp", envfile = ".env", help = "As validate, and also check each domain against the identity provider" }
 validate-contracts = { cmd = "uv run --group contracts vend validate --root .", help = "As validate, and also lint every contract" }
-test = { cmd = "pytest -q vending/tests scripts/tests", help = "Run the unit tests of the vend CLI and of the deployment scripts" }
+test = { cmd = "pytest -q vending/tests scripts/tests platform/tests", help = "Run the unit tests of the vend CLI, the deployment scripts and the platform's own scripts" }
 test-policy = { cmd = "docker run --rm -v ./platform/opa:/policies:ro openpolicyagent/opa:1.20.2 test /policies", help = "Run the tests of the Trino access rules" }
 stackable = { cmd = "python scripts/stackable.py", help = "Bring the platform up on a local kind cluster with the Stackable operators" }
 k3d = { cmd = "python scripts/stackable.py k3d", help = "As stackable, on a local k3d cluster" }

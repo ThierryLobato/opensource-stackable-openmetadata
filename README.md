@@ -8,22 +8,20 @@ Postgres.** The choice is made per product, by the team that owns it. This is ho
 %%{init: {'flowchart': {'wrappingWidth': 420, 'nodeSpacing': 40, 'rankSpacing': 35}}}%%
 flowchart TD
     step1{{"1. Does it read another domain's table without the right to all of it?"}}:::question
-    step1 -- "yes" --> end1["<b>Trino</b><br/>the only one that masks columns<br/>and filters rows as it reads"]:::trino
     step1 -- "no" --> step2
+    step1 -- "yes" --> end1["<b>Trino</b><br/>the only one that masks columns<br/>and filters rows as it reads"]:::trino
     step2{{"2. Does it read tables in the warehouse,<br/>or is it for Postgres and needs no lake?"}}:::question
-    step2 -- "yes" --> end2["<b>Postgres</b><br/>its tables are in Postgres itself"]:::postgres
     step2 -- "no" --> step3
+    step2 -- "yes" --> end2["<b>Postgres</b><br/>its tables are in Postgres itself"]:::postgres
     step3{{"3. Is there Spark code or a Spark cluster to come,<br/>or must the table stay readable during a full rebuild?"}}:::question
-    step3 -- "yes" --> end3["<b>Spark</b><br/>runs Spark code as it is and<br/>replaces a table in one step"]:::spark
     step3 -- "no" --> step4
+    step3 -- "yes" --> end3["<b>Spark</b><br/>runs Spark code as it is and<br/>replaces a table in one step"]:::spark
     step4{{"4. Must new fields of the source arrive by themselves?"}}:::question
-    step4 -- "yes" --> end4["<b>DuckDB</b><br/>takes a new field without a change"]:::duckdb
     step4 -- "no" --> step5
+    step4 -- "yes" --> end4["<b>DuckDB</b><br/>takes a new field without a change"]:::duckdb
     step5{{"5. What does the work ask for most?"}}:::question
     step5 -- "large joins, or room to<br/>grow by adding machines" --> large["<b>Trino</b><br/>built for large queries"]:::trino
     step5 -- "a quick start every hour,<br/>or a build on a laptop" --> small["<b>DuckDB</b><br/>the fastest start, one library"]:::duckdb
-    small ~~~ room["<br/><br/>"]:::room
-    classDef room fill:none,stroke:none
     classDef question fill:#dbeafe,stroke:#1d4ed8,color:#0b1f4d
     classDef duckdb fill:#fef08a,stroke:#a16207,color:#3b2a04
     classDef trino fill:#fbcfe8,stroke:#be185d,color:#4a0a26

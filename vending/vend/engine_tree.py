@@ -431,17 +431,15 @@ def diagram() -> str:
     for number, step in enumerate(asked, 1):
         lines += [
             f'    step{number}{{{{"{number}. {step.question}"}}}}:::question',
-            f'    step{number} -- "yes" --> {leaf(f"end{number}", step)}',
+            # No first, so the tree runs to the lower left: GitHub puts buttons over the right.
             f'    step{number} -- "no" --> step{number + 1}',
+            f'    step{number} -- "yes" --> {leaf(f"end{number}", step)}',
         ]
     last = len(asked) + 1
     lines += [
         f'    step{last}{{{{"{last}. What does the work ask for most?"}}}}:::question',
         f'    step{last} -- "{large.question}" --> {leaf("large", large)}',
         f'    step{last} -- "{small.question}" --> {leaf("small", small)}',
-        # GitHub puts its buttons over the lower right corner: an empty node keeps it free.
-        '    small ~~~ room["<br/><br/>"]:::room',
-        "    classDef room fill:none,stroke:none",
     ]
     for name, (fill, border, text) in COLOURS.items():
         lines += [f"    classDef {name} fill:{fill},stroke:{border},color:{text}"]

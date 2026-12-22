@@ -16,8 +16,11 @@ class Server:
         self.tables = [["sales__gold", "orders"]]
         self.users = [["domain_sales"], ["test_sales"], ["domain_finance"], ["trino_reader"]]
         self.rights: list[list[str]] = []
+        self.strays: list[list[str]] = []
 
     def run(self, statement: str) -> list[list[str]]:
+        if "engine != 'MergeTree'" in statement:
+            return self.strays
         if "system.tables" in statement:
             return self.tables
         if "system.grants" in statement:
@@ -60,12 +63,23 @@ def test_a_domain_works_in_its_own_databases_and_its_test_reads_gold(
     assert len({c["password"] for c in stored.values()}) == 2
     on = {s.split(" ON ")[1].split(" TO ")[0] for s in server.grants("domain_sales")}
     layers = {f"sales__{layer}.*" for layer in ("bronze", "silver", "gold")}
-    assert on == layers | {"landing_sales", "S3", "*.*"}
-    assert server.grants("test_sales") == {
-        "GRANT SELECT ON sales__gold.* TO trino_reader, test_sales"
-    }
+    assert on == layers | {"landing_sales", "S3", "*.*", "MergeTree"}
+    assert server.grants("test_sales") == {"GRANT SELECT ON sales__gold.* TO test_sales"}
+    assert server.grants("trino_reader") == {"GRANT SELECT ON sales__gold.* TO trino_reader"}
     assert all("SHOW ON" in s for s in server.grants("catalog_reader"))
     assert not any("GRANT OPTION" in s for s in server.said)
+
+
+def test_trino_does_not_read_what_is_no_plain_table_and_the_round_fails(
+    access: ModuleType, server: Server
+) -> None:
+    server.strays = [["sales__gold", "a`b"]]
+    assert access.close_strays() == ["sales__gold.a`b"]
+    assert server.said == ["REVOKE SELECT ON sales__gold.`a\\`b` FROM trino_reader"]
+    access.domain_users("sales", LANDING_KEY)
+    access.domain_users("finance", LANDING_KEY)
+    given = server.grants("trino_reader")
+    assert given == {"GRANT SELECT ON finance__gold.* TO trino_reader"}, "not given back"
 
 
 def test_the_landing_key_is_renewed_and_quoted(access: ModuleType, server: Server) -> None:

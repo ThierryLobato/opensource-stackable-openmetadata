@@ -126,10 +126,14 @@ What does not hold yet, and why this stack is for local development only:
 - On Kubernetes the policy engine answers any pod in the cluster: none can change the
   rules or the groups, but each can read who is in which group.
 - A row filter or a column mask does not carry over to the products built from a table.
-- In Postgres a domain owns its tables, so its pipelines can grant a gold table to anyone.
-  The sync takes such a grant away in the next round, whoever it was given to, `PUBLIC`
-  included; until then, at most two minutes, it holds. In ClickHouse a domain cannot grant at all. Bronze and silver it does not
-  watch: no schema right lets another role in there, but a domain can give one.
+- Trino reads the gold of every domain in Postgres and in ClickHouse with one user per
+  store, and a view reads with the rights of whoever queries it. In Postgres a domain can
+  therefore make tables and indexes only: no view, no function, no policy, and it can give
+  no right to anyone. In ClickHouse who may make a table may also make a view, or a table
+  over another one, and that cannot be refused. The sync takes everything in gold that is
+  not a plain table away from Trino, and its round fails; until then, at most two minutes,
+  a product can show gold of another domain there, unmasked, to who may read its own. Reviewing
+  a product's pull request is the control in between.
 - A source address is judged once, by name: a source that redirects, or whose next page
   points elsewhere, is followed.
 - A failed round is reported, not acted on: nobody is told unless someone runs

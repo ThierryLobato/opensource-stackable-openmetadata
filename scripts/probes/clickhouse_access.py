@@ -65,6 +65,10 @@ def main() -> int:
         "makes a table in the gold of finance": (
             "CREATE TABLE finance__gold._access_probe (id Int8) ENGINE = MergeTree ORDER BY id"
         ),
+        "makes a table that reads other tables": (
+            "CREATE TABLE sales__gold._access_probe_merge (id Int8) "
+            "ENGINE = Merge('finance__gold', '.*')"
+        ),
         "reads the landing zone of finance": landing("landing_finance", "filename = '*'"),
         "points its own landing key at finance": landing(
             "landing_sales", f"url = '{OBJECTS}/finance/*'"

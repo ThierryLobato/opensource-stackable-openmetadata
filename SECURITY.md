@@ -17,6 +17,8 @@ It is not hardened for production, and some things are known not to hold:
   own, without Airflow and with the keys of its own domain only.
 - Trino reaches the catalog with rights on the whole warehouse; the policy engine is the
   only thing between a Trino user and every table.
+- In ClickHouse a product can make a view that shows gold of another domain through Trino,
+  until the next round of the access sync, at most two minutes later.
 - The access sync can read the secret of every client in the realm.
 - Keycloak runs in development mode over plain HTTP.
 - Everyone who can log in to OpenMetadata sees the metadata of every domain.

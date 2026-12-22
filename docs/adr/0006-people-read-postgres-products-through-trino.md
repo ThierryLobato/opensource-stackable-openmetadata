@@ -27,3 +27,6 @@ Nobody but the domain's own tasks logs in to Postgres itself.
 - Gap: Postgres does not see the person, only Trino's role. That role can read the gold
   schemas and nothing else, so the safety net at the data side is coarse: it separates
   layers, not people.
+- Trino's role reads the gold of every domain, and a view or a function runs with the rights
+  of whoever uses it. An event trigger therefore refuses a domain anything but tables and
+  indexes, and every grant. A dbt model on Postgres is a table; `materialized: view` fails.

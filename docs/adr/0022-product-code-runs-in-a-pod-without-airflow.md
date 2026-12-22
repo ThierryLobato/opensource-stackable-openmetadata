@@ -1,6 +1,6 @@
 # 0022 Product code runs in a pod without Airflow
 
-Status: Proposed (2026-12-22)
+Status: Accepted (2026-12-22)
 
 Builds on [0007](0007-a-postgres-role-per-domain.md) and
 [0013](0013-every-engine-reads-another-domain-itself.md).
@@ -76,6 +76,5 @@ On Kubernetes every task of a product runs in a pod of its own that has nothing 
 - Airflow's scheduler and whoever may create pods in the namespace can still reach every
   Secret in it. That is the platform's code and its administrators.
 - Compose stays one zone of trust.
-- Measured with DuckDB only. Spark, Trino, Postgres and the contract test are proven when
-  this is built, before this record is accepted.
+- Built and run on k3d with a product on each of the four engines, contract test included.
 - OpenShift and Haven are rendered, not run.

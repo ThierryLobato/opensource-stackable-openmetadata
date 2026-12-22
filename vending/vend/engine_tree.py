@@ -410,7 +410,6 @@ def diagram() -> str:
             f'    {name} -- "no" --> {following}',
         ]
     lines += ['    strengths{{"Of the engines left: which fits the product best?"}}:::question']
-    # First, so on the left: GitHub puts its buttons over the lower right corner.
     lines += ['    strengths -- "a tie, or none" --> team["<b>The team chooses</b>"]:::team']
     for engine, profile in PROFILES.items():
         fits = "<br/>".join(strength.short for strength in profile.strengths)
@@ -418,6 +417,9 @@ def diagram() -> str:
             f'    strengths --> {engine.value}["<b>{profile.title}</b><br/>'
             f'the product<br/>{fits}"]:::{engine.value}'
         ]
+    # GitHub puts its buttons over the lower right corner: an empty node keeps it free.
+    lines += [f'    {list(PROFILES)[-1].value} ~~~ room["<br/><br/>"]:::room']
+    lines += ["    classDef room fill:none,stroke:none"]
     for name, (fill, border, text) in COLOURS.items():
         lines += [f"    classDef {name} fill:{fill},stroke:{border},color:{text}"]
     return "\n".join([*lines, "```"])
@@ -430,7 +432,7 @@ def for_and_against() -> list[str]:
         good = "<br/>".join(f"+ {_sentence(strength.gain)}" for strength in profile.strengths)
         bad = [*profile.always, *(f"Not when {limit.when}." for limit in limits_of(engine))]
         rows.append(
-            f"| **{profile.title}** | {good} | {'<br/>'.join(f'− {text}' for text in bad)} |"
+            f"| **{profile.title}** | {good} | {'<br/>'.join(f'- {text}' for text in bad)} |"
         )
     return rows
 

@@ -61,4 +61,6 @@ patches:
   - path: patches/trino.yaml
   - path: patches/pvc-postgres-data.yaml
   - path: patches/pvc-s3-data.yaml
+  - path: patches/deployment-clickhouse.yaml
+  - path: patches/pvc-clickhouse-data.yaml
   - path: patches/pvc-elasticsearch-data.yaml

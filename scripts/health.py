@@ -14,7 +14,7 @@ from pathlib import Path
 from vend import idp, idp_admin, sync_status
 
 ROOT = Path(__file__).resolve().parent.parent
-DBT_TARGETS = ("duckdb", "trino", "spark", "postgres")
+DBT_TARGETS = ("duckdb", "trino", "spark", "postgres", "clickhouse")
 # Example people: a consumer and an owner of sales, a consumer of finance, an administrator.
 PEOPLE = ("anna", "erin", "carol", "dave")
 SERVICE_ROLES = ("airflow", "lakekeeper", "keycloak", "openfga", "superset", "warehouse")
@@ -44,9 +44,12 @@ FOREIGN_SECRETS = (
     "WAREHOUSE_DB_PASSWORD",
     "WAREHOUSE_ROLE_KEY",
     "WAREHOUSE_CATALOG_PASSWORD",
+    "CLICKHOUSE_ADMIN_PASSWORD",
+    "CLICKHOUSE_ROLE_KEY",
+    "CLICKHOUSE_CATALOG_PASSWORD",
 )
-# What Trino reads the landing zone and the warehouse with is Trino's alone.
-TRINO_SECRETS = ("S3_TRINO_SECRET", "WAREHOUSE_TRINO_PASSWORD")
+# What Trino reads the landing zone, the warehouse and ClickHouse with is Trino's alone.
+TRINO_SECRETS = ("S3_TRINO_SECRET", "WAREHOUSE_TRINO_PASSWORD", "CLICKHOUSE_TRINO_PASSWORD")
 AIRFLOW_SERVICES = ("airflow-apiserver", "airflow-scheduler", "airflow-dag-processor")
 
 
@@ -217,7 +220,7 @@ def roles_are_plain() -> bool:
     )
     plain = compose("postgres", "psql", "-U", "postgres", "-tAc", query)
     inside = (
-        "SELECT count(*) FROM pg_roles WHERE (rolname ~ '^domain_' OR rolname IN "
+        "SELECT count(*) FROM pg_roles WHERE (rolname ~ '^(domain|test)_' OR rolname IN "
         "('landing_loader', 'trino_reader', 'catalog_reader')) "
         "AND (rolsuper OR rolcreaterole OR rolcreatedb)"
     )
@@ -281,7 +284,7 @@ def holds_no_foreign_secret(service: str, env: dict[str, str]) -> Callable[[], b
     return check
 
 
-# dbt reaches the catalog, and the warehouse, as a domain, so the check borrows the first
+# dbt reaches the catalog, the warehouse and ClickHouse as a domain, so the check borrows the first
 # domain identity Airflow holds for each. It stays inside the container; nothing is printed.
 DBT_AS_DOMAIN = """
 import json, os, subprocess, sys
@@ -293,11 +296,11 @@ def connections(*arguments):
 name = next(c["conn_id"] for c in connections("list") if c["conn_id"].startswith("domain_"))
 identity = connections("get", name)[0]
 os.environ.update(LAKE_CLIENT_ID=identity["login"], LAKE_CLIENT_SECRET=identity["password"])
-name = next(c["conn_id"] for c in connections("list") if c["conn_id"].startswith("warehouse_"))
-role = connections("get", name)[0]
-os.environ.update(
-    WAREHOUSE_HOST=role["host"], WAREHOUSE_USER=role["login"], WAREHOUSE_PASSWORD=role["password"]
-)
+for store in ("warehouse", "clickhouse"):
+    name = next(c["conn_id"] for c in connections("list") if c["conn_id"].startswith(f"{store}_"))
+    role = connections("get", name)[0]
+    for part, field in (("HOST", "host"), ("USER", "login"), ("PASSWORD", "password")):
+        os.environ[f"{store.upper()}_{part}"] = role[field]
 token = subprocess.run(
     ["python", "/opt/platform/access/access_token.py"], capture_output=True, text=True, check=True
 )
@@ -435,6 +438,10 @@ def main() -> int:
         (
             "least privilege: a domain's landing zone keys stop at that domain",
             lambda: probe("landing_access.py"),
+        ),
+        (
+            "least privilege: a domain's user in ClickHouse stops at that domain",
+            lambda: probe("clickhouse_access.py"),
         ),
         ("least privilege: service database roles have no admin rights", roles_are_plain),
         *(

@@ -1,0 +1,10 @@
+# A cluster has room for larger totals than a demo makes.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: clickhouse, namespace: platform}
+spec:
+  template:
+    spec:
+      containers:
+        - name: clickhouse
+          resources: {requests: {memory: 1Gi}, limits: {memory: 4Gi}}

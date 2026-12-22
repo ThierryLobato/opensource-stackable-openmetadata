@@ -1,0 +1,43 @@
+# Holds the products on ClickHouse. Stackable has no operator for it, so it is run as Postgres
+# is: one server on a volume of its own. It reads the landing zone with the key of the domain
+# that asks, which the access sync leaves in it.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: clickhouse, namespace: platform}
+spec:
+  selector: {matchLabels: {app: clickhouse}}
+  strategy: {type: Recreate}
+  template:
+    metadata: {labels: {app: clickhouse}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 101, fsGroup: 101, seccompProfile: {type: RuntimeDefault}}
+      enableServiceLinks: false
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:26.8.72.6@sha256:6275ea735c8f48351064f4eb0e043f1ab7a7ce5b13fec2c6bdecc8b500391820
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          env:
+            - {name: CLICKHOUSE_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: env-clickhouse, key: CLICKHOUSE_ADMIN_PASSWORD}}}
+            # Who may log in is in users.xml, not in what the image makes of its own variables.
+            - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
+          ports: [{containerPort: 8123}]
+          readinessProbe: {httpGet: {path: /ping, port: 8123}, periodSeconds: 3}
+          # It takes the limit of its container for the size of the machine.
+          resources: {requests: {memory: 512Mi}, limits: {memory: 1536Mi}}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/clickhouse, subPath: data}
+            - {name: config, mountPath: /etc/clickhouse-server/config.d/platform.xml, subPath: config.xml, readOnly: true}
+            - {name: config, mountPath: /etc/clickhouse-server/users.d/platform.xml, subPath: users.xml, readOnly: true}
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: clickhouse-data}}
+        - {name: config, configMap: {name: clickhouse-files}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: clickhouse-data, namespace: platform}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 2Gi}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: clickhouse, namespace: platform}
+spec: {selector: {app: clickhouse}, ports: [{port: 8123}]}

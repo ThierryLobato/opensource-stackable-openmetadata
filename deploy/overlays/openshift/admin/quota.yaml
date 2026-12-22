@@ -10,7 +10,7 @@ spec:
     requests.cpu: "12"
     requests.memory: 24Gi
     limits.memory: 48Gi
-    requests.storage: 40Gi
+    requests.storage: 50Gi
 ---
 apiVersion: v1
 kind: LimitRange

@@ -7,6 +7,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - platform.yaml
+  - clickhouse.yaml
   - access-sync.yaml
   - trino.yaml
   - airflow.yaml
@@ -15,6 +16,10 @@ resources:
   - dashboard.yaml
   - superset.yaml
 configMapGenerator:
+  # How ClickHouse is set up, the same file as on compose.
+  - name: clickhouse-files
+    namespace: platform
+    files: [../../platform/clickhouse/config.xml, ../../platform/clickhouse/users.xml]
   # What the pod of a product's task looks like; Airflow reads it when it starts one.
   - name: product-task
     namespace: platform

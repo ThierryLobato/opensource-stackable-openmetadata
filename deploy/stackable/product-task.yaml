@@ -45,7 +45,8 @@ spec:
         - {protocol: UDP, port: 5353}
         - {protocol: TCP, port: 5353}
 ---
-# Postgres also holds Airflow's own database, so only a task that builds there reaches it.
+# Postgres also holds Airflow's own database, so only a task that builds or tests there
+# reaches it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: product-task-warehouse, namespace: platform}
@@ -55,6 +56,17 @@ spec:
   egress:
     - to: [{podSelector: {matchLabels: {app: postgres}}}]
       ports: [{protocol: TCP, port: 5432}]
+---
+# ClickHouse, in the same way: only a task that builds or tests there reaches it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: product-task-clickhouse, namespace: platform}
+spec:
+  podSelector: {matchLabels: {app: product-task, egress.platform/clickhouse: "true"}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: clickhouse}}}]
+      ports: [{protocol: TCP, port: 8123}]
 ---
 # The internet over HTTPS, and no private address: not another namespace, not a node, not
 # the cloud's metadata service. For the pods labelled so: the task that fetches

@@ -1,0 +1,218 @@
+"""The DAG the factory gives a product: what each task runs, as whom, and with which keys."""
+
+import re
+import shlex
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from conftest import a_product
+from platform_doubles import DAG, Asset
+
+from vend.product import Engine
+
+Factory = Callable[[], ModuleType]
+TASKS = ("ingest", "dbt_bronze", "dbt_build", "contract_test")
+
+
+def env(dag: DAG, task: str) -> dict[str, str]:
+    return dag.tasks[task].made_with["env"]
+
+
+def connections(dag: DAG, task: str) -> set[str]:
+    """The Airflow connections a task's environment is filled from."""
+    return set(re.findall(r"conn\.(\w+)\.", " ".join(env(dag, task).values())))
+
+
+def reads(root: Path, domain: str, product: str, model: str) -> None:
+    """Make the product's gold model read a model of another product."""
+    [gold] = (root / "dbt" / "models" / domain / product / "gold").glob("*.sql")
+    gold.write_text(gold.read_text() + f"\nLEFT JOIN {{{{ ref('{model}') }}}} USING (id)\n")
+
+
+@pytest.fixture
+def orders(product_factory: Factory, tmp_path: Path) -> DAG:
+    a_product(tmp_path, "sales", "orders")
+    return product_factory().sales__orders
+
+
+def test_a_product_gets_the_four_tasks_in_order(orders: DAG) -> None:
+    assert tuple(orders.tasks) == TASKS
+    assert [orders.tasks[task].then for task in TASKS] == [
+        ["dbt_bronze"],
+        ["dbt_build"],
+        ["contract_test"],
+        [],
+    ]
+    assert orders.made_with["max_active_runs"] == 1
+    assert orders.made_with["catchup"] is False
+    assert orders.made_with["tags"] == ["domain:sales", "product:orders", "engine:duckdb"]
+
+
+def test_a_task_gets_nothing_from_the_worker_but_where_things_are(
+    product_factory: Factory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AIRFLOW__CORE__FERNET_KEY", "k")
+    monkeypatch.setenv("AIRFLOW__DATABASE__SQL_ALCHEMY_CONN", "postgresql://airflow")
+    monkeypatch.setenv("OIDC_PLATFORM_ADMIN_SECRET", "k")
+    monkeypatch.setenv("TRINO_HOST", "trino")
+    a_product(tmp_path, "sales", "orders")
+    dag = product_factory().sales__orders
+    for task in TASKS:
+        assert dag.tasks[task].made_with["append_env"] is False
+        assert not {name for name in env(dag, task) if name.startswith(("AIRFLOW", "OIDC"))}
+        assert env(dag, task)["TRINO_HOST"] == "trino"
+
+
+def test_each_key_reaches_only_the_task_that_needs_it(orders: DAG) -> None:
+    assert connections(orders, "ingest") == {"landing_sales_writer"}
+    assert connections(orders, "dbt_bronze") == {"domain_sales", "landing_sales_reader"}
+    assert connections(orders, "dbt_build") == {"domain_sales", "artifacts_sales"}
+    assert connections(orders, "contract_test") == {"test_sales", "artifacts_sales"}
+    assert "S3_SECRET_KEY" not in env(orders, "dbt_bronze")
+    assert "LANDING_READ_KEY" not in env(orders, "dbt_build")
+
+
+def test_no_task_is_given_anything_of_another_domain(
+    product_factory: Factory, tmp_path: Path
+) -> None:
+    a_product(tmp_path, "sales", "orders")
+    a_product(tmp_path, "finance", "prices")
+    reads(tmp_path, "finance", "prices", "orders__fct_orders")
+    dag = product_factory().finance__prices
+    for task in TASKS:
+        assert not {name for name in connections(dag, task) if "sales" in name}
+        assert all("finance" in name for name in connections(dag, task))
+
+
+@pytest.mark.parametrize(
+    ("engine", "identity", "reads_landing_itself"),
+    [
+        (Engine.DUCKDB, "domain_sales", True),
+        (Engine.SPARK, "domain_sales", True),
+        (Engine.TRINO, "domain_sales", False),
+        (Engine.POSTGRES, "warehouse_sales", False),
+    ],
+)
+def test_a_build_runs_as_the_domain_on_the_engine_of_the_product(
+    product_factory: Factory,
+    tmp_path: Path,
+    engine: Engine,
+    identity: str,
+    reads_landing_itself: bool,
+) -> None:
+    a_product(tmp_path, "sales", "orders", engine)
+    dag = product_factory().sales__orders
+    assert connections(dag, "dbt_build") == {identity, "artifacts_sales"}
+    assert ("landing_sales_reader" in connections(dag, "dbt_bronze")) is reads_landing_itself
+    assert ("WAREHOUSE_PASSWORD" in env(dag, "dbt_bronze")) is (engine is Engine.POSTGRES)
+    assert ("LAKE_CLIENT_SECRET" in env(dag, "dbt_bronze")) is (engine is not Engine.POSTGRES)
+    command = dag.tasks["dbt_bronze"].made_with["bash_command"]
+    assert command.startswith("TRINO_TOKEN=$(") is (engine is Engine.TRINO)
+    assert f"--target {engine.value} " in command
+
+
+def test_a_build_selects_the_layers_of_the_product_and_has_a_target_of_its_own(
+    product_factory: Factory, tmp_path: Path
+) -> None:
+    product = a_product(tmp_path, "sales", "orders")
+    factory = product_factory()
+    words = shlex.split(factory.dbt_command(product, "duckdb", ("silver", "gold")))
+    assert words[:2] == ["dbt", "build"]
+    chosen = words[words.index("--select") + 1 : words.index("--indirect-selection")]
+    assert chosen == ["path:models/sales/orders/silver", "path:models/sales/orders/gold"]
+    assert words[words.index("--indirect-selection") + 1] == "buildable"
+    assert Path(words[words.index("--target-path") + 1]) == (
+        tmp_path / "target" / "sales__orders" / "duckdb"
+    )
+
+
+def test_what_a_source_says_cannot_become_a_command(
+    product_factory: Factory, tmp_path: Path
+) -> None:
+    product = a_product(tmp_path, "sales", "orders")
+    product.spec.source.params["since"] = "2026-01-01; rm -rf / $(whoami)"
+    words = shlex.split(product_factory().ingest_command(product))
+    assert words[-2:] == ["--param", "since=2026-01-01; rm -rf / $(whoami)"]
+    assert words[2:8] == [
+        "--domain",
+        "sales",
+        "--product",
+        "orders",
+        "--base-url",
+        "https://example.test/api",
+    ]
+    assert words[8:10] == ["--resource", "orders"]
+
+
+def test_the_contract_is_tested_as_the_test_identity_on_the_gold_of_the_product(
+    product_factory: Factory, tmp_path: Path
+) -> None:
+    product = a_product(tmp_path, "sales", "orders", Engine.POSTGRES)
+    factory = product_factory()
+    command = factory.contract_command(product)
+    assert command.startswith("DATACONTRACT_TRINO_JWT_TOKEN=$(")
+    here = shlex.join([str(product.contract_path), "warehouse", "sales__gold"])
+    assert here in command
+    tested = env(factory.sales__orders, "contract_test")
+    assert "conn.test_sales.login" in tested["LAKE_CLIENT_ID"]
+    assert "WAREHOUSE_PASSWORD" not in tested
+
+
+def test_artifacts_are_left_also_when_the_command_failed_and_its_outcome_stands(
+    product_factory: Factory, tmp_path: Path
+) -> None:
+    product = a_product(tmp_path, "sales", "orders")
+    command = product_factory().publishing(
+        product, tmp_path / "out", "/duckdb", "manifest.json", after="dbt build"
+    )
+    assert command.startswith("dbt build; status=$?; python ")
+    assert command.endswith("manifest.json && exit $status")
+    assert "sales/orders/duckdb" in command
+
+
+def test_people_see_and_start_only_the_dags_of_their_own_domain(orders: DAG) -> None:
+    assert orders.made_with["access_control"] == {
+        "domain-sales-owner": {"DAGs": {"can_read", "can_edit"}, "DAG Runs": {"can_create"}},
+        "domain-sales-consumer": {"DAGs": {"can_read"}},
+    }
+
+
+def test_a_product_runs_on_its_schedule_and_says_when_it_passed_its_contract(
+    orders: DAG,
+) -> None:
+    assert orders.made_with["schedule"] is None
+    assert orders.tasks["contract_test"].made_with["outlets"] == [Asset("product/sales/orders")]
+    assert all("outlets" not in orders.tasks[task].made_with for task in TASKS[:3])
+    assert orders.tasks["dbt_build"].made_with["retries"] == 1
+
+
+def test_a_product_that_reads_another_starts_when_that_one_passed_and_waits_for_its_right(
+    product_factory: Factory, tmp_path: Path
+) -> None:
+    a_product(tmp_path, "sales", "orders")
+    a_product(tmp_path, "sales", "menu")
+    a_product(tmp_path, "finance", "prices")
+    reads(tmp_path, "sales", "menu", "orders__fct_orders")
+    reads(tmp_path, "finance", "prices", "orders__fct_orders")
+    factory = product_factory()
+    for dag in (factory.sales__menu, factory.finance__prices):
+        assert dag.made_with["schedule"] == [Asset("product/sales/orders")]
+    # Only a reader in another domain waits for a round of the access sync.
+    assert factory.sales__menu.tasks["dbt_build"].made_with["retries"] == 1
+    assert factory.finance__prices.tasks["dbt_build"].made_with["retries"] == 3
+
+
+def test_a_product_that_does_not_load_takes_no_other_dag_down_but_that_of_its_readers(
+    product_factory: Factory, tmp_path: Path
+) -> None:
+    a_product(tmp_path, "sales", "orders")
+    a_product(tmp_path, "sales", "menu")
+    a_product(tmp_path, "finance", "prices")
+    reads(tmp_path, "finance", "prices", "orders__fct_orders")
+    (tmp_path / "products" / "sales" / "orders" / "product.yml").write_text("engine: [")
+    factory = product_factory()
+    assert isinstance(factory.sales__menu, DAG)
+    assert not hasattr(factory, "sales__orders")
+    assert not hasattr(factory, "finance__prices")

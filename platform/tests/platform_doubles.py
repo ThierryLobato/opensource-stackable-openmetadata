@@ -165,3 +165,58 @@ class FakeOpenMetadata:
         if method == "PUT" and isinstance(json, dict) and "name" in json:
             return {**json, "id": f"id-{json['name']}", "fullyQualifiedName": json["name"]}
         return {}
+
+
+@dataclass(frozen=True)
+class Asset:
+    name: str
+
+
+class DAG:
+    """A DAG as the factory describes it: what it was made with, and its tasks."""
+
+    current: "DAG | None" = None
+
+    def __init__(self, **made_with: object) -> None:
+        self.made_with = made_with
+        self.tasks: dict[str, BashOperator] = {}
+
+    def __enter__(self) -> "DAG":
+        DAG.current = self
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        DAG.current = None
+
+
+class BashOperator:
+    def __init__(self, **made_with: object) -> None:
+        self.made_with = made_with
+        self.then: list[str] = []
+        DAG.current.tasks[made_with["task_id"]] = self
+
+    def __rshift__(self, other: "BashOperator") -> "BashOperator":
+        self.then.append(other.made_with["task_id"])
+        return other
+
+
+class Stopped(Exception):
+    """The page stopped, as Streamlit does when there is nothing more to show."""
+
+
+class Page:
+    """What a Streamlit page holds between runs, and what was put on it."""
+
+    def __init__(self) -> None:
+        self.session_state: dict = {}
+        self.query_params: dict = {}
+        self.shown: list[str] = []
+
+    def title(self, text: str) -> None:
+        self.shown.append(text)
+
+    def markdown(self, text: str, **_: object) -> None:
+        self.shown.append(text)
+
+    def stop(self) -> None:
+        raise Stopped

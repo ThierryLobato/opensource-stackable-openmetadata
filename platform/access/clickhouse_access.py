@@ -24,10 +24,8 @@ USER = re.compile(rf"^(?:domain|test)_(?P<domain>{naming.NAME})$")
 TRINO_READER = "trino_reader"
 CATALOG_READER = "catalog_reader"
 # On its own databases a domain may do what dbt needs to build a table, and give no rights.
-BUILDS = (
-    "SHOW, SELECT, INSERT, ALTER, CREATE TABLE, CREATE VIEW, DROP TABLE, DROP VIEW, TRUNCATE, "
-    "OPTIMIZE"
-)
+# CREATE TABLE brings CREATE VIEW with it, whether it is named or not; see close_strays.
+BUILDS = "SHOW, SELECT, INSERT, ALTER, CREATE TABLE, DROP TABLE, DROP VIEW, TRUNCATE, OPTIMIZE"
 # A right someone holds on a gold database or a table in it.
 GOLD_RIGHTS = """
     SELECT DISTINCT database, ifNull(table, ''), coalesce(user_name, role_name)
@@ -96,7 +94,12 @@ def domain_users(domain: str, landing_key: dict[str, str]) -> dict[str, dict[str
         run(f"GRANT {BUILDS} ON {database}.* TO {name}")
         # The catalog lists what there is and reads none of it.
         run(f"GRANT SHOW ON {database}.* TO {CATALOG_READER}")
-    run(f"GRANT SELECT ON {naming.schema(domain, 'gold')}.* TO {TRINO_READER}, {test_name}")
+    run(f"GRANT TABLE ENGINE ON MergeTree TO {name}")
+    gold = naming.schema(domain, "gold")
+    run(f"GRANT SELECT ON {gold}.* TO {test_name}")
+    # On the whole database this would give back what close_strays took.
+    if not any(database == gold for database, _ in strays()):
+        run(f"GRANT SELECT ON {gold}.* TO {TRINO_READER}")
 
     collection = f"landing_{domain}"
     bucket = f"{os.environ['S3_ENDPOINT']}/{os.environ['LANDING_BUCKET']}"
@@ -131,6 +134,30 @@ def retire_users(current: set[str]) -> None:
             run(f"ALTER USER {name} HOST NAME 'none.invalid'")
             run(f"DROP NAMED COLLECTION IF EXISTS landing_{match['domain']}")
             print(f"clickhouse: user {name} can no longer log in, its domain is gone")
+
+
+def strays() -> list[list[str]]:
+    """What stands in a gold database and is not a plain table."""
+    return run(
+        "SELECT database, name FROM system.tables "
+        "WHERE endsWith(database, '__gold') AND engine != 'MergeTree' ORDER BY database, name"
+    )
+
+
+def close_strays() -> list[str]:
+    """Take from Trino everything in gold that is not a plain table; returns what it found.
+
+    A view, and a table made AS merge(...), reads with the rights of whoever queries it, and
+    Trino's user reads the gold of every domain. Who may create a table may create these, so
+    ClickHouse cannot forbid them and they are closed afterwards, every round.
+    """
+    found = []
+    for database, table in strays():
+        name = table.replace("\\", "\\\\").replace("`", "\\`")
+        run(f"REVOKE SELECT ON {database}.`{name}` FROM {TRINO_READER}")
+        print(f"clickhouse: {database}.{table} is not a plain table: Trino does not read it")
+        found.append(f"{database}.{table}")
+    return found
 
 
 def _outsiders() -> set[policy.Right]:

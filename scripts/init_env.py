@@ -3,6 +3,8 @@
 import base64
 import secrets
 import stat
+import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,7 +15,27 @@ KEY_ENCODERS = {
 }
 
 
+SIGNING_KEY = "OPENMETADATA_SIGNING_KEY"
+
+
+def signing_key() -> str:
+    """A key pair of this installation's own: private and public, base64 of DER, with a dot.
+
+    ssh-keygen comes with git on every system this runs on; Python has nothing for RSA.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        file = str(Path(directory) / "key")
+        make = ["ssh-keygen", "-q", "-t", "rsa", "-b", "2048", "-m", "PKCS8", "-N", "", "-f", file]
+        subprocess.run(make, check=True)
+        private = Path(file).read_text()
+        show = ["ssh-keygen", "-e", "-m", "PKCS8", "-f", file]
+        public = subprocess.run(show, check=True, capture_output=True, text=True).stdout
+    return ".".join("".join(pem.strip().splitlines()[1:-1]) for pem in (private, public))
+
+
 def generate(name: str) -> str:
+    if name == SIGNING_KEY:
+        return signing_key()
     if name in KEY_ENCODERS:
         return KEY_ENCODERS[name](secrets.token_bytes(32)).decode()
     return secrets.token_hex(24)

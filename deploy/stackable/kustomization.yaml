@@ -20,6 +20,10 @@ configMapGenerator:
   - name: clickhouse-files
     namespace: platform
     files: [../../platform/clickhouse/config.xml, ../../platform/clickhouse/users.xml]
+  # How OpenMetadata starts with a signing key of its own.
+  - name: openmetadata-start
+    namespace: platform
+    files: [../../platform/catalog/start.sh]
   # What the pod of a product's task looks like; Airflow reads it when it starts one.
   - name: product-task
     namespace: platform

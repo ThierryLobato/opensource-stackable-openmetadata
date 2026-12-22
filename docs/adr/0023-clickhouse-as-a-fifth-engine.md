@@ -51,5 +51,9 @@ the lake and the warehouse.
   through Trino does not get all of its speed.
 - One more server: some 0.2 GB of memory at rest, limited to 1.5 GB on compose.
 - Gap: one server without a replica or a backup, like the other stores here.
-- Gap: ClickHouse sees Trino's user, not the person, as Postgres does (0006).
+- Gap: ClickHouse sees Trino's user, not the person, as Postgres does (0006). That user reads
+  the gold of every domain, and a view reads with its rights. A domain gets no table engine
+  but MergeTree, yet ClickHouse cannot refuse it a view. The access sync closes one to Trino
+  within two minutes and fails its round. A user of Trino per domain would end this; it
+  takes a catalog per domain, which changes the address of every table.
 - Gap: traffic to it is plain HTTP inside the platform's network, as it is to Postgres.

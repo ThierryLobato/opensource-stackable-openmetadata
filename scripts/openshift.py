@@ -341,8 +341,8 @@ def main() -> None:
         sys.exit(f"no kustomization in {source.relative_to(ROOT)}")
     rendered = kubectl("kustomize", "--load-restrictor", "LoadRestrictionsNone", str(source))
     commit = pushed_commit(*repo_source(rendered))
-    if not (ROOT / ".env").exists():
-        run(sys.executable, str(ROOT / "scripts" / "init_env.py"))
+    # Also completes one from an earlier release with the settings that came after.
+    run(sys.executable, str(ROOT / "scripts" / "init_env.py"))
     env = env_file()
     differing = [name for name, value in SETTINGS.items() if env[name] != value]
     if differing:

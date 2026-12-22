@@ -903,6 +903,7 @@ def share_tables(
         ("lake", lambda: share_lake_tables(catalog, warehouse_id, lake, withdraw)),
         ("warehouse", lambda: share_warehouse_tables(in_warehouse, withdraw)),
         ("clickhouse", lambda: clickhouse_access.share_tables(in_clickhouse, withdraw)),
+        ("clickhouse", clickhouse_access.close_strays),
     ):
         try:
             failed += share()

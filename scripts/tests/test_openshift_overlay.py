@@ -262,3 +262,49 @@ def test_the_pod_of_a_product_reaches_neither_airflow_nor_the_kubernetes_api() -
         assert {port["port"] for rule in anywhere for port in rule["ports"]} == {53, 5353}
         warehouse = policies["product-task-warehouse"]["podSelector"]["matchLabels"]
         assert warehouse["egress.platform/warehouse"] == "true"
+
+
+def mebibytes(quantity: str) -> int:
+    number, unit = re.fullmatch(r"(\d+)([MG])i", quantity).groups()
+    return int(number) * (1024 if unit == "G" else 1)
+
+
+def test_the_quota_has_room_for_everything_at_once() -> None:
+    def pod(spec: dict) -> int:
+        def ask(kind: str) -> list[int]:
+            return [
+                mebibytes(c["resources"]["requests"]["memory"])
+                for c in spec.get(kind, [])
+                if "requests" in c.get("resources", {})
+            ]
+
+        return max(sum(ask("containers")), *ask("initContainers"), 0)
+
+    found = [d for d in yaml.safe_load_all(render(OVERLAYS / "openshift")) if d]
+    asked = {}
+    for document in found:
+        kind, name, spec = document["kind"], document["metadata"]["name"], document.get("spec", {})
+        if kind in ("Deployment", "Job"):
+            asked[name] = pod(spec["template"]["spec"])
+        elif kind == "CronJob":
+            asked[name] = pod(spec["jobTemplate"]["spec"]["template"]["spec"])
+        elif kind.endswith("Cluster"):
+            # The operators ask for what they give as limit, plus a small sidecar.
+            for role, given in spec.items():
+                if isinstance(given, dict) and "config" in given:
+                    asked[f"{name} {role}"] = 128 + mebibytes(
+                        given["config"]["resources"]["memory"]["limit"]
+                    )
+    # Every running task is a pod of the executor and, for a product, one of its own.
+    executor = asked.pop("airflow kubernetesExecutors")
+    task = yaml.safe_load((PATCHES.parent / "product-task" / "pod.yaml").read_text())
+    parallel = int(re.search(r'PARALLELISM: "(\d+)"', (BASE / "airflow.yaml").read_text())[1])
+    asked["tasks"] = parallel * (executor + pod(task["spec"]))
+
+    quota = one(OVERLAYS / "openshift" / "admin" / "quota.yaml", "ResourceQuota")["spec"]["hard"]
+    room = mebibytes(quota["requests.memory"])
+    # A tenth is left for a pod that is replaced while the old one still runs.
+    assert sum(asked.values()) <= 0.9 * room, asked
+    claims = [d for d in found if d["kind"] == "PersistentVolumeClaim"]
+    storage = sum(mebibytes(c["spec"]["resources"]["requests"]["storage"]) for c in claims)
+    assert storage <= mebibytes(quota["requests.storage"])

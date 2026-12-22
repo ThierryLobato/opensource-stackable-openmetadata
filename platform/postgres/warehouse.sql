@@ -119,3 +119,42 @@ END;
 $$;
 ALTER FUNCTION landing.load(text, text) OWNER TO landing_loader;
 REVOKE ALL ON FUNCTION landing.load(text, text) FROM PUBLIC;
+
+-- Trino reads the gold of every domain with one role. A view or a function runs with the
+-- rights of whoever reads it, so one made by a domain would read the gold of another domain
+-- through Trino. A domain therefore makes tables and nothing else, and gives no rights; the
+-- loading function is the exception, because it runs as the loader.
+CREATE OR REPLACE FUNCTION landing.only_tables() RETURNS event_trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF session_user ~ '^(domain|test)_' AND current_user <> 'landing_loader' AND tg_tag NOT IN (
+        'CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO', 'ALTER TABLE', 'DROP TABLE',
+        'CREATE INDEX', 'ALTER INDEX', 'DROP INDEX', 'COMMENT', 'CREATE SCHEMA',
+        'DROP VIEW', 'DROP MATERIALIZED VIEW', 'DROP FUNCTION', 'DROP RULE', 'DROP POLICY'
+    ) THEN
+        RAISE EXCEPTION 'a domain makes tables only, not: %', tg_tag
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+END;
+$$;
+DROP EVENT TRIGGER IF EXISTS only_tables;
+CREATE EVENT TRIGGER only_tables ON ddl_command_start EXECUTE FUNCTION landing.only_tables();
+
+-- What a domain made before this rule stays, and Trino no longer reads it.
+DO $$
+DECLARE
+    stray record;
+BEGIN
+    FOR stray IN
+        SELECT c.oid::regclass AS name
+        FROM pg_class AS c
+        JOIN pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE right(n.nspname, 6) = '__gold'
+            AND (c.relkind IN ('v', 'm', 'f') OR c.relrowsecurity)
+            AND has_table_privilege('trino_reader', c.oid, 'SELECT')
+    LOOP
+        EXECUTE format('REVOKE ALL ON %s FROM trino_reader', stray.name);
+        RAISE WARNING '% is not a plain table: Trino no longer reads it', stray.name;
+    END LOOP;
+END;
+$$;

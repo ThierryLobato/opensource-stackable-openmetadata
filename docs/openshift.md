@@ -16,7 +16,7 @@ with an Ingress in place of Routes. This one changes only what OpenShift does di
 - An OpenShift version that Stackable 26.11 supports, without FIPS mode: neither the
   Stackable operators nor the Apache products are FIPS-compliant.
 - Nodes of one architecture: the images are built for the one the nodes report.
-- Room in one namespace, `platform`. Its quota asks at most 12 CPU and 24 GiB of memory
+- Room in one namespace, `platform`. Its quota asks at most 12 CPU and 32 GiB of memory
   requested, 48 GiB of memory as limit, and 50 GiB of storage. A single node of 16 vCPU
   and 48 GB is the least to try it on.
 - A default storage class for `ReadWriteOnce` claims that can be mounted by a pod with

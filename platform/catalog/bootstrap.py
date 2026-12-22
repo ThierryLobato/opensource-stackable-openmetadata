@@ -135,7 +135,11 @@ def sync_bot_token(admin: str) -> str:
         method="PUT",
     )
     call("/bots", admin, {"name": BOT, "botUser": BOT}, method="PUT")
-    return call(f"/users/auth-mechanism/{user['id']}", admin)["config"]["JWTToken"]
+    # A new token every time: the one the bot has may be near its end, or signed with a key
+    # that is no longer used.
+    return call(
+        f"/users/generateToken/{user['id']}", admin, {"JWTTokenExpiry": TOKEN_DAYS}, method="PUT"
+    )["JWTToken"]
 
 
 def store(token: str) -> None:

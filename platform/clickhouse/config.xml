@@ -11,6 +11,11 @@
     <remote_url_allow_hosts>
         <host>s3</host>
     </remote_url_allow_hosts>
+    <!-- A table of any other kind can read elsewhere with the rights of whoever queries it; a
+         domain is given MergeTree and nothing else. -->
+    <access_control_improvements>
+        <table_engines_require_grant>true</table_engines_require_grant>
+    </access_control_improvements>
     <logger>
         <level>warning</level>
         <console>1</console>

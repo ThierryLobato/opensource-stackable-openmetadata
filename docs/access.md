@@ -173,6 +173,22 @@ identity provider does not know. Removing a group withdraws its rights; schemas 
 are never dropped. `uv run vend codeowners --org <organisation>` prints a CODEOWNERS file
 that makes each domain's owner group the reviewer of its products.
 
+### A realm from an earlier release
+
+The realm is imported once, when the identity provider first starts. What a later release
+changes in `platform/keycloak/realm.json` does not reach a realm that already runs:
+
+```bash
+uv run poe update-realm
+```
+
+It signs in as the realm's administrator, as `add-domain` does, and sets what is the
+platform's own: the addresses a browser may come back to, the groups
+of the platform's service accounts and the realm's switches. It adds a membership and
+takes none away, because the identity provider says who is in a group. `uv run poe health`
+names what is behind, without an administrator's right: it asks for a redirect address as
+a browser would and reads the groups with the client that may only look.
+
 ## Classifying columns
 
 Every column in a contract carries a `classification`: `public`, `internal`,

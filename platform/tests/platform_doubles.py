@@ -1,7 +1,10 @@
 """Stand-ins for what the scripts of the platform talk to."""
 
 import re
+from dataclasses import dataclass
 from urllib.parse import urlsplit
+
+from vend.product import Engine
 
 
 class FakeCatalog:
@@ -87,3 +90,78 @@ class FakeCatalog:
             self.users[body["id"]] = body["name"]
             return {}
         raise AssertionError(f"unexpected call {method} {path}")
+
+
+@dataclass(frozen=True)
+class Sent:
+    method: str
+    path: str
+    params: dict
+    json: object
+    data: bytes | None
+
+
+class FakeOpenMetadata:
+    """Holds tables as an ingestion left them, and keeps everything that was sent to it.
+
+    An entity that is asked for by name exists, unless the caller accepts that it does not.
+    What is written is answered with an id, and is not applied to what is held: a test
+    reads what was sent.
+    """
+
+    def __init__(self) -> None:
+        self.held: dict[str, dict] = {}
+        self.answers: dict[tuple[str, str], dict] = {}
+        self.sent: list[Sent] = []
+
+    def add_table(
+        self, address: str, columns: dict[str, list[dict]] | None = None, tags: tuple[str, ...] = ()
+    ) -> dict:
+        name = address.rsplit(".", 1)[-1]
+        self.held[f"t-{name}"] = {
+            "id": f"t-{name}",
+            "name": name,
+            "fullyQualifiedName": address,
+            "columns": [{"name": c, "tags": found} for c, found in (columns or {}).items()],
+            "tags": [{"tagFQN": tag} for tag in tags],
+        }
+        return self.held[f"t-{name}"]
+
+    def tables(self, engine: Engine, schema: str) -> list[dict]:
+        within = f"{engine.value}.{engine.catalog}.{schema}."
+        return [t for t in self.held.values() if t["fullyQualifiedName"].startswith(within)]
+
+    def wrote(self, method: str, path: str) -> list[Sent]:
+        """What was sent with this method to a path that starts like this."""
+        return [one for one in self.sent if one.method == method and one.path.startswith(path)]
+
+    def put(self, path: str, body: dict) -> dict:
+        return self.call("PUT", path, json=body)
+
+    def call(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict | None = None,
+        json: object = None,
+        data: bytes | None = None,
+        content_type: str = "application/json",
+        accept: tuple[int, ...] = (),
+    ) -> dict:
+        self.sent.append(Sent(method, path, params or {}, json, data))
+        if (method, path) in self.answers:
+            return self.answers[(method, path)]
+        name = path.rsplit("/", 1)[-1]
+        if method == "GET" and path.startswith("/tables/name/"):
+            return next(t for t in self.held.values() if t["fullyQualifiedName"] == name)
+        if method == "GET" and path.startswith("/tables/"):
+            return self.held[name]
+        if method == "GET":
+            return {} if 404 in accept else {"id": f"id-{name}", "name": name}
+        if method == "PUT" and path == "/dataContracts/odcs/yaml":
+            of = params["objectName"]
+            return {"id": f"c-{of}", "fullyQualifiedName": f"contract.{of}"}
+        if method == "PUT" and isinstance(json, dict) and "name" in json:
+            return {**json, "id": f"id-{json['name']}", "fullyQualifiedName": json["name"]}
+        return {}

@@ -17,6 +17,9 @@ from types import ModuleType
 
 import pytest
 
+from vend import scaffold
+from vend.product import Engine, Product, load_product
+
 PLATFORM = Path(__file__).resolve().parents[1]
 
 
@@ -37,7 +40,14 @@ def _stand_ins() -> dict[str, ModuleType]:
     botocore.exceptions = types.ModuleType("botocore.exceptions")
     botocore.exceptions.BotoCoreError = type("BotoCoreError", (Exception,), {})
     botocore.exceptions.ClientError = type("ClientError", (Exception,), {})
+    metadata = types.ModuleType("metadata")
+    metadata.workflow = types.ModuleType("metadata.workflow")
+    metadata.workflow.metadata = types.ModuleType("metadata.workflow.metadata")
+    metadata.workflow.metadata.MetadataWorkflow = type("MetadataWorkflow", (), {})
     return {
+        "metadata": metadata,
+        "metadata.workflow": metadata.workflow,
+        "metadata.workflow.metadata": metadata.workflow.metadata,
         "psycopg": psycopg,
         "psycopg.sql": psycopg.sql,
         "boto3": types.ModuleType("boto3"),
@@ -73,3 +83,40 @@ def access_sync(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Mod
         PRODUCTS_DIR=str(tmp_path / "products"),
         KUBERNETES_NAMESPACE="",
     )
+
+
+def a_product(root: Path, domain: str, name: str, engine: Engine = Engine.DUCKDB) -> Product:
+    """A freshly scaffolded product under this root, loaded."""
+    scaffold.create(
+        scaffold.ScaffoldRequest(
+            domain=domain,
+            product=name,
+            base_url="https://example.test/api",
+            resources=[name],
+            key="id",
+            engine=engine,
+        ),
+        root,
+    )
+    return load_product(root / "products" / domain / name)
+
+
+@pytest.fixture
+def catalog_sync(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[ModuleType]:
+    """The catalog sync, with a repository of its own as the platform directory."""
+    (tmp_path / "products").mkdir()
+    module = load(
+        "catalog/sync.py",
+        monkeypatch,
+        PLATFORM_DIR=str(tmp_path),
+        DBT_TARGET_DIR=str(tmp_path / "target"),
+        OPENMETADATA_URL="http://openmetadata.test",
+        OPENMETADATA_TOKEN="t",
+    )
+    yield module
+    module.BUILDERS.clear()
+
+
+@pytest.fixture
+def bootstrap(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
+    yield load("catalog/bootstrap.py", monkeypatch, OPENMETADATA_URL="http://openmetadata.test")

@@ -194,6 +194,36 @@ def domain(
     typer.echo(f"domain {name} is {'in place' if created else 'already complete'}")
 
 
+idp_app = typer.Typer(help="The local identity provider.", no_args_is_help=True)
+app.add_typer(idp_app, name="idp")
+
+
+@idp_app.command()
+def update(root: Root = Path(".")) -> None:
+    """Bring a realm that already runs in line with platform/keycloak/realm.json.
+
+    A realm is imported once, so run this after pulling a release that changed it. Sets
+    where a browser may come back to, the groups of the platform's service accounts and
+    the realm's switches; it takes no membership away. Signs in as the realm's
+    administrator, as `vend domain` does, and reads the browser addresses from the same
+    settings the identity provider was started with.
+    """
+    url = os.environ.get("VEND_IDP_URL", "http://localhost:8082")
+    token = idp_admin.admin_token(
+        url, os.environ.get("VEND_IDP_ADMIN", "admin"), os.environ["KEYCLOAK_ADMIN_PASSWORD"]
+    )
+    realm = idp_admin.Realm(url, os.environ.get("VEND_IDP_REALM", "platform"), token)
+    wanted = json.loads((root / "platform" / "keycloak" / "realm.json").read_text())
+    try:
+        changed = idp_admin.update_realm(realm, wanted, os.environ)
+    except RuntimeError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    for line in changed:
+        typer.echo(f"set  {line}")
+    typer.echo(f"the realm {'is now' if changed else 'was already'} as realm.json has it")
+
+
 @app.command()
 def validate(
     root: Root = Path("."),

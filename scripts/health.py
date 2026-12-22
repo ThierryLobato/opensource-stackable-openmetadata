@@ -11,7 +11,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from vend import sync_status
+from vend import idp, idp_admin, sync_status
 
 ROOT = Path(__file__).resolve().parent.parent
 DBT_TARGETS = ("duckdb", "trino", "spark", "postgres")
@@ -85,6 +85,39 @@ def one_issuer(env: dict[str, str]) -> bool:
     if set(names) != {realm}:
         print(f"issuers {sorted(set(names))}, expected only {realm}")
     return set(names) == {realm}
+
+
+def realm_is_current(env: dict[str, str]) -> bool:
+    """The realm is imported once; one from an earlier release lacks what came after.
+
+    Looked at without an administrator's right: the redirect addresses as a browser
+    meets them, the memberships with the client that may only read groups.
+    """
+    url = f"http://localhost:{env.get('KEYCLOAK_PORT', '8082')}"
+    wanted = json.loads((ROOT / "platform" / "keycloak" / "realm.json").read_text())
+    try:
+        behind = [
+            f"{client} accepts an address realm.json does not name"
+            for client in idp_admin.open_redirects(url, "platform", wanted, env)
+        ]
+        members = idp.group_members(
+            url, "platform", "domain-reader", env["OIDC_DOMAIN_READER_SECRET"]
+        )
+    except (urllib.error.URLError, OSError) as error:
+        print(f"{url}: {error}")
+        return False
+    behind += [
+        f"{user['username']} is not in {group}"
+        for user in wanted["users"]
+        if user["username"].startswith(idp_admin.SERVICE_ACCOUNT)
+        for group in (path.rsplit("/", 1)[-1] for path in user.get("groups", []))
+        if user["username"] not in members.get(group, [])
+    ]
+    for line in behind:
+        print(line)
+    if behind:
+        print("the realm is behind realm.json; run: uv run poe update-realm")
+    return not behind
 
 
 def airflow_healthy() -> bool:
@@ -377,6 +410,7 @@ def main() -> int:
         ),
         ("trino", lambda: compose_ok("trino", "curl", "-sf", "http://localhost:8080/v1/info")),
         ("identity provider: one issuer under every name", lambda: one_issuer(env)),
+        ("identity provider: the realm is as realm.json has it", lambda: realm_is_current(env)),
         ("lakekeeper", lambda: http_ok(f"http://localhost:{env['LAKEKEEPER_PORT']}/health")),
         ("object storage", lambda: compose_ok("s3", "mc", "ready", "local")),
         *((f"dbt target {target}", dbt_check(target)) for target in DBT_TARGETS),

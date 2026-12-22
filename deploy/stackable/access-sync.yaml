@@ -63,6 +63,10 @@ spec:
                 - {name: WAREHOUSE_DB_PASSWORD, valueFrom: {secretKeyRef: {name: env-access-sync, key: WAREHOUSE_DB_PASSWORD}}}
                 - {name: WAREHOUSE_ROLE_KEY, valueFrom: {secretKeyRef: {name: env-access-sync, key: WAREHOUSE_ROLE_KEY}}}
                 - {name: WAREHOUSE_CATALOG_PASSWORD, valueFrom: {secretKeyRef: {name: env-access-sync, key: WAREHOUSE_CATALOG_PASSWORD}}}
+                - {name: CLICKHOUSE_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: env-access-sync, key: CLICKHOUSE_ADMIN_PASSWORD}}}
+                - {name: CLICKHOUSE_ROLE_KEY, valueFrom: {secretKeyRef: {name: env-access-sync, key: CLICKHOUSE_ROLE_KEY}}}
+                - {name: CLICKHOUSE_TRINO_PASSWORD, valueFrom: {secretKeyRef: {name: env-access-sync, key: CLICKHOUSE_TRINO_PASSWORD}}}
+                - {name: CLICKHOUSE_CATALOG_PASSWORD, valueFrom: {secretKeyRef: {name: env-access-sync, key: CLICKHOUSE_CATALOG_PASSWORD}}}
                 - {name: AIRFLOW__CORE__AUTH_MANAGER, value: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager}
                 - {name: AIRFLOW__CORE__LOAD_EXAMPLES, value: "false"}
                 - {name: METADATA_DATABASE_USERNAME, valueFrom: {secretKeyRef: {name: airflow-db, key: username}}}

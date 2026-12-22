@@ -6,12 +6,13 @@ Status: Accepted (2026-12-17)
 
 Access for people is decided at the front: Trino asks the policy engine, which knows the
 person's groups from the identity provider and the classification of every column from
-the contracts. Superset, the apps and the contract test all go through Trino.
+the contracts. Superset and the apps all go through Trino. The contract test did too, until
+[0024](0024-the-contract-is-tested-on-the-engine-that-built-it.md).
 
 ## Decision
 
-Trino gets a read-only catalog `warehouse` on the Postgres connector. People, Superset
-and the contract test read a Postgres product there, under the same policy as the lake.
+Trino gets a read-only catalog `warehouse` on the Postgres connector. People and
+Superset read a Postgres product there, under the same policy as the lake.
 Nobody but the domain's own tasks logs in to Postgres itself.
 
 ## Alternatives
@@ -21,7 +22,8 @@ Nobody but the domain's own tasks logs in to Postgres itself.
 
 ## Consequences
 
-- One access model for every engine.
+- One access model for every engine. ClickHouse has a catalog `clickhouse` in the same way
+  ([0023](0023-clickhouse-as-a-fifth-engine.md)).
 - Gap: Postgres does not see the person, only Trino's role. That role can read the gold
   schemas and nothing else, so the safety net at the data side is coarse: it separates
   layers, not people.

@@ -22,6 +22,7 @@ REACHES = {
 REACHES_NOT = {
     "Airflow": ("airflow-webserver", 8080),
     "Postgres, where Airflow keeps its connections": ("postgres", 5432),
+    "ClickHouse, for a task that does not build there": ("clickhouse", 8123),
     "the Kubernetes API": ("kubernetes.default", 443),
     "OpenMetadata": ("openmetadata-server", 8585),
     "Superset": ("superset-node", 8088),

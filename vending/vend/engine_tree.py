@@ -4,7 +4,7 @@ The one place this is written down. The command line asks these questions, `vend
 compares a product's recorded answers with its engine, the catalog shows every engine with
 the same text, and the README is generated from it.
 
-The four engines are equals: none is the fallback and none is prescribed. The tree is walked
+The five engines are equals: none is the fallback and none is prescribed. The tree is walked
 from the top and the first step that holds names the engine: first what only one engine can
 do, then what a team already has, then the size of the work. The tree advises; the team
 that owns the product decides.
@@ -77,7 +77,7 @@ class Advice:
 LAKE_FORMAT = "Iceberg tables on Parquet files, in the lake"
 # Asked for often enough to answer where the choice is made.
 NOT_OFFERED = (
-    "Delta Lake is not offered: the catalog of the lake speaks Iceberg only, and of the four "
+    "Delta Lake is not offered: the catalog of the lake speaks Iceberg only, and of the five "
     "engines only Spark and Trino write Delta in full. Both formats keep the data in Parquet."
 )
 WHOLE = "whole, so only where the reading domain holds the right to all its columns and rows"
@@ -88,7 +88,8 @@ PLATFORM = (
     "own config says so: every engine can, adding and changing rows on a unique key, and the "
     "table then stays the same table.",
     "A table built anew is a new table on DuckDB, Trino and Postgres; Spark replaces it and "
-    "keeps it. A pipeline of another domain that reads a new table directly gets it back in "
+    "keeps it, and on ClickHouse the right to read goes by the name of the table and stays. "
+    "A pipeline of another domain that reads a new table directly gets it back in "
     "the next round of the access sync, up to two minutes later; its DAG retries for that.",
 )
 
@@ -114,28 +115,36 @@ LIMITS = (
         "in_the_lake",
         "the tables must be in the lake, as Iceberg",
         "Must the tables be in the lake, as Iceberg?",
-        (Engine.POSTGRES,),
-        "Postgres keeps its tables in the database `warehouse`",
+        (Engine.POSTGRES, Engine.CLICKHOUSE),
+        "each keeps its tables itself: Postgres in the database `warehouse`, ClickHouse in its "
+        "own format",
     ),
     Limit(
         "reads_lake",
         "the product reads tables of other products that are kept in the lake",
         "Does the product read tables of other products that are kept in the lake?",
-        (Engine.POSTGRES,),
-        "a model on Postgres reads only the warehouse, in its own domain as in another",
+        (Engine.POSTGRES, Engine.CLICKHOUSE),
+        "a model on either reads only the store of its own engine, in its own domain as in another",
     ),
     Limit(
         "reads_warehouse",
         "the product reads tables of other products that are kept in the warehouse",
         "Does the product read tables of other products that are kept in the warehouse?",
-        (Engine.DUCKDB, Engine.TRINO, Engine.SPARK),
-        "a model on a lake engine reads only the lake, in its own domain as in another",
+        (Engine.DUCKDB, Engine.TRINO, Engine.SPARK, Engine.CLICKHOUSE),
+        "a model on another engine reads only its own store, in its own domain as in another",
+    ),
+    Limit(
+        "reads_clickhouse",
+        "the product reads tables of other products that are kept in ClickHouse",
+        "Does the product read tables of other products that are kept in ClickHouse?",
+        (Engine.DUCKDB, Engine.TRINO, Engine.SPARK, Engine.POSTGRES),
+        "a model on another engine reads only its own store, in its own domain as in another",
     ),
     Limit(
         "other_domain_partly",
         "it reads another domain's table without the right to all its columns and rows",
         "Does it read another domain's table without the right to all its columns and rows?",
-        (Engine.DUCKDB, Engine.SPARK, Engine.POSTGRES),
+        (Engine.DUCKDB, Engine.SPARK, Engine.POSTGRES, Engine.CLICKHOUSE),
         "they read a table straight from where it is stored, where nothing masks a column "
         "or leaves out a row; only Trino reads through the policy engine",
     ),
@@ -151,7 +160,7 @@ PROFILES = {
                 "runs_often",
                 "it runs at least once an hour, so start-up time counts",
                 "Does it run at least once an hour, so that start-up time counts?",
-                "the fastest start of the four: it runs inside the task, with no server or "
+                "the fastest start of the five: it runs inside the task, with no server or "
                 "session to start",
             ),
             Strength(
@@ -191,7 +200,7 @@ PROFILES = {
         ),
         "`merge` on a unique key, with `views_enabled=false`: the catalog of the lake takes no "
         "view from Trino",
-        ("Shares the one Trino node with the contract tests and with the people who query.",),
+        ("Shares the one Trino node with the people who query.",),
     ),
     Engine.SPARK: Profile(
         "Spark",
@@ -242,6 +251,33 @@ PROFILES = {
             "Shares a server with the platform's own databases here.",
         ),
     ),
+    Engine.CLICKHOUSE: Profile(
+        "ClickHouse",
+        "Tables of ClickHouse itself, column by column and sorted on the key the model names",
+        f"Tables in ClickHouse, {WHOLE}",
+        (
+            Strength(
+                "aggregates_many_rows",
+                "it counts and sums over very many rows, by time or by group",
+                "Does it count and sum over very many rows, by time or by group?",
+                "built for totals over very many rows: it reads only the columns a query names",
+            ),
+            Strength(
+                "events_over_time",
+                "it keeps a growing stream of events, clicks or measurements",
+                "Does it keep a growing stream of events, clicks or measurements?",
+                "takes in large numbers of new rows quickly and keeps them small on disk",
+            ),
+        ),
+        "`legacy` on a unique key, which copies the table and swaps it in one step; "
+        "`delete+insert` is lighter on a large table, but readers miss rows until it is done",
+        (
+            "People read it through Trino, which hands over simple totals and does the rest "
+            "itself; a product on another engine does not read it.",
+            "Meant for adding rows: changing or deleting single rows is slow.",
+            "Keeps a time to the second where people read it: Trino does not read its finer types.",
+        ),
+    ),
 }
 
 STRENGTHS = tuple(strength for profile in PROFILES.values() for strength in profile.strengths)
@@ -262,7 +298,15 @@ TREE = (
         ("reads_warehouse", "in_postgres", "postgres_tools"),
         Engine.POSTGRES,
         "its tables are in Postgres itself",
-        unless=("in_the_lake", "reads_lake"),
+        unless=("in_the_lake", "reads_lake", "reads_clickhouse"),
+    ),
+    Step(
+        "Does it read tables in ClickHouse, or does it total very many rows<br/>"
+        "or keep a stream of events, and needs no lake?",
+        ("reads_clickhouse", "aggregates_many_rows", "events_over_time"),
+        Engine.CLICKHOUSE,
+        "built for totals over<br/>very many rows",
+        unless=("in_the_lake", "reads_lake", "reads_warehouse"),
     ),
     Step(
         "Is there Spark code or a Spark cluster to come,<br/>"
@@ -386,7 +430,7 @@ def explain(advice: Advice) -> str:
         lines += ["", f"what holds for every product on {PROFILES[advice.engine].title}:"]
         lines += [f"  - {text}" for text in PROFILES[advice.engine].always]
     lines += ["", "what holds on every engine:", *(f"  - {text}" for text in PLATFORM)]
-    lines += ["", "the choice stays with the team: --engine takes any of the four"]
+    lines += ["", "the choice stays with the team: --engine takes any of the five"]
     return "\n".join(lines)
 
 
@@ -412,6 +456,7 @@ COLOURS = {
     Engine.TRINO.value: ("#fbcfe8", "#be185d", "#4a0a26"),
     Engine.SPARK.value: ("#fed7aa", "#c2410c", "#431407"),
     Engine.POSTGRES.value: ("#bbf7d0", "#15803d", "#052e13"),
+    Engine.CLICKHOUSE.value: ("#ddd6fe", "#6d28d9", "#2e1065"),
 }
 
 

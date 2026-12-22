@@ -60,3 +60,4 @@ spec:
         - {name: TRINO_PORT, value: "8443"}
         - {name: TRINO_CA, value: /opt/platform/tls/ca.crt}
         - {name: WAREHOUSE_HOST, value: postgres}
+        - {name: CLICKHOUSE_HOST, value: clickhouse}

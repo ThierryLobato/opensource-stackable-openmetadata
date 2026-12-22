@@ -29,7 +29,7 @@ unit tests.
 | Contracts | every data contract lints |
 | Access rules | the tests of the Trino rules pass, and the rules are strict, formatted Rego |
 | Shell scripts and workflows | shellcheck on the init scripts, actionlint on the workflows |
-| Images, dbt project and DAGs | the compose file is valid; every overlay and cluster directory renders and keeps nothing of another kind of cluster; all images build; dbt parses on all four engines; every product becomes a DAG |
+| Images, dbt project and DAGs | the compose file is valid; every overlay and cluster directory renders and keeps nothing of another kind of cluster; all images build; dbt parses on all five engines; every product becomes a DAG |
 | The platform starts and passes its health check | the quickstart from nothing, with the catalog and Superset, and then `uv run poe health`: every service, a dbt connection per engine as a domain's pipeline, the access sync, and the least-privilege probes |
 
 Not covered, so checked by hand before a change that touches it:
@@ -55,8 +55,9 @@ There are three lockfiles: `uv.lock` for the tooling in this repository and
 `pyproject.toml`, run `uv run poe lock`.
 
 Measured shortly after a run of all products: about 3.9 GB of memory in total, and 5.9 GB
-with the catalog profile. Trino is limited to 2 GB, Keycloak to 1 GB, Elasticsearch to 1.5 GB,
+with the catalog profile. That was before ClickHouse, which takes some 0.2 GB at rest and is limited to 1.5 GB.
+Trino is limited to 2 GB, Keycloak to 1 GB, Elasticsearch to 1.5 GB,
 OpenMetadata to 2 GB and the Airflow scheduler, in which the tasks run, to 4 GB. Airflow runs
 two tasks at once (`AIRFLOW_PARALLELISM` in `.env`); without that, four products at once
-filled a Docker of 8 GB. The Airflow image is 4.7 GB because it carries dbt with three
+filled a Docker of 8 GB. The Airflow image is 4.7 GB because it carries dbt with five
 adapters, DuckDB, PySpark, a JVM and the Iceberg jars.

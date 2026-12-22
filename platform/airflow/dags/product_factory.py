@@ -1,7 +1,8 @@
 """One DAG per data product, derived from products/<domain>/<product>/product.yml.
 
 Each DAG has the same four tasks: land the source data, build bronze and then silver and
-gold with dbt on the product's engine, and check the result against its contract.
+gold with dbt on the product's engine, and check the result against its contract on that
+same engine.
 
 What a product brings is code, so on Kubernetes each task runs in a pod of its own that
 has nothing of Airflow and only the Secrets it needs; the task in Airflow starts that pod
@@ -68,6 +69,9 @@ SECRET_KEYS = {
     "password": "clientSecret",  # pragma: allowlist secret
     "extra_dejson.session_token": "session_token",
 }
+# The engines that keep their tables themselves: a domain logs in there with a user of its
+# own. The name is that of the connection, of the variables and of the way out of the pod.
+OWN_STORE = {Engine.POSTGRES: "warehouse", Engine.CLICKHOUSE: "clickhouse"}
 # Variable to the connection and the field of it that fill it.
 Keys = dict[str, tuple[str, str]]
 
@@ -113,8 +117,10 @@ def pod_task(
     from airflow.providers.cncf.kubernetes.secret import Secret
 
     # The network policies go by these: only who loads a source reaches the internet, only
-    # who builds in the warehouse reaches Postgres.
-    reach = {"internet": internet, "warehouse": "WAREHOUSE_USER" in keys}
+    # who builds or tests in the warehouse or in ClickHouse reaches that one.
+    reach = {"internet": internet} | {
+        store: f"{store.upper()}_USER" in keys for store in OWN_STORE.values()
+    }
     return KubernetesPodOperator(
         task_id=task_id,
         name=f"{product.dag_id}-{task_id}".replace("_", "-"),
@@ -195,34 +201,17 @@ def with_trino_token(variable: str, command: str) -> str:
 
 
 def contract_command(product: Product) -> str:
-    result = TARGET / product.dag_id / "contract_test.json"
-    test = shlex.join(
+    # On the product's own engine, whatever server the contract names, so a product needs no
+    # other engine to run.
+    return shlex.join(
         [
-            "datacontract",
-            "test",
-            "--server",
-            "trino",
-            "--output",
-            str(result),
-            "--output-format",
-            "json",
-        ]
-    )
-    # The test runs on a copy whose server is this environment's Trino, the catalog of the
-    # product's engine and the product's own gold schema, whatever the contract says.
-    here = shlex.join(
-        [
-            "python",
-            str(PLATFORM / "access" / "contract_here.py"),
+            PYTHON,
+            str(PLATFORM / "access" / "check_contract.py"),
             str(product.contract_path),
-            product.spec.engine.catalog,
+            product.spec.engine.value,
             product.schema("gold"),
+            str(TARGET / product.dag_id / "contract_test.json"),
         ]
-    )
-    # In a pod of its own nothing has made the directory yet.
-    ready = shlex.join(["mkdir", "-p", str(result.parent)])
-    return with_trino_token(
-        "DATACONTRACT_TRINO_JWT_TOKEN", f'{ready} && contract=$({here}) && {test} "$contract"'
     )
 
 
@@ -250,10 +239,20 @@ def storage_key(prefix: str, connection: str) -> Keys:
     }
 
 
-def lake_identity(connection: str) -> Keys:
+def engine_identity(product: Product, role: str) -> Keys:
+    """Who the domain is on the product's engine, as its pipeline or as its contract test."""
+    store = OWN_STORE.get(product.spec.engine)
+    if store is None:
+        connection = f"{role}_{product.domain}"
+        return {
+            "LAKE_CLIENT_ID": (connection, "login"),
+            "LAKE_CLIENT_SECRET": (connection, "password"),
+        }
+    connection = naming.store_connection(store, product.domain, role)
     return {
-        "LAKE_CLIENT_ID": (connection, "login"),
-        "LAKE_CLIENT_SECRET": (connection, "password"),
+        f"{store.upper()}_HOST": (connection, "host"),
+        f"{store.upper()}_USER": (connection, "login"),
+        f"{store.upper()}_PASSWORD": (connection, "password"),
     }
 
 
@@ -305,20 +304,13 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
             retries=2,
         )
         # The product's own engine builds all three layers, as the product's domain: the
-        # catalog, or the warehouse for a product on Postgres, refuses writes outside it.
+        # catalog, or the store of the engine itself, refuses writes outside it.
         engine = product.spec.engine
-        if engine is Engine.POSTGRES:
-            role = f"warehouse_{product.domain}"
-            identity: Keys = {
-                "WAREHOUSE_HOST": (role, "host"),
-                "WAREHOUSE_USER": (role, "login"),
-                "WAREHOUSE_PASSWORD": (role, "password"),
-            }
-        else:
-            identity = lake_identity(f"domain_{product.domain}")
+        identity = engine_identity(product, "domain")
         # DuckDB and Spark run inside the task and read the landing zone themselves, with the
         # read-only key of the product's domain, which only the bronze task receives. Trino
-        # and Postgres are servers that read it with a key of their own.
+        # and Postgres are servers that read it with a key of their own; in ClickHouse the
+        # access sync keeps the domain's key, where the domain can use it and not see it.
         landing_key = (
             storage_key("LANDING_READ", f"landing_{product.domain}_reader")
             if engine in (Engine.DUCKDB, Engine.SPARK)
@@ -361,13 +353,9 @@ def build_dag(product: Product, upstream: list[Product]) -> DAG:
                 "contract_test.json",
                 after=contract_command(product),
             ),
-            # The domain's own test identity: it reads this domain's gold as the contract
-            # describes it and can change nothing.
-            lake_identity(f"test_{product.domain}") | artifacts_key,
-            {
-                "DATACONTRACT_TRINO_AUTHENTICATION": "jwt",
-                "REQUESTS_CA_BUNDLE": os.environ.get("TRINO_CA", ""),
-            },
+            # The domain's own test identity on that engine: it reads this domain's gold as
+            # the contract describes it and can change nothing.
+            engine_identity(product, "test") | artifacts_key,
             outlets=[asset(product)],
         )
         ingest >> dbt_bronze >> dbt_build >> contract_test

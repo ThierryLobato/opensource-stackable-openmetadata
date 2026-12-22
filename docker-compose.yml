@@ -233,6 +233,29 @@ services:
       - ./platform/s3/init.sh:/init.sh:ro
     entrypoint: ["/bin/sh", "/init.sh"]
 
+  # Holds the products on ClickHouse. It reads the landing zone with the key of the domain
+  # that asks, which the access sync leaves in it.
+  clickhouse:
+    restart: unless-stopped
+    image: clickhouse/clickhouse-server:26.8.72.6@sha256:6275ea735c8f48351064f4eb0e043f1ab7a7ce5b13fec2c6bdecc8b500391820
+    # It takes the limit of its container for the size of the machine.
+    mem_limit: 1536m
+    environment:
+      # Without one its administrator would have an empty password.
+      CLICKHOUSE_ADMIN_PASSWORD: ${CLICKHOUSE_ADMIN_PASSWORD:?run uv run poe env}
+      # Who may log in is in users.xml, not in what the image makes of its own variables.
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+    ulimits:
+      nofile: 262144
+    volumes:
+      - ./platform/clickhouse/config.xml:/etc/clickhouse-server/config.d/platform.xml:ro
+      - ./platform/clickhouse/users.xml:/etc/clickhouse-server/users.d/platform.xml:ro
+      - clickhouse-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+      interval: 3s
+      retries: 20
+
   lakekeeper-migrate:
     restart: "on-failure:3"
     image: quay.io/lakekeeper/catalog:v0.15.3
@@ -271,10 +294,12 @@ services:
       LANDING_BUCKET: ${LANDING_BUCKET}
       S3_TRINO_SECRET: ${S3_TRINO_SECRET:-}
       WAREHOUSE_TRINO_PASSWORD: ${WAREHOUSE_TRINO_PASSWORD:-}
+      CLICKHOUSE_TRINO_PASSWORD: ${CLICKHOUSE_TRINO_PASSWORD:-}
     volumes:
       - ./platform/trino/catalog/lake.properties:/etc/trino/catalog/lake.properties:ro
       - ./platform/trino/catalog/landing.properties:/etc/trino/catalog/landing.properties:ro
       - ./platform/trino/catalog/warehouse.properties:/etc/trino/catalog/warehouse.properties:ro
+      - ./platform/trino/catalog/clickhouse.properties:/etc/trino/catalog/clickhouse.properties:ro
       - ./platform/trino/config.properties:/etc/trino/config.properties:ro
       - ./platform/trino/jvm.config:/etc/trino/jvm.config:ro
       - ./platform/trino/access-control.properties:/etc/trino/access-control.properties:ro
@@ -347,6 +372,10 @@ services:
       WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
       WAREHOUSE_ROLE_KEY: ${WAREHOUSE_ROLE_KEY:-}
       WAREHOUSE_CATALOG_PASSWORD: ${WAREHOUSE_CATALOG_PASSWORD:-}
+      CLICKHOUSE_ADMIN_PASSWORD: ${CLICKHOUSE_ADMIN_PASSWORD:-}
+      CLICKHOUSE_ROLE_KEY: ${CLICKHOUSE_ROLE_KEY:-}
+      CLICKHOUSE_TRINO_PASSWORD: ${CLICKHOUSE_TRINO_PASSWORD:-}
+      CLICKHOUSE_CATALOG_PASSWORD: ${CLICKHOUSE_CATALOG_PASSWORD:-}
       OPA_URL: http://opa:8181
       ACCESS_SYNC_SECONDS: ${ACCESS_SYNC_SECONDS:-120}
       OPA_ADMIN_TOKEN: ${OPA_ADMIN_TOKEN:-}
@@ -357,6 +386,7 @@ services:
       airflow-init: {condition: service_completed_successfully}
       lakekeeper: {condition: service_healthy}
       keycloak: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
 
   # Repeats the sync, so a withdrawn membership or a changed contract takes effect
   # without a restart.
@@ -373,6 +403,10 @@ services:
       WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
       WAREHOUSE_ROLE_KEY: ${WAREHOUSE_ROLE_KEY:-}
       WAREHOUSE_CATALOG_PASSWORD: ${WAREHOUSE_CATALOG_PASSWORD:-}
+      CLICKHOUSE_ADMIN_PASSWORD: ${CLICKHOUSE_ADMIN_PASSWORD:-}
+      CLICKHOUSE_ROLE_KEY: ${CLICKHOUSE_ROLE_KEY:-}
+      CLICKHOUSE_TRINO_PASSWORD: ${CLICKHOUSE_TRINO_PASSWORD:-}
+      CLICKHOUSE_CATALOG_PASSWORD: ${CLICKHOUSE_CATALOG_PASSWORD:-}
       OPA_URL: http://opa:8181
       ACCESS_SYNC_SECONDS: ${ACCESS_SYNC_SECONDS:-120}
       OPA_ADMIN_TOKEN: ${OPA_ADMIN_TOKEN:-}
@@ -632,6 +666,7 @@ volumes:
   tls-public:
   elasticsearch-data:
   postgres-data:
+  clickhouse-data:
   s3-data:
   airflow-logs:
   airflow-work:

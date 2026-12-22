@@ -1,0 +1,13 @@
+version: 2
+
+sources:
+  - name: landing_[[ product ]]
+    description: Parquet files written by the ingestion task into the landing zone.
+    # The named collection in ClickHouse that holds the domain's own read key; landing_files()
+    # reads the folder below with it.
+    schema: landing_[[ domain ]]
+    tables:
+[%- for resource in resources %]
+      - name: [[ resource ]]
+        identifier: "s3://{{ env_var('LANDING_BUCKET') }}/[[ landing_path ]]/[[ resource ]]"
+[%- endfor %]

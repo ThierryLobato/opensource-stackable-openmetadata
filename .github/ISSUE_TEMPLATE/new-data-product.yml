@@ -37,7 +37,7 @@ body:
     attributes:
       label: Engine
       description: See "Choose your engine" in the README; `uv run vend engine` advises one.
-      options: [duckdb, trino, spark, postgres]
+      options: [duckdb, trino, spark, postgres, clickhouse]
     validations:
       required: true
   - type: input

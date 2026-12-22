@@ -75,6 +75,21 @@ spec:
         connection-user: {value: trino_reader}
         connection-password: {valueFromSecret: {name: env-trino-warehouse, key: WAREHOUSE_TRINO_PASSWORD}}
 ---
+# The products on ClickHouse, read-only, in the same way.
+apiVersion: trino.stackable.tech/v1alpha2
+kind: TrinoCatalog
+metadata: {name: clickhouse, namespace: platform, labels: {trino: trino}}
+spec:
+  connector:
+    generic:
+      connectorName: clickhouse
+      properties:
+        connection-url: {value: "jdbc:clickhouse://clickhouse:8123/"}
+        connection-user: {value: trino_reader}
+        connection-password: {valueFromSecret: {name: env-trino-clickhouse, key: CLICKHOUSE_TRINO_PASSWORD}}
+        # Without this Trino shows every text column as bytes.
+        clickhouse.map-string-as-varchar: {value: "true"}
+---
 apiVersion: trino.stackable.tech/v1alpha1
 kind: TrinoCluster
 metadata: {name: trino, namespace: platform}

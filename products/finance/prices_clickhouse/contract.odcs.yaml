@@ -1,0 +1,43 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: finance-prices_clickhouse
+name: prices_clickhouse
+version: 0.1.0
+status: draft
+domain: finance
+description:
+  purpose: Describe what prices_clickhouse delivers and to whom.
+team:
+  name: finance
+servers:
+  - server: trino
+    type: trino
+    host: trino
+    port: 8443
+    catalog: clickhouse
+    schema: finance__gold
+schema:
+  - name: prices_clickhouse__dim_products
+    physicalName: prices_clickhouse__dim_products
+    physicalType: table
+    description: One row per sku.
+    properties:
+      - name: sku
+        classification: internal
+        logicalType: string
+        primaryKey: true
+        required: true
+        unique: true
+      - name: _loaded_at
+        classification: internal
+        description: Moment the load this row came with started, in UTC.
+        logicalType: timestamp
+        required: true
+    quality:
+      - type: library
+        metric: rowCount
+        mustBeGreaterThan: 0
+      - type: sql
+        description: The newest load is less than two days old
+        query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM prices_clickhouse__dim_products
+        mustBeLessThan: 48

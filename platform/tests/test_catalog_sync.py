@@ -48,6 +48,9 @@ def test_each_engine_gets_a_service_with_only_the_tables_it_builds(
         "WAREHOUSE_HOST": "postgres",
         "WAREHOUSE_USER": "catalog_reader",
         "WAREHOUSE_PASSWORD": "x",
+        "CLICKHOUSE_HOST": "clickhouse",
+        "CLICKHOUSE_USER": "catalog_reader",
+        "CLICKHOUSE_PASSWORD": "x",
         "TRINO_HOST": "trino",
         "TRINO_PORT": "8443",
         "TRINO_CA": "/ca.crt",
@@ -58,11 +61,15 @@ def test_each_engine_gets_a_service_with_only_the_tables_it_builds(
     sources: list[dict] = []
     monkeypatch.setattr(catalog_sync, "run_workflow", sources.append)
     catalog_sync.BUILDERS.update(
-        orders=Engine.DUCKDB, menu=Engine.DUCKDB, prices=Engine.TRINO, ledger=Engine.POSTGRES
+        orders=Engine.DUCKDB,
+        menu=Engine.DUCKDB,
+        prices=Engine.TRINO,
+        ledger=Engine.POSTGRES,
+        events=Engine.CLICKHOUSE,
     )
     catalog_sync.ingest_tables()
     found = {source["serviceName"]: source for source in sources}
-    assert set(found) == {"duckdb", "trino", "postgres"}
+    assert set(found) == {"duckdb", "trino", "postgres", "clickhouse"}
     filters = {
         name: source["sourceConfig"]["config"]["tableFilterPattern"]
         for name, source in found.items()
@@ -70,7 +77,8 @@ def test_each_engine_gets_a_service_with_only_the_tables_it_builds(
     assert filters["duckdb"]["includes"] == ["^menu__.*", "^orders__.*"]
     assert filters["trino"]["includes"] == ["^prices__.*"]
     assert filters["postgres"]["includes"] == ["^ledger__.*"]
-    assert all(one["excludes"] == [".*__dbt_tmp$"] for one in filters.values())
+    assert filters["clickhouse"]["includes"] == ["^events__.*"]
+    assert all(one["excludes"] == [".*__dbt_.*"] for one in filters.values())
     assert found["duckdb"]["serviceConnection"]["config"]["type"] == "Trino"
     assert found["duckdb"]["serviceConnection"]["config"]["catalog"] == "lake"
     assert found["duckdb"]["serviceConnection"]["config"]["username"] == (
@@ -78,6 +86,8 @@ def test_each_engine_gets_a_service_with_only_the_tables_it_builds(
     )
     assert found["postgres"]["serviceConnection"]["config"]["username"] == "catalog_reader"
     assert found["postgres"]["serviceConnection"]["config"]["database"] == "warehouse"
+    clickhouse = found["clickhouse"]["serviceConnection"]["config"]
+    assert (clickhouse["username"], clickhouse["databaseName"]) == ("catalog_reader", "clickhouse")
 
 
 def test_a_table_is_kept_under_its_engine_and_then_under_where_it_is_stored(

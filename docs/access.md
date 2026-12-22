@@ -20,6 +20,10 @@ Least privilege is a requirement of this project. What holds today, and is check
   domain that can only write that domain's part, which the build and the contract test
   get, and one key that can only read, which the catalog sync gets. A domain's key cannot
   read what it wrote, nor list the bucket.
+- In ClickHouse every domain has a user of its own, that works in its own three databases.
+  It reads the landing zone through a named collection that holds the domain's temporary
+  read key. The user may use that collection and not see the key, and ClickHouse fetches
+  from no other address than the object store.
 - A task starts with a fixed list of settings and the keys named above, not with the
   environment of the Airflow service it runs in. The Airflow services and Trino hold no
   secret that belongs to another service, and they mount the repository read-only.
@@ -28,21 +32,22 @@ Least privilege is a requirement of this project. What holds today, and is check
 - The catalog serves nothing without a token from the identity provider, and every action
   needs a grant. Each domain's pipelines run as that domain's own identity, which can read
   and write its own three schemas.
-- A pipeline reads a table of another domain straight from the lake or the warehouse only
-  where it may see all of it. Read that way a table comes whole, so the sync grants one
+- A pipeline reads a table of another domain straight from the lake, the warehouse or ClickHouse
+  only where it may see all of it. Read that way a table comes whole, so the sync grants one
   table at a time, read-only and in gold only, to a domain whose pipeline identity holds
   every group that would show it the whole table through Trino as well: the consumer group
   of the other domain, the group of each `confidential` or `restricted` column in the
   table, and the group that lifts the table's row filter. A table with a classification
   the policy engine does not know, or a row filter on a column it lacks, is read directly
   by nobody. A consumer group by itself gives nothing in the catalog.
-- What a domain holds directly is read from the lake and the warehouse themselves, so
+- What a domain holds directly is read from those stores themselves, so
   leaving a group ends the grant in the next round, and so does a table leaving every
   contract. A right in Postgres that the owning domain did not give cannot be taken away
   by the sync; it is reported and fails the round.
   - Gap: a table that is built anew is a new table to the catalog and to Postgres, so a
     reader in another domain gets it back in the round after the build, up to two minutes
-    later. The DAG of such a reader retries its build for that reason.
+    later. The DAG of such a reader retries its build for that reason. In ClickHouse a
+    right goes by the name of the table, so there a reader keeps it.
   - Gap: a gold table can hold columns its contract does not name. Through Trino those are
     masked; read directly they come along.
   - Gap: a domain with a right to part of a table reads none of it directly. Only a
@@ -54,10 +59,13 @@ Least privilege is a requirement of this project. What holds today, and is check
 - Trino accepts queries only over TLS with a token from the identity provider. A policy
   engine (OPA) decides per user: owners work in their own domain, consumers read its gold
   schema, and nobody else gets in. The catalog sync has a read-only identity of its own.
-- A contract test runs as the test identity of the product's own domain. It reads that
-  domain's gold as the contract describes it, unmasked and unfiltered, reads nothing of
-  another domain and can change nothing. The test's server is set by the platform, not by
-  the contract, and `vend validate` refuses a contract that mentions another schema.
+- A contract test runs on the engine that built the product, as the test identity of the
+  product's own domain in the store that engine writes to: a member of the domain's
+  `tester` role in the lake catalog, a role `test_<domain>` in the warehouse, a user
+  `test_<domain>` in ClickHouse. It reads that domain's gold unmasked and unfiltered, reads
+  neither its bronze and silver nor anything of another domain, and can change nothing. The
+  test's server is set by the platform, not by the contract, and `vend validate` refuses a
+  contract that mentions another schema.
 - A consumer sees a column only if the contract offers it. Columns the contract classifies
   `confidential` or `restricted` are masked unless the identity provider puts the consumer
   in the group for that classification; columns that are not in the contract are masked too.
@@ -120,7 +128,7 @@ What does not hold yet, and why this stack is for local development only:
 - A row filter or a column mask does not carry over to the products built from a table.
 - In Postgres a domain owns its tables, so its pipelines can grant a gold table to anyone.
   The sync takes such a grant away in the next round, whoever it was given to, `PUBLIC`
-  included; until then, at most two minutes, it holds. Bronze and silver it does not
+  included; until then, at most two minutes, it holds. In ClickHouse a domain cannot grant at all. Bronze and silver it does not
   watch: no schema right lets another role in there, but a domain can give one.
 - A source address is judged once, by name: a source that redirects, or whose next page
   points elsewhere, is followed.
@@ -141,7 +149,7 @@ example realm that has the domains `sales` and `finance`.
 | group `domain-<domain>-owner` | schemas `<domain>__bronze`, `__silver`, `__gold`; a catalog role that may read and write them |
 | group `domain-<domain>-consumer` | reading `<domain>__gold` through Trino; nothing in the catalog |
 | client `svc-<domain>` | the identity the domain's DAGs run as, stored as an Airflow connection on compose and as a Secret on Kubernetes |
-| group `domain-<domain>-tester` and client `svc-<domain>-test` | the identity the domain's contract tests run as |
+| group `domain-<domain>-tester` and client `svc-<domain>-test` | the identity the domain's contract tests run as; in the catalog it may read the domain's gold and nothing else |
 
 | group `domain-<domain>-<classification>` | consumers in it see the columns of that classification unmasked |
 

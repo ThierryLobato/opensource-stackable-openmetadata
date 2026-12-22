@@ -1,0 +1,32 @@
+version: 2
+
+models:
+  - name: product_sales__raw_items
+    description: "items exactly as landed, one row per record per load."
+  - name: product_sales__items
+    description: "One row per order line, latest load wins. Built by ClickHouse."
+    columns:
+      - name: item_id
+        data_tests: [not_null, unique]
+  - name: product_sales__fct_items
+    description: "One row per order line, sorted by item. A table of the data contract."
+    columns:
+      - name: item_id
+        data_tests: [not_null, unique]
+      - name: order_id
+        data_tests: [not_null]
+      - name: sku
+        data_tests: [not_null]
+      - name: _loaded_at
+        data_tests: [not_null]
+  - name: product_sales__fct_units_per_sku
+    description: "What was sold of every item on the menu. A table of the data contract."
+    columns:
+      - name: sku
+        data_tests: [not_null, unique]
+      - name: units_sold
+        data_tests: [not_null]
+      - name: order_count
+        data_tests: [not_null]
+      - name: _loaded_at
+        data_tests: [not_null]

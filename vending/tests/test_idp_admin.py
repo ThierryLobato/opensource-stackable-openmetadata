@@ -37,6 +37,14 @@ class FakeRealm:
                 self.clients[body["clientId"]] = body | {"id": f"c-{body['clientId']}"}
                 return None
             return [c for name, c in self.clients.items() if name == query["clientId"]]
+        if url.path == "/client-scopes":
+            return [{"id": f"s-{name}", "name": name} for name in ("lakekeeper", "trino")]
+        scopes = r"/clients/c-([\w-]+)/default-client-scopes(?:/s-(\w+))?"
+        if match := re.fullmatch(scopes, url.path):
+            held = self.clients[match[1]].setdefault("defaultClientScopes", [])
+            if match[2]:
+                held.append(match[2])
+            return [{"name": name} for name in held]
         if match := re.fullmatch(r"/clients/(c-[\w-]+)/service-account-user", url.path):
             return {"id": f"u-{match[1]}"}
         if match := re.fullmatch(r"/users/(u-[\w-]+)/groups", url.path):
@@ -74,7 +82,10 @@ def test_a_new_domain_gets_groups_clients_memberships_and_the_permission() -> No
         "domain-marketing-tester",
     }
     assert realm.clients["svc-marketing"]["defaultClientScopes"] == ["lakekeeper", "trino"]
-    assert realm.clients["svc-marketing-test"]["defaultClientScopes"] == ["trino"]
+    assert realm.clients["svc-marketing-test"]["defaultClientScopes"] == [
+        "lakekeeper",
+        "trino",
+    ]
     assert realm.memberships == {
         "u-c-svc-marketing": {"g-domain-marketing-owner"},
         "u-c-svc-marketing-test": {"g-domain-marketing-tester"},
@@ -102,6 +113,7 @@ def test_a_half_made_domain_is_completed() -> None:
     assert "group domain-marketing-owner" not in created
     assert "client svc-marketing" not in created
     assert "svc-marketing in domain-marketing-owner" in created
+    assert "svc-marketing has scope lakekeeper" in created
     assert "c-svc-marketing" in realm.permitted
 
 

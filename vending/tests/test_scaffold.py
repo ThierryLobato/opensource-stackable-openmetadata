@@ -71,6 +71,7 @@ def test_invalid_names_rejected(
         (Engine.TRINO, "trino", "declare_landing_table('landing_orders', 'orders')"),
         (Engine.SPARK, "sparksql", "_metadata.file_path"),
         (Engine.POSTGRES, "postgres", "landing.load('orders', 'orders')"),
+        (Engine.CLICKHOUSE, "clickhouse", "landing_files('landing_orders', 'orders')"),
     ],
 )
 def test_other_engines_read_landing_their_own_way_and_set_their_lint_dialect(
@@ -110,6 +111,8 @@ def test_every_engine_names_its_own_landing_source(
     assert located[Engine.SPARK]["tables"][0]["identifier"].startswith("s3a://")
     assert located[Engine.TRINO]["schema"] == "sales"
     assert located[Engine.POSTGRES]["schema"] == "sales__landing"
+    assert located[Engine.CLICKHOUSE]["schema"] == "landing_sales"
+    assert located[Engine.CLICKHOUSE]["tables"][0]["identifier"].endswith("/sales/orders/orders")
 
 
 def test_params_end_up_in_product_file(

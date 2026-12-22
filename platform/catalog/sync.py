@@ -95,8 +95,8 @@ def ingest_tables() -> None:
     """One database service per engine, each with the tables that engine builds.
 
     The service says who built a table, the database below it where the table is stored:
-    `lake` or `warehouse`. The three lake engines are read through Trino, a table belonging
-    to the engine of the product its name starts with.
+    `lake`, `warehouse` or `clickhouse`. The three lake engines are read through Trino, a
+    table belonging to the engine of the product its name starts with.
     """
     built: dict[Engine, list[str]] = {}
     for product, engine in sorted(BUILDERS.items()):
@@ -111,6 +111,16 @@ def ingest_tables() -> None:
                 "username": os.environ["WAREHOUSE_USER"],
                 "authType": {"password": os.environ["WAREHOUSE_PASSWORD"]},
                 "database": WAREHOUSE,
+            }
+        elif engine is Engine.CLICKHOUSE:
+            connection = {
+                "type": "Clickhouse",
+                "hostPort": f"{os.environ['CLICKHOUSE_HOST']}:8123",
+                # Like the role in the warehouse: it is shown the tables and reads none.
+                "username": os.environ["CLICKHOUSE_USER"],
+                "password": os.environ["CLICKHOUSE_PASSWORD"],
+                # ClickHouse has no level above its databases; here it gets the engine's.
+                "databaseName": engine.catalog,
             }
         else:
             connection = {
@@ -133,7 +143,7 @@ def ingest_tables() -> None:
                         **schemas,
                         "tableFilterPattern": {
                             "includes": tables,
-                            "excludes": [f".*{naming.BUILDING}$"],
+                            "excludes": [f".*{naming.BUILDING_MARK}.*"],
                         },
                     }
                 },
@@ -337,7 +347,7 @@ def ensure_classification_tags(api: Api) -> None:
     ensure_tags(
         api,
         ENGINE,
-        "The engine that builds a product: on its tables and on its pipeline. The four are "
+        "The engine that builds a product: on its tables and on its pipeline. The five are "
         "equals; each tag says what its engine is good at and where it stops.",
         {engine.value: engine_tree.describe(engine) for engine in Engine},
     )
@@ -346,6 +356,7 @@ def ensure_classification_tags(api: Api) -> None:
 STORES = {
     LAKE: "The lake: Iceberg tables on Parquet files, in one catalog.",
     WAREHOUSE: "The warehouse: tables in a Postgres database.",
+    Engine.CLICKHOUSE.catalog: "ClickHouse: tables in its own column store.",
 }
 # OpenMetadata reads the lake through Trino, so the services of the lake engines carry that
 # type. What built the tables is the name of the service.
@@ -359,7 +370,11 @@ def describe_engines(api: Api) -> None:
         if not service:
             continue
         title = engine_tree.PROFILES[engine].title
-        note = "" if engine in (Engine.TRINO, Engine.POSTGRES) else f"\n\n{READ_THROUGH}"
+        note = (
+            ""
+            if engine in (Engine.TRINO, Engine.POSTGRES, Engine.CLICKHOUSE)
+            else f"\n\n{READ_THROUGH}"
+        )
         texts = {
             f"/services/databaseServices/{service['id']}": (
                 f"Every table dbt builds on {title}.\n\n{engine_tree.describe(engine)}{note}"

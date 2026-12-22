@@ -1,0 +1,11 @@
+version: 2
+
+sources:
+  - name: landing_prices_clickhouse
+    description: Parquet files written by the ingestion task into the landing zone.
+    # The named collection in ClickHouse that holds the domain's own read key; landing_files()
+    # reads the folder below with it.
+    schema: landing_finance
+    tables:
+      - name: products
+        identifier: "s3://{{ env_var('LANDING_BUCKET') }}/finance/prices_clickhouse/products"

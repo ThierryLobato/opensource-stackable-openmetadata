@@ -13,15 +13,27 @@ _NAME = re.compile(rf"^{NAME}$")
 # What a lake table is called while DuckDB builds it aside, before it takes the place of
 # the one that is there. Not a table of any product: nothing lists it, shares it or reads it.
 BUILDING = "__dbt_tmp"
+# ClickHouse builds aside as well, under names of dbt's own: `__dbt_backup`, `__dbt_new_data`
+# and more. This is what they all have in them.
+BUILDING_MARK = "__dbt_"
 
 
 def is_being_built(table: str) -> bool:
-    return table.endswith(BUILDING)
+    return BUILDING_MARK in table
 
 
 def is_valid_name(name: str) -> bool:
     """Lowercase snake_case without a double underscore, which is the separator."""
     return bool(_NAME.match(name))
+
+
+def store_connection(store: str, domain: str, role: str = "domain") -> str:
+    """The connection of a domain to an engine that keeps its tables itself.
+
+    No domain has the separator in its name, so the one of the contract test is never that
+    of another domain.
+    """
+    return f"{store}_{domain}" if role == "domain" else f"{role}_{domain}{SEPARATOR}{store}"
 
 
 def dag_id(domain: str, product: str) -> str:

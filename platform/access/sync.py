@@ -9,10 +9,10 @@ This script reads them and makes sure that:
 - every domain has its three namespaces;
 - every group is a role in the catalog: owners may create and change tables in the
   domain's namespaces, consumers get nothing there and read through Trino;
-- a pipeline of another domain may read a gold table directly, in the lake or the
-  warehouse, only while it holds every group that shows the whole table. These rights
-  are read from the lake and the warehouse themselves, so one on a table that no
-  contract offers any more goes too;
+- a pipeline of another domain may read a gold table directly, in the lake, the warehouse
+  or ClickHouse, only while it holds every group that shows the whole table. These rights
+  are read from those three stores themselves, so one on a table that no contract offers
+  any more goes too;
 - the service identities in a group are members of that role. People are not: they
   reach data through Trino only, where columns can be masked;
 - the policy engine behind Trino knows who is in which group and how the contracts
@@ -23,11 +23,14 @@ This script reads them and makes sure that:
   read. They are temporary: each round hands out fresh ones, so a domain that is gone or
   a sync that has stopped ends the access by itself;
 - every domain has a role in the warehouse, where the products on Postgres live, that owns
-  that domain's schemas and no others;
+  that domain's schemas and no others, and a user in ClickHouse that owns that domain's
+  databases there;
+- the contract tests of a domain read its gold, and nothing else, on every engine: as a
+  member of the tester group in the lake, and as a role or user of their own in those two;
 - what the identity provider no longer says is withdrawn: memberships, roles of groups
-  that are gone, connections of domains that are gone, and the login of their role in the
-  warehouse. Namespaces, schemas and their tables are never dropped, they only become
-  unreachable.
+  that are gone, connections of domains that are gone, and the login of their roles in
+  the warehouse and of their users in ClickHouse. Namespaces, schemas and their tables are
+  never dropped, they only become unreachable.
 
 A domain that fails does not stop the others. Nothing is withdrawn in a round in which
 most domains seem to have disappeared at once; in a round in which a domain failed only
@@ -53,6 +56,7 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+import clickhouse_access
 import psycopg
 import requests
 from botocore.exceptions import BotoCoreError, ClientError
@@ -83,14 +87,18 @@ READERS = {
 }
 WAREHOUSE = os.environ["LAKE_WAREHOUSE"]
 LAYERS = ("bronze", "silver", "gold")
-GROUP = re.compile(rf"^domain-(?P<domain>{naming.NAME})-(?P<role>owner|consumer)$")
+GROUP = re.compile(rf"^domain-(?P<domain>{naming.NAME})-(?P<role>owner|consumer|tester)$")
 # What a role may do in which layer of its own domain.
 # A consumer holds nothing in the catalog: people read through Trino, where the policy
 # engine masks and filters, and a pipeline of another domain gets a table at a time below.
 GRANTS: dict[str, dict[str, tuple[str, ...]]] = {
     "owner": {layer: ("describe", "select", "create", "modify") for layer in LAYERS},
     "consumer": {},
+    # The contract test reads what the product offers, on the engine that built it.
+    "tester": {"gold": ("describe", "select")},
 }
+# The roles people have; they are what makes a domain, and what Airflow knows.
+PEOPLE = ("owner", "consumer")
 # What a pipeline of another domain gets on a table it may read whole, and no more.
 SHARED = ("describe", "select")
 # The two identities of the landing zone, and what a domain's key of each kind may do in
@@ -113,9 +121,9 @@ ARTIFACTS_READER = "artifacts_reader"
 # so a role has the same password on every round without it being kept anywhere.
 WAREHOUSE_HOST = os.environ.get("WAREHOUSE_HOST", "postgres")
 WAREHOUSE_DATABASE = "warehouse"
-WAREHOUSE_ROLE = re.compile(rf"^domain_(?P<domain>{naming.NAME})$")
+WAREHOUSE_ROLE = re.compile(rf"^(?:domain|test)_(?P<domain>{naming.NAME})$")
 
-OWNED_CONNECTIONS = ("domain_", "test_", "landing_", "warehouse_", "artifacts_")
+OWNED_CONNECTIONS = ("domain_", "test_", "landing_", "warehouse_", "clickhouse_", "artifacts_")
 # The policy engine treats its data as absent when it is older than this many rounds.
 ROUND_SECONDS = int(os.environ.get("ACCESS_SYNC_SECONDS", "120"))
 VALID_ROUNDS = 5
@@ -216,7 +224,7 @@ def domains(groups: dict[str, list[dict[str, str]]]) -> dict[str, list[str]]:
         match = GROUP.match(name)
         if match:
             found.setdefault(match["domain"], []).append(match["role"])
-    return found
+    return {domain: roles for domain, roles in found.items() if set(roles) & set(PEOPLE)}
 
 
 def load_policy_data(groups: dict[str, list[dict[str, str]]]) -> None:
@@ -342,25 +350,37 @@ def warehouse() -> psycopg.Connection:
     )
 
 
-def warehouse_role(domain: str) -> dict[str, str]:
-    """The domain's role in the warehouse and its schemas, as a connection."""
-    name = f"domain_{domain}"
-    password = hmac.new(
+def warehouse_password(name: str) -> str:
+    return hmac.new(
         os.environ["WAREHOUSE_ROLE_KEY"].encode(), name.encode(), hashlib.sha256
     ).hexdigest()
-    role = sql.Identifier(name)
+
+
+def warehouse_role(domain: str) -> dict[str, dict[str, str]]:
+    """The domain's roles in the warehouse, for its pipeline and its contract test, and its
+    schemas; returns the roles as connections."""
+    name, test_name = f"domain_{domain}", f"test_{domain}"
+    role, tester = sql.Identifier(name), sql.Identifier(test_name)
     landing = sql.Identifier(f"{domain}{naming.SEPARATOR}landing")
     layers = {layer: sql.Identifier(naming.schema(domain, layer)) for layer in LAYERS}
     with warehouse() as connection:
-        exists = connection.execute("SELECT FROM pg_roles WHERE rolname = %s", (name,)).fetchone()
-        if exists is None:
-            connection.execute(sql.SQL("CREATE ROLE {}").format(role))
+        known = {found for (found,) in connection.execute("SELECT rolname FROM pg_roles")}
         statements = [
-            sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(role, sql.Literal(password)),
+            *(
+                sql.SQL("CREATE ROLE {}").format(sql.Identifier(one))
+                for one in (name, test_name)
+                if one not in known
+            ),
+            *(
+                sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(
+                    sql.Identifier(one), sql.Literal(warehouse_password(one))
+                )
+                for one in (name, test_name)
+            ),
             # Every engine works in UTC.
-            sql.SQL("ALTER ROLE {} SET timezone = 'UTC'").format(role),
-            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
-                sql.Identifier(WAREHOUSE_DATABASE), role
+            *(sql.SQL("ALTER ROLE {} SET timezone = 'UTC'").format(one) for one in (role, tester)),
+            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}").format(
+                sql.Identifier(WAREHOUSE_DATABASE), role, tester
             ),
             # Needed to hand the role its schemas; the owner of the database logs in nowhere else.
             sql.SQL("GRANT {} TO CURRENT_USER").format(role),
@@ -379,15 +399,24 @@ def warehouse_role(domain: str) -> dict[str, str]:
             sql.SQL("GRANT USAGE ON SCHEMA {} TO catalog_reader").format(
                 sql.SQL(", ").join(layers.values())
             ),
-            sql.SQL("GRANT USAGE ON SCHEMA {} TO trino_reader").format(layers["gold"]),
+            sql.SQL("GRANT USAGE ON SCHEMA {} TO trino_reader, {}").format(layers["gold"], tester),
             sql.SQL(
                 "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA {} "
-                "GRANT SELECT ON TABLES TO trino_reader"
-            ).format(role, layers["gold"]),
+                "GRANT SELECT ON TABLES TO trino_reader, {}"
+            ).format(role, layers["gold"], tester),
+            # A table that is only added to was there before the line above knew the tester.
+            sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}").format(layers["gold"], tester),
         ]
         for statement in statements:
             connection.execute(statement)
-    return {"login": name, "password": password, "host": WAREHOUSE_HOST}
+    return {
+        naming.store_connection("warehouse", domain, kind): {
+            "login": one,
+            "password": warehouse_password(one),
+            "host": WAREHOUSE_HOST,
+        }
+        for kind, one in (("domain", name), ("test", test_name))
+    }
 
 
 def retire_warehouse_roles(current: set[str]) -> None:
@@ -424,7 +453,11 @@ def domain_connections(domain: str) -> set[str]:
     return {
         f"domain_{domain}",
         f"test_{domain}",
-        f"warehouse_{domain}",
+        *(
+            naming.store_connection(store, domain, role)
+            for store in ("warehouse", clickhouse_access.STORE)
+            for role in ("domain", "test")
+        ),
         f"artifacts_{domain}",
         *(f"landing_{domain}_{kind}" for kind in LANDING_KEYS),
     }
@@ -578,7 +611,7 @@ def ensure_airflow_roles(domain_names: list[str]) -> None:
     permissions = airflow_json("roles", "list", "-p")
     existing = {entry["name"] for entry in airflow_json("roles", "list")}
     wanted = {AIRFLOW_MEMBER_ROLE} | {
-        f"domain-{domain}-{role}" for domain in domain_names for role in GRANTS
+        f"domain-{domain}-{role}" for domain in domain_names for role in PEOPLE
     }
     missing = sorted(wanted - existing)
     if missing:
@@ -679,7 +712,8 @@ def sync_domain(
     landing = {f"landing_{domain}_{kind}": landing_key(domain, kind) for kind in LANDING_KEYS}
     landing[f"artifacts_{domain}"] = artifacts_key(domain)
     if "owner" in roles:
-        landing[f"warehouse_{domain}"] = warehouse_role(domain)
+        landing |= warehouse_role(domain)
+        landing |= clickhouse_access.domain_users(domain, landing[f"landing_{domain}_reader"])
     print(f"domain {domain}: namespaces and roles {', '.join(sorted(roles))} in place")
     return identities, landing
 
@@ -856,15 +890,19 @@ def share_tables(
     held, ids = pipeline_identities(groups)
     lake: dict[tuple[str, str], set[str]] = {}
     in_warehouse: set[tuple[str, str, str]] = set()
+    in_clickhouse: set[policy.Right] = set()
     for store, schema, table, domain in policy.shares(policy.gold_tables(PRODUCTS), held):
         if store == WAREHOUSE_DATABASE:
             in_warehouse.add((schema, table, f"domain_{domain}"))
+        elif store == clickhouse_access.STORE:
+            in_clickhouse.add((schema, table, f"domain_{domain}"))
         else:
             lake.setdefault((schema, table), set()).add(ids[domain])
     failed: list[str] = []
     for name, share in (
         ("lake", lambda: share_lake_tables(catalog, warehouse_id, lake, withdraw)),
         ("warehouse", lambda: share_warehouse_tables(in_warehouse, withdraw)),
+        ("clickhouse", lambda: clickhouse_access.share_tables(in_clickhouse, withdraw)),
     ):
         try:
             failed += share()
@@ -907,6 +945,8 @@ def main() -> None:
     identities: dict[str, Identity] = {}
     landing: dict[str, dict[str, str]] = {}
     failed: list[str] = []
+    # First: every domain gives these two their rights on its databases.
+    clickhouse_reader = clickhouse_access.ensure_readers()
     for domain, roles in sorted(domains(groups).items()):
         try:
             found, keys = sync_domain(keycloak, catalog, warehouse_id, groups, domain, roles)
@@ -941,13 +981,15 @@ def main() -> None:
             identities[connection] = reader
     if withdraw:
         retire_warehouse_roles(set(domains(groups)))
-    # The catalog lists what the warehouse holds, as a role that can read no table.
+        clickhouse_access.retire_users(set(domains(groups)))
+    # The catalog lists what the two hold, as a role and a user that can read no table.
     catalog_reader = {
         "catalog_warehouse": {
             "login": "catalog_reader",
             "password": os.environ["WAREHOUSE_CATALOG_PASSWORD"],
             "host": WAREHOUSE_HOST,
-        }
+        },
+        "catalog_clickhouse": clickhouse_reader,
     }
     connections = (
         landing

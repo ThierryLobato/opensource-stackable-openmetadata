@@ -1,0 +1,44 @@
+version: 0.3.0.dev0
+name: sales__product_sales
+description: What was sold of every item on the menu.
+datasets:
+- name: product_sales__fct_items
+  description: One row per order line.
+  source: clickhouse.sales__gold.product_sales__fct_items
+  primary_key:
+  - item_id
+  fields:
+  - name: item_id
+    expression:
+      sql: item_id
+  - name: order_id
+    expression:
+      sql: order_id
+  - name: sku
+    expression:
+      sql: sku
+  metrics:
+  - name: order_line_count
+    description: Number of order lines the source has.
+    expression:
+      sql: COUNT(item_id)
+- name: product_sales__fct_units_per_sku
+  description: One row per stock keeping unit.
+  source: clickhouse.sales__gold.product_sales__fct_units_per_sku
+  primary_key:
+  - sku
+  fields:
+  - name: sku
+    expression:
+      sql: sku
+  - name: units_sold
+    expression:
+      sql: units_sold
+  - name: order_count
+    expression:
+      sql: order_count
+  metrics:
+  - name: units_sold
+    description: Number of units sold over all order lines.
+    expression:
+      sql: SUM(units_sold)

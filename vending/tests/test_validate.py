@@ -203,11 +203,12 @@ def test_another_product_is_read_where_the_engine_stores(repo: Path, domain: str
     for engine in (Engine.DUCKDB, Engine.TRINO, Engine.SPARK):
         reader = reader_of_orders(repo, f"on_{engine.value}", domain, engine, "orders__fct_orders")
         assert issues(repo, reader) == []
-    reader = reader_of_orders(repo, "ledger", domain, Engine.POSTGRES, "orders__fct_orders")
-    assert any(
-        "a product on postgres reads other products only in the warehouse" in issue
-        for issue in issues(repo, reader)
-    )
+    for engine, store in ((Engine.POSTGRES, "warehouse"), (Engine.CLICKHOUSE, "clickhouse")):
+        reader = reader_of_orders(repo, f"on_{engine.value}", domain, engine, "orders__fct_orders")
+        assert any(
+            f"a product on {engine.value} reads other products only in the {store}" in issue
+            for issue in issues(repo, reader)
+        )
 
 
 def test_count_star_is_not_a_star_select(repo: Path, product_dir: Path) -> None:
@@ -258,6 +259,7 @@ def test_the_macro_and_the_syncs_agree_on_the_name_of_a_table_being_built() -> N
     from vend import naming
 
     assert naming.is_being_built("orders__fct_orders" + naming.BUILDING)
+    assert naming.is_being_built("orders__fct_orders__dbt_backup")
     assert not naming.is_being_built("orders__fct_orders")
     assert f"~ '{naming.BUILDING}'" in (root / "dbt" / "macros" / "iceberg_table.sql").read_text()
     assert "naming.is_being_built" in (root / "platform" / "access" / "sync.py").read_text()

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "OpenMetadata ingestion, kept apart from dbt and Airflow because its dependencies conflict."
 requires-python = "==3.11.*"
 dependencies = [
-    "openmetadata-ingestion[trino,postgres,dbt]==2.1.1.0",
+    "openmetadata-ingestion[trino,postgres,clickhouse,dbt]==2.1.1.0",
     # What vend needs to read a product's semantic model; vend itself is mounted.
     "jsonschema>=4.23,<5",
     "sqlglot>=26,<31",

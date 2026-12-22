@@ -1,0 +1,5 @@
+# A local cluster holds a demo; this one is sized to be used for a while.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: clickhouse-data, namespace: platform}
+spec: {resources: {requests: {storage: 10Gi}}}

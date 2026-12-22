@@ -1,7 +1,8 @@
 """Runs inside an Airflow container: prove that the catalog keeps domains apart.
 
-Every domain identity must reach its own gold namespace, and be refused when it
-lists or creates tables in another domain's. Without a token nothing is served.
+Every domain identity must reach its own gold namespace. Of another domain it is refused
+bronze and silver, it creates nothing, and in gold it sees at most tables a contract offers:
+those are given one at a time. Without a token nothing is served.
 Exits non-zero, naming what went wrong, as soon as one expectation fails.
 """
 
@@ -9,11 +10,15 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import requests
 
+from vend import policy
+
 CATALOG = f"{os.environ['LAKE_CATALOG_URI']}/v1"
 WAREHOUSE = os.environ["LAKE_WAREHOUSE"]
+PRODUCTS = Path(os.environ.get("PLATFORM_DIR", "/opt/platform")) / "products"
 REFUSED = (401, 403, 404)
 PROBE_TABLE = {
     "name": "access_probe",
@@ -59,6 +64,7 @@ def main() -> int:
         print("needs two domains to compare")
         return 1
 
+    offered = {(table.schema, table.table) for table in policy.gold_tables(PRODUCTS)}
     failures: list[str] = []
     for domain, identity in domains.items():
         as_domain = session(identity["login"], identity["password"])
@@ -67,18 +73,22 @@ def main() -> int:
         settings = config.json()
         prefix = {**settings.get("defaults", {}), **settings.get("overrides", {})}["prefix"]
         for other in domains:
-            tables = f"{CATALOG}/{prefix}/namespaces/{other}__gold/tables"
-            listed = as_domain.get(tables, timeout=30).status_code
-            if other == domain:
-                if listed != 200:
-                    failures.append(f"{domain} cannot list its own gold namespace ({listed})")
-                continue
-            if listed not in REFUSED:
-                failures.append(f"{domain} can list tables of {other} ({listed})")
-            created = as_domain.post(tables, json=PROBE_TABLE, timeout=30).status_code
-            if created not in REFUSED:
-                failures.append(f"{domain} can create a table in {other} ({created})")
-                as_domain.delete(f"{tables}/{PROBE_TABLE['name']}", timeout=30)
+            for layer in ("bronze", "silver", "gold"):
+                schema = f"{other}__{layer}"
+                tables = f"{CATALOG}/{prefix}/namespaces/{schema}/tables"
+                listed = as_domain.get(tables, timeout=30)
+                if other == domain:
+                    if listed.status_code != 200:
+                        failures.append(f"{domain} cannot list {schema} ({listed.status_code})")
+                    continue
+                if listed.status_code not in REFUSED:
+                    seen = {(schema, one["name"]) for one in listed.json()["identifiers"]}
+                    if layer != "gold" or seen - offered:
+                        failures.append(f"{domain} sees in {schema}: {sorted(seen - offered)}")
+                created = as_domain.post(tables, json=PROBE_TABLE, timeout=30).status_code
+                if created not in REFUSED:
+                    failures.append(f"{domain} can create a table in {schema} ({created})")
+                    as_domain.delete(f"{tables}/{PROBE_TABLE['name']}", timeout=30)
 
     print("\n".join(failures))
     return 1 if failures else 0

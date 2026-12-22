@@ -17,15 +17,15 @@ with an Ingress in place of Routes. This one changes only what OpenShift does di
   Stackable operators nor the Apache products are FIPS-compliant.
 - Nodes of one architecture: the images are built for the one the nodes report.
 - Room in one namespace, `platform`. Its quota asks at most 12 CPU and 24 GiB of memory
-  requested, 48 GiB of memory as limit, and 40 GiB of storage. A single node of 16 vCPU
+  requested, 48 GiB of memory as limit, and 50 GiB of storage. A single node of 16 vCPU
   and 48 GB is the least to try it on.
 - A default storage class for `ReadWriteOnce` claims that can be mounted by a pod with
-  any user: 36 GiB in four claims.
+  any user: 46 GiB in five claims.
 - A network plugin that enforces NetworkPolicy, and the default router, whose namespace
   carries the label `policy-group.network.openshift.io/ingress`.
 - The image registry exposed with a route (`defaultRoute: true`), so images can be pushed.
 - Access from the cluster to the Git repository and to the image registries of
-  Stackable, Elastic, OpenMetadata, Keycloak, Lakekeeper and OpenFGA.
+  Stackable, Elastic, ClickHouse, OpenMetadata, Keycloak, Lakekeeper and OpenFGA.
 
 ## Bring it up
 
@@ -117,7 +117,7 @@ oc create secret generic repo-access -n platform --from-literal=HTTPS_PROXY=http
 | Every pod reaches every pod | Nothing comes in from outside the namespace but the router, to the six routed services |
 | Keycloak in development mode, all of it on a port | Keycloak in production mode; the Route serves the platform's realm only |
 | One Trino node | A coordinator and a worker, 4 GiB each, heap at half |
-| Claims of 2 and 5 GiB | Postgres 10 GiB, object storage 20 GiB, Elasticsearch 5 GiB with its disk threshold on |
+| Claims of 2 and 5 GiB | Postgres 10 GiB, ClickHouse 10 GiB, object storage 20 GiB, Elasticsearch 5 GiB with its disk threshold on |
 | Operators from `stackablectl` | Operators from the certified catalog, through OLM |
 
 On every environment a run leaves dbt's artifacts and the outcome of its contract test in
@@ -160,8 +160,8 @@ router's headers, the one issuer in a token fetched inside the cluster, and the 
 - TLS ends at the router: between the router and a pod the traffic is plain, inside the
   cluster's network. Trino is the exception.
 - Inside the namespace every pod reaches every other, but for the pod that runs a product's
-  code: that one reaches Keycloak, the catalog, object storage and Trino, and Postgres when
-  the product builds there. Because it fetches the repository it also reaches the internet
+  code: that one reaches Keycloak, the catalog, object storage and Trino, and Postgres or
+  ClickHouse when the product builds there. Because it fetches the repository it also reaches the internet
   on port 443, in every task and not in the ingest alone.
 - Out of the namespace a pod reaches the name service and nothing else. Two kinds of pods
   reach more. Those that fetch the repository or a product's source, which are Airflow,

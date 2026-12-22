@@ -101,6 +101,8 @@ def load(script: str, monkeypatch: pytest.MonkeyPatch, **settings: str) -> Modul
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
     doubles = _doubles()
+    # A script finds the ones beside it, as when it is run.
+    monkeypatch.syspath_prepend(str(PLATFORM / "access"))
     for name, module in _stand_ins().items():
         try:
             if name in doubles:

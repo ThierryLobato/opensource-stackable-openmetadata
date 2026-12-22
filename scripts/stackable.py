@@ -310,8 +310,8 @@ def main() -> None:
     tool = sys.argv[1] if len(sys.argv) > 1 else "kind"
     if tool not in ("kind", "k3d"):
         sys.exit("usage: stackable.py [kind|k3d]")
-    if not (ROOT / ".env").exists():
-        run(sys.executable, str(ROOT / "scripts" / "init_env.py"))
+    # Also completes one from an earlier release with the settings that came after.
+    run(sys.executable, str(ROOT / "scripts" / "init_env.py"))
     env = env_file()
     differing = [name for name, value in SETTINGS.items() if env[name] != value]
     if differing:

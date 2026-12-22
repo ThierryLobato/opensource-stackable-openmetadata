@@ -1,6 +1,7 @@
 """Verify that every service answers, that each dbt target reaches the catalog, and
 that the least-privilege rules this stack already enforces still hold."""
 
+import base64
 import json
 import os
 import subprocess
@@ -400,6 +401,19 @@ def catalog_login_follows_idp(env: dict[str, str]) -> bool:
     )
 
 
+def catalog_signs_with_its_own_key(env: dict[str, str]) -> bool:
+    """The key OpenMetadata says it signs with is the one in .env, not the public one."""
+    url = "http://localhost:8585/api/v1/system/config/jwks"
+    public = base64.b64decode(env.get("OPENMETADATA_SIGNING_KEY", "").rpartition(".")[2])
+    try:
+        with urllib.request.urlopen(url, timeout=10) as response:
+            keys = json.load(response)["keys"]
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        print(f"{url}: {error}")
+        return False
+    return bool(keys) and all(base64.urlsafe_b64decode(k["n"] + "==") in public for k in keys)
+
+
 def main() -> int:
     env = env_file()
     checks: list[tuple[str, Callable[[], bool]]] = [
@@ -447,6 +461,10 @@ def main() -> int:
             "least privilege: a domain's user in ClickHouse stops at that domain",
             lambda: probe("clickhouse_access.py"),
         ),
+        (
+            "least privilege: a domain's role in Postgres makes tables and nothing else",
+            lambda: probe("warehouse_access.py"),
+        ),
         ("least privilege: service database roles have no admin rights", roles_are_plain),
         *(
             (f"least privilege: role {role} reaches only its own database", role_is_confined(role))
@@ -462,6 +480,12 @@ def main() -> int:
         ),
     ]
     if "catalog" in env.get("COMPOSE_PROFILES", ""):
+        checks.append(
+            (
+                "least privilege: openmetadata signs with a key of its own",
+                lambda: catalog_signs_with_its_own_key(env),
+            )
+        )
         checks.append(
             (
                 "least privilege: openmetadata logs people in through the identity provider",

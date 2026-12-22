@@ -16,7 +16,7 @@ def sent(bootstrap: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
         "/policies": {"fullyQualifiedName": "PlatformSyncPolicy"},
         "/roles/name/PlatformSyncRole": {"id": "role-1"},
         "/users": {"id": "user-1"},
-        "/users/auth-mechanism/user-1": {"config": {"JWTToken": "the-bot-token"}},
+        "/users/generateToken/user-1": {"JWTToken": "the-bot-token"},
     }
 
     def call(path: str, token: str | None = None, body: object = None, method: str | None = None):  # noqa: ANN202
@@ -60,6 +60,7 @@ def test_the_bot_holds_that_one_role_and_a_token_that_ends(
     assert user["roles"] == ["role-1"]
     assert "isAdmin" not in user
     assert user["authenticationMechanism"]["config"]["JWTTokenExpiry"] == "30"
+    assert ("PUT", "/users/generateToken/user-1", {"JWTTokenExpiry": "30"}) in sent
 
 
 def test_the_token_reaches_airflow_in_a_file_and_never_on_a_command_line(

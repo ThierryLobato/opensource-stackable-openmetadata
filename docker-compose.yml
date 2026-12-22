@@ -638,7 +638,12 @@ services:
     mem_limit: 2g
     profiles: [catalog]
     image: docker.getcollate.io/openmetadata/server:2.1.1
-    environment: *openmetadata-env
+    environment:
+      <<: *openmetadata-env
+      OPENMETADATA_SIGNING_KEY: ${OPENMETADATA_SIGNING_KEY:-}
+    command: ["/start.sh"]
+    volumes:
+      - ./platform/catalog/start.sh:/start.sh:ro
     ports:
       - "127.0.0.1:8585:8585"
     healthcheck:

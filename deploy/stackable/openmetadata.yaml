@@ -58,6 +58,7 @@ spec:
           env: &openmetadata-env
             - {name: DB_USER_PASSWORD, valueFrom: {secretKeyRef: {name: env-openmetadata, key: OPENMETADATA_DB_PASSWORD}}}
             - {name: FERNET_KEY, valueFrom: {secretKeyRef: {name: env-openmetadata, key: OPENMETADATA_FERNET_KEY}}}
+            - {name: OPENMETADATA_SIGNING_KEY, valueFrom: {secretKeyRef: {name: env-openmetadata, key: OPENMETADATA_SIGNING_KEY}}}
             - {name: DB_DRIVER_CLASS, value: org.postgresql.Driver}
             - {name: DB_SCHEME, value: postgresql}
             - {name: DB_PARAMS, value: sslmode=disable}
@@ -90,6 +91,7 @@ spec:
         - name: openmetadata
           image: docker.getcollate.io/openmetadata/server:2.1.1
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [sh, /start/start.sh]
           env: *openmetadata-env
           ports: [{containerPort: 8585}, {containerPort: 8586}]
           readinessProbe:
@@ -97,6 +99,8 @@ spec:
             periodSeconds: 10
             failureThreshold: 60
           resources: {requests: {memory: 1Gi}, limits: {memory: 2Gi}}
+          volumeMounts: [{name: start, mountPath: /start, readOnly: true}]
+      volumes: [{name: start, configMap: {name: openmetadata-start}}]
 ---
 apiVersion: v1
 kind: Service

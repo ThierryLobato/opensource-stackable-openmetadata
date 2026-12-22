@@ -196,6 +196,17 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
 
 ### Security
 
+- OpenMetadata signs its tokens with a key pair of the installation's own, the new setting
+  `OPENMETADATA_SIGNING_KEY`. Before, it used the key that is public in its repository, with
+  which anyone who could reach it could sign as an administrator. `poe up` and the cluster
+  scripts add the setting to an existing `.env`; it does not start without. Everyone logs in
+  again, and the catalog sync gets its new token from `catalog-init`.
+- In Postgres a domain makes tables and indexes only: no views, functions or policies, and it
+  gives no rights. A view made before stays and Trino no longer reads it. In ClickHouse a
+  domain makes MergeTree tables, and what else stands in gold is closed to Trino by the
+  access sync, which fails its round. Trino reads every gold with one user, so a view could
+  show the gold of another domain past its masks and row filters. See docs/access.md for
+  what is left of this in ClickHouse.
 - On Kubernetes the code of a product runs in a pod that has nothing of Airflow: no token,
   no setting, no way to Airflow, to the Kubernetes API or, unless it builds there, to
   Postgres. It gets the keys its task needs from Secrets; Airflow no longer holds the keys
@@ -238,6 +249,11 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
 
 ### Fixed
 
+- The catalog bootstrap gives the sync's bot a new token every time it runs. OpenMetadata
+  answered with the one it had, which ended 30 days after the first start.
+- The quota for OpenShift asks 32 GiB of memory instead of 24: the platform with two tasks
+  at work asked for more than the quota gave, so a task's pod could be refused. A test adds
+  up what the manifests ask. On a cluster that has the quota, apply it again with `--admin`.
 - A DuckDB build that fails leaves the table as it was. The table was dropped before the
   new one was made, so a failed build left the product, and whoever reads it, without it.
 - Superset asks for authorization again once a person's session at the identity provider

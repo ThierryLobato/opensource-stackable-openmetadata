@@ -8,7 +8,7 @@ metadata: {name: platform, namespace: platform}
 spec:
   hard:
     requests.cpu: "12"
-    requests.memory: 24Gi
+    requests.memory: 32Gi
     limits.memory: 48Gi
     requests.storage: 50Gi
 ---

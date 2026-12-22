@@ -65,10 +65,10 @@ def _advice(answer: list[str] | None) -> engine_tree.Advice:
 
 
 def _chosen(advice: engine_tree.Advice) -> Engine:
-    """The engine the advice names, or the team's pick where it names none or several."""
-    if len(advice.engines) == 1:
-        return advice.engines[0]
-    names = [e.value for e in (advice.engines or tuple(Engine))]
+    """The engine the advice names, or the team's pick where it names none."""
+    if advice.engine:
+        return advice.engine
+    names = [e.value for e in Engine]
     if not sys.stdin.isatty():
         typer.echo(f"error: choose one with --engine: {', '.join(names)}", err=True)
         raise typer.Exit(1)

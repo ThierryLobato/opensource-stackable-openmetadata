@@ -276,10 +276,9 @@ def engine_warnings(directory: Path) -> list[str]:
     if advice.ruled_out[engine]:
         why = "; ".join(limit.when for limit in advice.ruled_out[engine])
         return [f"engine is {engine.value}, which the answers in engine_choice rule out: {why}"]
-    if not advice.engines or engine in advice.engines:
+    if advice.engine in (None, engine):
         return []
-    names = " or ".join(advised.value for advised in advice.engines)
-    return [f"engine is {engine.value}; the answers in engine_choice call for {names}"]
+    return [f"engine is {engine.value}; the answers in engine_choice call for {advice.engine}"]
 
 
 def _engine_choice_issues(product: Product) -> list[str]:

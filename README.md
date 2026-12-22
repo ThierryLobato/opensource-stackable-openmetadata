@@ -5,39 +5,26 @@ Postgres.** The choice is made per product, by the team that owns it. This is ho
 
 <!-- engine-diagram:start -->
 ```mermaid
-%%{init: {'flowchart': {'wrappingWidth': 420, 'nodeSpacing': 25, 'rankSpacing': 28}}}%%
+%%{init: {'flowchart': {'wrappingWidth': 420, 'nodeSpacing': 40, 'rankSpacing': 35}}}%%
 flowchart TD
-    limit1{{"Must the table stay readable during a full rebuild?"}}:::question
-    limit1 -- "yes" --> limit1out["Rules out DuckDB and Trino"]:::out
-    limit1out --> limit2
-    limit1 -- "no" --> limit2
-    limit2{{"Must new source fields arrive by themselves?"}}:::question
-    limit2 -- "yes" --> limit2out["Rules out Trino"]:::out
-    limit2out --> limit3
-    limit2 -- "no" --> limit3
-    limit3{{"Must the tables be in the lake?<br/>or: Does it read products in the lake?"}}:::question
-    limit3 -- "yes" --> limit3out["Rules out Postgres"]:::out
-    limit3out --> limit4
-    limit3 -- "no" --> limit4
-    limit4{{"Does it read products in the warehouse?"}}:::question
-    limit4 -- "yes" --> limit4out["Rules out DuckDB, Trino and Spark"]:::out
-    limit4out --> limit5
-    limit4 -- "no" --> limit5
-    limit5{{"Does it read a table of another domain that it may see only in part?"}}:::question
-    limit5 -- "yes" --> limit5out["Rules out DuckDB, Spark and Postgres"]:::out
-    limit5out --> strengths
-    limit5 -- "no" --> strengths
-    strengths{{"Of the engines left: which fits the product best?"}}:::question
-    strengths -- "a tie, or none" --> team["<b>The team chooses</b>"]:::team
-    strengths --> duckdb["<b>DuckDB</b><br/>the product<br/>runs every hour or more often<br/>is built and tested on a laptop"]:::duckdb
-    strengths --> trino["<b>Trino</b><br/>the product<br/>joins large tables, or many<br/>must grow by adding machines"]:::trino
-    strengths --> spark["<b>Spark</b><br/>the product<br/>reuses Spark code<br/>moves to a Spark cluster later"]:::spark
-    strengths --> postgres["<b>Postgres</b><br/>the product<br/>is meant for a Postgres database<br/>comes from a team that works in Postgres"]:::postgres
-    postgres ~~~ room["<br/><br/>"]:::room
+    step1{{"1. Does it read another domain's table without the right to all of it?"}}:::question
+    step1 -- "yes" --> end1["<b>Trino</b><br/>the only one that masks columns<br/>and filters rows as it reads"]:::trino
+    step1 -- "no" --> step2
+    step2{{"2. Does it read tables in the warehouse,<br/>or is it for Postgres and needs no lake?"}}:::question
+    step2 -- "yes" --> end2["<b>Postgres</b><br/>its tables are in Postgres itself"]:::postgres
+    step2 -- "no" --> step3
+    step3{{"3. Is there Spark code or a Spark cluster to come,<br/>or must the table stay readable during a full rebuild?"}}:::question
+    step3 -- "yes" --> end3["<b>Spark</b><br/>runs Spark code as it is and<br/>replaces a table in one step"]:::spark
+    step3 -- "no" --> step4
+    step4{{"4. Must new fields of the source arrive by themselves?"}}:::question
+    step4 -- "yes" --> end4["<b>DuckDB</b><br/>takes a new field without a change"]:::duckdb
+    step4 -- "no" --> step5
+    step5{{"5. What does the work ask for most?"}}:::question
+    step5 -- "large joins, or room to<br/>grow by adding machines" --> large["<b>Trino</b><br/>built for large queries"]:::trino
+    step5 -- "a quick start every hour,<br/>or a build on a laptop" --> small["<b>DuckDB</b><br/>the fastest start, one library"]:::duckdb
+    small ~~~ room["<br/><br/>"]:::room
     classDef room fill:none,stroke:none
     classDef question fill:#dbeafe,stroke:#1d4ed8,color:#0b1f4d
-    classDef out fill:#fee2e2,stroke:#b91c1c,color:#4c0d0d
-    classDef team fill:#f3f4f6,stroke:#4b5563,color:#111827
     classDef duckdb fill:#fef08a,stroke:#a16207,color:#3b2a04
     classDef trino fill:#fbcfe8,stroke:#be185d,color:#4a0a26
     classDef spark fill:#fed7aa,stroke:#c2410c,color:#431407
@@ -45,10 +32,10 @@ flowchart TD
 ```
 <!-- engine-diagram:end -->
 
-Every question is asked, from the top, and a yes takes engines out. Of the engines that are
-left, the one that fits the product best is the advice; the team decides. `uv run vend
-engine` asks the same questions one by one, and [Which engine](#which-engine) has what
-speaks for and against each engine and the limits in full.
+Start at the top: the first yes is the engine. The order goes from what only one engine can
+do, by what a team already has, to the size of the work. The tree advises and the team
+decides. `uv run vend engine` walks the same tree, and [Which engine](#which-engine) has
+what speaks for and against each engine and the limits in full.
 
 ## Why the engine is a choice
 
@@ -246,13 +233,13 @@ joins its own data to a table Spark built, read by consumers through Trino.
 #### Which engine
 
 None of the four is the default and `product.yml` has to name one. What sets them apart is
-what each is good at and where each stops, so that is what the choice goes by, in the two steps
-[the tree at the top](#opensource-stackable-openmetadata) draws:
+what each is good at and where each stops, so that is what the choice goes by. [The tree at the top](#opensource-stackable-openmetadata) is
+made of the two:
 
-1. **Limits.** Each is a question about the product; a yes rules out the engines that cannot
-   do it. What a product reads of other products is among them.
-2. **Strengths.** Every engine has two, each a question again. Of the engines that are
-   left, the one with the most answers of yes is the advice.
+- **Limits** say what an engine cannot do. A step never leads to an engine that a limit
+  rules out; a test holds the tree to that for every set of answers.
+- **Strengths** say what an engine is good at. Every engine has two. Where two engines fit,
+  the higher step decides.
 
 ```bash
 uv run vend engine
@@ -263,8 +250,8 @@ uv run vend engine
 `product.yml` as `engine_choice`, so it stays readable why a product is on its engine.
 Without a terminal, give the answers that are yes: `--answer in_postgres=yes`.
 
-The tree advises and the team decides. Where two engines fit equally, or nothing holds,
-there is no advice and `vend new` wants an `--engine`: it never picks one by itself.
+The tree advises and the team decides. Where nothing in it holds, or the limits rule out all
+four, there is no advice and `vend new` wants an `--engine`: it never picks one by itself.
 `--engine` together with answers records both, and where a product is on an engine its
 answers rule out or do not call for, `vend validate` says so in a note and does not fail.
 

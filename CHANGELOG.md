@@ -26,8 +26,8 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
 
 ### Added
 
-- The README draws the decision tree for the engine, with what speaks for and against each
-  engine in one table, and opens with what the platform is for.
+- The README opens with the decision tree for the engine and tells the platform from that
+  choice. What speaks for and against each engine is one table.
 - `poe update-realm` (`vend idp update`) brings a realm that already runs in line with `realm.json`, and
   `poe health` says when a realm is behind. It adds and never takes a membership away.
 - A hook that looks for a password, key or token in the text of every file, with

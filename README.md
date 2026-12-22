@@ -1,30 +1,7 @@
 # opensource-stackable-openmetadata
 
-A team that wants to share data usually waits for a central team to build the pipeline, or
-builds its own and leaves the access rules, the tests and the documentation for later. This
-platform takes that wait away without giving those up. The team that knows the data orders a
-product with two files; the platform builds it, tests it against its contract, shows it in
-the catalog and lets people see only what their groups allow. It is for data platform
-engineers who want to see such a platform work end to end, with open source parts only.
-
-It works as a vending machine: a team orders a data product by opening a pull request. The
-pull request contains a data contract and a product definition; the platform provides
-ingestion, medallion layers, contract checks and metadata registration.
-
-**Every product chooses its own engine.** One line in the product definition, `engine:
-duckdb`, `trino`, `spark` or `postgres`, decides what builds its bronze, silver and gold
-tables. The four are equals: none is the default and none is prescribed. Each reads the
-landing zone itself, builds all three layers, reads other products and reads gold of
-another domain. The choice stays with the team that owns the product and costs nothing
-downstream: DuckDB, Trino and Spark write Iceberg tables to the same catalog, Postgres
-keeps its tables in a warehouse, and consumers query all of them through Trino under one
-set of rules. In OpenMetadata every engine is a database service of its own, so a table
-shows both what built it and where it is stored.
-
-## Which engine fits your product
-
-Every question is asked, from the top, and a yes takes engines out. Of the engines that are
-left, the one that fits the product best is the advice; the team decides.
+**Order a data product and choose the engine that builds it: DuckDB, Trino, Spark or
+Postgres.** The choice is made per product, by the team that owns it. This is how:
 
 <!-- engine-diagram:start -->
 ```mermaid
@@ -51,11 +28,11 @@ flowchart TD
     limit5out --> strengths
     limit5 -- "no" --> strengths
     strengths{{"Of the engines left: which fits the product best?"}}:::question
+    strengths -- "a tie, or none" --> team["<b>The team chooses</b>"]:::team
     strengths --> duckdb["<b>DuckDB</b><br/>the product<br/>runs every hour or more often<br/>is built and tested on a laptop"]:::duckdb
     strengths --> trino["<b>Trino</b><br/>the product<br/>joins large tables, or many<br/>must grow by adding machines"]:::trino
     strengths --> spark["<b>Spark</b><br/>the product<br/>reuses Spark code<br/>moves to a Spark cluster later"]:::spark
     strengths --> postgres["<b>Postgres</b><br/>the product<br/>is meant for a Postgres database<br/>comes from a team that works in Postgres"]:::postgres
-    strengths -- "a tie, or none" --> team["<b>The team chooses</b>"]:::team
     classDef question fill:#dbeafe,stroke:#1d4ed8,color:#0b1f4d
     classDef out fill:#fee2e2,stroke:#b91c1c,color:#4c0d0d
     classDef team fill:#f3f4f6,stroke:#4b5563,color:#111827
@@ -66,12 +43,41 @@ flowchart TD
 ```
 <!-- engine-diagram:end -->
 
-[Which engine](#which-engine) has what speaks for and against each engine and the limits in
-full; `uv run vend engine` asks the questions one by one.
+Every question is asked, from the top, and a yes takes engines out. Of the engines that are
+left, the one that fits the product best is the advice; the team decides. `uv run vend
+engine` asks the same questions one by one, and [Which engine](#which-engine) has what
+speaks for and against each engine and the limits in full.
+
+## Why the engine is a choice
+
+A product that runs every hour on a little data, one that joins large tables, one that
+reuses Spark code and one that feeds an application on Postgres do not want the same engine.
+A platform with one engine makes three of them pay for the fourth. A platform where every
+team brings its own leaves each with its own access rules, tests and documentation.
+
+Here the engine is one line in the product definition, `engine: duckdb`, `trino`, `spark` or
+`postgres`, and everything around it is the same for all four:
+
+- **They are equals.** None is the default and none is prescribed. Each reads the landing
+  zone itself, builds bronze, silver and gold, reads other products and reads gold of
+  another domain.
+- **Consumers do not notice.** DuckDB, Trino and Spark write Iceberg tables to one catalog,
+  Postgres keeps its tables in a warehouse, and people query all of them through Trino under
+  one set of rules.
+- **It stays visible.** In OpenMetadata every engine is a database service of its own, so a
+  table shows both what built it and where it is stored.
+
+## What the platform does with it
+
+It is a data product vending machine. A team orders a product by opening a pull request with
+a data contract and a product definition. The platform then ingests the source, builds the
+layers on the engine that was chosen, tests the result against the contract, shows it in the
+catalog and lets people see only what their groups allow. It is made with open source parts
+only, for data platform engineers who want to see such a platform work end to end.
 
 ## Status
 
-The vending machine works for products fed by a REST API, on each of those
+The vending machine works for products fed by a REST API, on each of the four
 engines: `vend new` scaffolds a product and Airflow runs it end to end. There are two
 domains, `sales` and `finance`, and ten products. Domains come from the identity provider
 and are enforced in the catalog and the warehouse (per table), in Trino (per domain,
@@ -239,7 +245,7 @@ joins its own data to a table Spark built, read by consumers through Trino.
 
 None of the four is the default and `product.yml` has to name one. What sets them apart is
 what each is good at and where each stops, so that is what the choice goes by, in the two steps
-[the tree at the top](#which-engine-fits-your-product) draws:
+[the tree at the top](#opensource-stackable-openmetadata) draws:
 
 1. **Limits.** Each is a question about the product; a yes rules out the engines that cannot
    do it. What a product reads of other products is among them.

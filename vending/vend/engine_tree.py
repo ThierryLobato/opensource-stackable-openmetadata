@@ -410,13 +410,14 @@ def diagram() -> str:
             f'    {name} -- "no" --> {following}',
         ]
     lines += ['    strengths{{"Of the engines left: which fits the product best?"}}:::question']
+    # First, so on the left: GitHub puts its buttons over the lower right corner.
+    lines += ['    strengths -- "a tie, or none" --> team["<b>The team chooses</b>"]:::team']
     for engine, profile in PROFILES.items():
         fits = "<br/>".join(strength.short for strength in profile.strengths)
         lines += [
             f'    strengths --> {engine.value}["<b>{profile.title}</b><br/>'
             f'the product<br/>{fits}"]:::{engine.value}'
         ]
-    lines += ['    strengths -- "a tie, or none" --> team["<b>The team chooses</b>"]:::team']
     for name, (fill, border, text) in COLOURS.items():
         lines += [f"    classDef {name} fill:{fill},stroke:{border},color:{text}"]
     return "\n".join([*lines, "```"])

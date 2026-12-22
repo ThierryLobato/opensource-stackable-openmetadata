@@ -32,7 +32,8 @@ way around a control that is supposed to hold is.
 
 - Every component has its own identity and only the rights it needs, with the exceptions
   listed above.
-- A domain's keys for the landing zone and its contract test identity stop at that domain.
+- A domain's keys for the landing zone, its user in ClickHouse and its contract test
+  identities stop at that domain.
 - Domains and their members come from the identity provider and nowhere else.
 - People reach data through Trino only, with a token; the policy engine decides per domain,
   column and row.

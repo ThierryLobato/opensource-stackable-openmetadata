@@ -21,14 +21,15 @@ names and no orders.
 ## Decision
 
 Every engine reads another domain itself, with `ref()`, where the table is in its own
-store: DuckDB, Trino and Spark in the lake, Postgres in the warehouse.
+store: DuckDB, Trino and Spark in the lake, Postgres in the warehouse, ClickHouse in its own.
 
 An engine that reads directly gets a table whole, so a domain gets a table only when it may
 see all of it. The access sync grants read on one gold table to the pipeline identity of
 another domain when that identity holds, in the identity provider, the consumer group of
 the owning domain, the group of every confidential or restricted column in the table, and
 the group that lifts its row filter. In the lake that is a grant on the table in the
-catalog, in the warehouse a grant on the table to the role of the reading domain. The
+catalog, in the warehouse a grant on the table to the role of the reading domain, in
+ClickHouse one to its user. The
 consumer group by itself gives nothing in the catalog any more.
 
 What each engine reads of another domain, and what rules it out, is part of the engine
@@ -55,4 +56,4 @@ tree as limits, beside the strengths.
   of the sync, up to two minutes; its DAG retries for that.
 - A gold table with columns outside its contract shows them to a direct reader.
 - A product on a lake engine cannot read another domain's tables in the warehouse, nor the
-  other way round.
+  other way round; the tables of ClickHouse are read by products on ClickHouse only.

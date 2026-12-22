@@ -19,8 +19,8 @@ After every product run that passed its contract test, the DAG `catalog_sync` br
 OpenMetadata up to date. Unpause it once in Airflow. For each product it sets:
 
 - the tables of all three layers, under a database service named after the engine that
-  built them: `duckdb`, `trino`, `spark` or `postgres`. Below the service is a database
-  that says where the tables are stored, `lake` or `warehouse`, so the address of a table
+  built them: `duckdb`, `trino`, `spark`, `postgres` or `clickhouse`. Below the service is a database
+  that says where the tables are stored, `lake`, `warehouse` or `clickhouse`, so the address of a table
   reads `<engine>.<store>.<schema>.<table>`. The page of a service says what its engine is
   good at and where it stops;
 - descriptions, test results and lineage from the dbt artifacts, across engines and products;
@@ -30,7 +30,7 @@ OpenMetadata up to date. Unpause it once in Airflow. For each product it sets:
   text, so that the pipelines of an engine are found with its tables. OpenMetadata reads
   the lake through Trino, having no connector for Iceberg, DuckDB or Spark: the services
   `duckdb` and `spark` therefore carry the type Trino. Their name says what built the
-  tables;
+  tables. Postgres and ClickHouse it reads with connectors of its own;
 - the product's DAG as a pipeline under the service `airflow`, with its four tasks, a link
   to Airflow, and its name on every lineage edge into the product's tables;
 - the landing zone folders the DAG fills, as the start of the lineage into bronze;

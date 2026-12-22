@@ -17,7 +17,9 @@ A stack that runs 0.2.0 can keep its data:
    the init steps add what is new to Postgres and to object storage.
 2. `uv run poe update-realm`. The realm is imported once, so what this release changed
    in it does not arrive by itself: the exact addresses a browser may come back to, the groups that let
-   the pipelines of finance read gold of sales, and protection against guessing passwords.
+   the pipelines of finance read gold of sales, protection against guessing passwords, and
+   the scope with which the contract test reads the lake itself. For a domain you added
+   yourself, run the command that added it again; it gives its test client that scope.
 3. `uv run poe health`. It says so when the realm is behind.
 
 Step 2 was tried on a realm set back to what 0.2.0 imported. That step 1 leaves the data
@@ -26,6 +28,11 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
 
 ### Added
 
+- ClickHouse as a fifth engine, equal to the others: `engine: clickhouse` builds bronze,
+  silver and gold with dbt-clickhouse in ClickHouse's own tables. It is in the engine tree,
+  in Trino as the catalog `clickhouse`, in OpenMetadata as a database service, and on
+  Kubernetes. Built for totals over very many rows. `sales/product_sales` and
+  `finance/prices_clickhouse` show it. See ADR 0023.
 - The README opens with the decision tree for the engine and tells the platform from that
   choice. What speaks for and against each engine is one table.
 - `poe update-realm` (`vend idp update`) brings a realm that already runs in line with `realm.json`, and
@@ -89,6 +96,9 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
 
 ### Changed
 
+- The contract test runs on the engine that built the product, no longer through Trino. A
+  product needs no other engine than its own, from the landing zone up to and including its
+  contract test. Contracts stay as they are. See ADR 0024.
 - The access sync has unit tests: what it gives a domain, what it takes away, and that a
   round in which a domain fails or most domains vanish withdraws nothing it should keep.
 - The catalog sync and its bootstrap have unit tests: which tables each engine's service

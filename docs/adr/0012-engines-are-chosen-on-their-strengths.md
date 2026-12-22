@@ -6,7 +6,7 @@ tree on measured facts), which are gone. What an engine may read of another doma
 
 ## Context
 
-A product chooses its own engine, and there are four. The choice began as an option of
+A product chooses its own engine, and there are five. The choice began as an option of
 `vend new` that fell back to DuckDB, with a table in the README to read first. Nothing asked
 why a product was on its engine. A first decision tree (0010) did ask, but in a fixed order
 that looked for a reason to leave DuckDB: the first yes won, and whoever said no to
@@ -51,9 +51,11 @@ product is going, that do not overlap.
   nor on Postgres, which renames it in one transaction.
 - Every engine loads a model incrementally and keeps the table: `delete+insert` on DuckDB,
   `merge` on Trino, Spark and Postgres. Trino needs `views_enabled=false`, because the
-  lake's catalog takes no view from it. The finance example products show it on all four.
+  lake's catalog takes no view from it. ClickHouse
+  copies the table and swaps it in ([0023](0023-clickhouse-as-a-fifth-engine.md)). The finance
+  example products show it on all five.
 
-What holds on every engine is said once, for all four, not under one of them.
+What holds on every engine is said once, for all five, not under one of them.
 
 **The store is the boundary, not the domain.** A product reads other products only in its
 own engine's store, and `vend validate` holds every `ref()` to that. A test keeps the

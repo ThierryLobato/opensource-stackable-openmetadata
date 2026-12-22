@@ -25,8 +25,8 @@ Of an application Haven asks four things, and checks none of them:
 |---|---|---|
 | Runs in containers | Yes | Four images are built from this repository and are not published; the others are public |
 | Comes with Kubernetes manifests | Yes | Kustomize, no Helm chart. Haven advises a chart so that one command installs it |
-| Has an endpoint for metrics | Mostly | See [Metrics](#metrics). Postgres, object storage and Elasticsearch have none |
-| Scales to more replicas | Partly | Everything runs as one replica. Trino's workers, the web servers and the app can run more. Postgres, object storage, Keycloak, Elasticsearch and the Airflow scheduler cannot as they are set up |
+| Has an endpoint for metrics | Mostly | See [Metrics](#metrics). Postgres, ClickHouse as set up here, object storage and Elasticsearch have none |
+| Scales to more replicas | Partly | Everything runs as one replica. Trino's workers, the web servers and the app can run more. Postgres, ClickHouse, object storage, Keycloak, Elasticsearch and the Airflow scheduler cannot as they are set up |
 
 What a Haven cluster does not bring and the platform needs first: the Stackable operators
 for Airflow, Trino, Superset and OPA, with their cluster-wide definitions. An
@@ -138,7 +138,7 @@ OpenShift: a registry was not at hand.
 
 - Everything runs as one replica.
 - TLS ends at the ingress; inside the cluster the five services speak plain HTTP.
-- Postgres, object storage and Elasticsearch offer no metrics.
+- Postgres, ClickHouse as set up here, object storage and Elasticsearch offer no metrics.
 
 ## Haven+ through Argo CD
 

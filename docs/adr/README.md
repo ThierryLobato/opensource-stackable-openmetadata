@@ -33,3 +33,5 @@ number is never used again, so a missing one is a record that went.
 | [0020](0020-haven-as-the-measure.md) | Haven as the measure, Haven+ through Argo CD | Accepted |
 | [0021](0021-one-overlay-for-haven-and-openshift.md) | One overlay for Haven and OpenShift | Accepted |
 | [0022](0022-product-code-runs-in-a-pod-without-airflow.md) | Product code runs in a pod without Airflow | Accepted |
+| [0023](0023-clickhouse-as-a-fifth-engine.md) | ClickHouse as a fifth engine, on its own storage | Accepted |
+| [0024](0024-the-contract-is-tested-on-the-engine-that-built-it.md) | The contract is tested on the engine that built the product | Accepted |

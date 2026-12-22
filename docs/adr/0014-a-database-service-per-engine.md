@@ -14,9 +14,10 @@ one people ask first: who built this table?
 
 ## Decision
 
-Every engine is a database service: `duckdb`, `trino`, `spark`, `postgres`. A service holds
+Every engine is a database service: `duckdb`, `trino`, `spark`, `postgres`,
+`clickhouse`. A service holds
 the tables its engine builds. Below it is a database named after where they are stored,
-`lake` or `warehouse`, so a table's address says both:
+`lake`, `warehouse` or `clickhouse`, so a table's address says both:
 `duckdb.lake.sales__gold.orders__fct_orders`.
 
 The catalog sync reads the lake through Trino once per lake engine, each time for the

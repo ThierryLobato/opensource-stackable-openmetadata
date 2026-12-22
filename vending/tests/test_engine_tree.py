@@ -52,7 +52,13 @@ def test_the_questions_stop_where_the_tree_ends() -> None:
     while question := engine_tree.next_question(said):
         asked.append(question.key)
         said[question.key] = question.key == "spark_code"
-    assert asked == ["in_postgres", "postgres_tools", "spark_code"]
+    assert asked == [
+        "in_postgres",
+        "postgres_tools",
+        "aggregates_many_rows",
+        "events_over_time",
+        "spark_code",
+    ]
 
 
 def test_no_statement_that_holds_gives_no_advice() -> None:
@@ -70,9 +76,13 @@ def test_a_limit_rules_an_engine_out_whatever_its_strengths() -> None:
 
 def test_no_engine_is_prescribed_for_reading_other_products() -> None:
     lake = engine_tree.advise({"reads_lake": True})
-    assert [e for e, limits in lake.ruled_out.items() if limits] == [Engine.POSTGRES]
+    assert [e for e, limits in lake.ruled_out.items() if limits] == [
+        Engine.POSTGRES,
+        Engine.CLICKHOUSE,
+    ]
     warehouse = engine_tree.advise({"reads_warehouse": True})
     assert warehouse.engine is Engine.POSTGRES
+    assert engine_tree.advise({"reads_clickhouse": True}).engine is Engine.CLICKHOUSE
     partly = engine_tree.advise({"other_domain_partly": True})
     assert partly.engine is Engine.TRINO
 
@@ -146,7 +156,7 @@ def test_new_never_picks_an_engine_by_itself(tmp_path: Path) -> None:
     assert "give --engine" in nothing.output
     small = CliRunner().invoke(app, [*NEW, "--answer", "in_the_lake=yes", "--root", str(tmp_path)])
     assert small.exit_code == 1
-    assert "choose one with --engine: duckdb, trino, spark, postgres" in small.output
+    assert "choose one with --engine: duckdb, trino, spark, postgres, clickhouse" in small.output
     assert not (tmp_path / "products").exists()
 
 
@@ -168,13 +178,14 @@ def test_the_comparison_says_how_each_engine_stores_and_that_delta_is_not_offere
     shown = engine_tree.compare()
     assert shown.count("stores as: Iceberg tables on Parquet files") == 3
     assert "stores as: Tables of Postgres itself" in shown
+    assert "stores as: Tables of ClickHouse itself" in shown
     assert "Delta Lake is not offered" in shown
 
 
 @pytest.mark.parametrize("engine", list(Engine))
 def test_the_limits_on_reading_a_store_are_the_rule_validate_applies(engine: Engine) -> None:
     # `vend validate` refuses a ref() to a table outside the reader's own store.
-    for store in ("lake", "warehouse"):
+    for store in {engine.catalog for engine in Engine}:
         limit = next(limit for limit in engine_tree.LIMITS if limit.key == f"reads_{store}")
         assert (engine in limit.rules_out) == (engine.catalog != store)
 

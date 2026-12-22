@@ -5,7 +5,8 @@
         "duckdb",
         "trino",
         "spark",
-        "postgres"
+        "postgres",
+        "clickhouse"
       ],
       "title": "Engine",
       "type": "string"

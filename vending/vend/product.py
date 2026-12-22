@@ -100,11 +100,12 @@ class Engine(StrEnum):
     TRINO = "trino"
     SPARK = "spark"
     POSTGRES = "postgres"
+    CLICKHOUSE = "clickhouse"
 
     @property
     def catalog(self) -> str:
         """The Trino catalog in which people read what this engine builds."""
-        return "warehouse" if self is Engine.POSTGRES else "lake"
+        return {Engine.POSTGRES: "warehouse", Engine.CLICKHOUSE: "clickhouse"}.get(self, "lake")
 
 
 class RestApiSource(BaseModel):

@@ -13,7 +13,11 @@ WANTED = {
             "redirectUris": ["${AIRFLOW_BROWSER_URL:http://localhost:8080}/auth/back"],
             "webOrigins": ["${AIRFLOW_BROWSER_URL:http://localhost:8080}"],
         },
-        {"clientId": "svc-finance"},
+        {
+            "clientId": "svc-finance",
+            "serviceAccountsEnabled": True,
+            "defaultClientScopes": ["basic", "lakekeeper", "trino"],
+        },
         {"clientId": "not-in-this-realm", "redirectUris": ["http://x/y"]},
     ],
     "users": [
@@ -47,6 +51,7 @@ class OldRealm:
             "domain-sales-consumer-extra": "g-3",
             "by-hand": "g-4",
         }
+        self.scopes = {"c-svc-finance": ["trino", "added-by-hand"]}
         self.memberships = {"u-c-svc-finance": {"g-1", "g-4"}}
         self.writes: list[str] = []
 
@@ -65,6 +70,14 @@ class OldRealm:
         if method == "PUT" and (match := re.fullmatch(r"/clients/(c-[\w-]+)", url.path)):
             self.clients[body["clientId"]] = body
             return None
+        if url.path == "/client-scopes":
+            return [{"id": f"s-{name}", "name": name} for name in ("lakekeeper", "trino")]
+        scopes = r"/clients/(c-[\w-]+)/default-client-scopes(?:/s-(\w+))?"
+        if match := re.fullmatch(scopes, url.path):
+            assert method != "DELETE", "a scope is only ever added"
+            if match[2]:
+                self.scopes[match[1]].append(match[2])
+            return [{"name": name} for name in self.scopes[match[1]]]
         if match := re.fullmatch(r"/clients/(c-[\w-]+)/service-account-user", url.path):
             return {"id": f"u-{match[1]}"}
         if match := re.fullmatch(r"/users/(u-[\w-]+)/groups", url.path):
@@ -90,6 +103,7 @@ def test_what_a_release_changed_reaches_a_realm_that_already_runs() -> None:
         "realm bruteForceProtected = true",
         "client airflow redirectUris",
         "client airflow webOrigins",
+        "svc-finance has scope lakekeeper",
         "svc-finance in domain-sales-consumer",
     ]
     assert realm.settings["bruteForceProtected"] is True
@@ -102,6 +116,7 @@ def test_nothing_is_taken_away_and_only_the_named_group_is_joined() -> None:
     realm = OldRealm()
     idp_admin.update_realm(realm, WANTED, {})
     assert realm.memberships["u-c-svc-finance"] == {"g-1", "g-2", "g-4"}
+    assert realm.scopes["c-svc-finance"] == ["trino", "added-by-hand", "lakekeeper"]
     assert all(not write.startswith("DELETE") for write in realm.writes)
 
 

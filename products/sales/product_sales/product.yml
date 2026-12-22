@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../../product.schema.json
+apiVersion: v1
+contract: contract.odcs.yaml
+engine: clickhouse
+engine_choice:
+  aggregates_many_rows: true
+  events_over_time: true
+schedule: "0 6 * * *"
+source:
+  type: rest_api
+  base_url: https://jaffle-shop.scalevector.ai/api/v1
+  resources:
+    - items
+  params:
+    page_size: "100"

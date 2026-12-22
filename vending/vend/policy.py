@@ -63,7 +63,7 @@ class GoldTable:
     domain: str
     schema: str
     table: str
-    # Where it is stored: the lake or the warehouse.
+    # Where it is stored: the lake, the warehouse or ClickHouse.
     store: str
     # The groups of the identity provider that together give all its columns and rows.
     whole: frozenset[str]
@@ -142,18 +142,19 @@ Right = tuple[str, ...]
 
 # How a grant to everyone is named where rights are read; no role can carry this name.
 EVERYONE = "public"
-# The platform's own readers of gold in the warehouse: people through Trino, and the catalog.
-WAREHOUSE_READERS = frozenset({"trino_reader", "catalog_reader"})
+# The platform's own readers of gold in the warehouse and in ClickHouse, by the same names in
+# both: people through Trino, and the catalog.
+STORE_READERS = frozenset({"trino_reader", "catalog_reader"})
 
 
 def outsider(schema: str, role: str) -> bool:
-    """Whether a right in a gold schema of the warehouse is one the access sync decides on.
+    """Whether a right in a gold schema of either is one the access sync decides on.
 
-    Everyone but the domain that owns the schema and the platform's readers: another
-    domain's role, a role nobody knows, and everyone at once.
+    Everyone but the domain that owns the schema, its contract test and the platform's
+    readers: another domain's role, a role nobody knows, and everyone at once.
     """
-    owner = f"domain_{schema.removesuffix(naming.SEPARATOR + 'gold')}"
-    return role != owner and role not in WAREHOUSE_READERS
+    domain = schema.removesuffix(naming.SEPARATOR + "gold")
+    return role not in STORE_READERS | {f"domain_{domain}", f"test_{domain}"}
 
 
 def shares(tables: list[GoldTable], groups_of: dict[str, set[str]]) -> set[Share]:

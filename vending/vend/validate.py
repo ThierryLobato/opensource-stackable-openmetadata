@@ -116,7 +116,7 @@ def _model_issues(product: Product, dbt_dir: Path) -> list[str]:
         if not (models / layer).is_dir()
     ]
     issues += [
-        f"model {file.name} ends in '{naming.BUILDING}', the name a table has while it is built"
+        f"model {file.name} has '{naming.BUILDING_MARK}' in it, as a table has while it is built"
         for file in sorted(models.rglob("*"))
         if file.is_file() and naming.is_being_built(file.stem)
     ]

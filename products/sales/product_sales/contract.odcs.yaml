@@ -1,0 +1,110 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: sales-product_sales
+name: product_sales
+version: 1.0.0
+status: active
+domain: sales
+description:
+  purpose: How often every item on the menu was sold, over all order lines the source has.
+  usage: Ranking items by units sold, and counting the orders an item is in.
+  limitations: Holds every order line of the source, so more than the orders in the orders product. There is no date on a line; order_items has the date of the order. The example loads the source's sample data.
+team:
+  name: sales
+support:
+- channel: sales-data
+  tool: email
+  url: mailto:sales-data@example.com
+customProperties:
+- property: exampleQuery
+  value: SELECT sku, units_sold FROM clickhouse.sales__gold.product_sales__fct_units_per_sku ORDER BY units_sold DESC
+servers:
+- server: trino
+  type: trino
+  host: trino
+  port: 8443
+  catalog: clickhouse
+  schema: sales__gold
+schema:
+- name: product_sales__fct_items
+  physicalName: product_sales__fct_items
+  physicalType: table
+  description: One row per order line.
+  properties:
+  - name: item_id
+    classification: internal
+    description: Identifier of the order line.
+    logicalType: string
+    physicalType: varchar
+    primaryKey: true
+    required: true
+    unique: true
+  - name: order_id
+    classification: internal
+    description: Order the line belongs to.
+    logicalType: string
+    physicalType: varchar
+    required: true
+  - name: sku
+    classification: internal
+    description: Stock keeping unit that was sold.
+    logicalType: string
+    physicalType: varchar
+    required: true
+  - name: _loaded_at
+    classification: internal
+    description: Moment the load this row came with started, in UTC.
+    logicalType: timestamp
+    physicalType: timestamp(0)
+    required: true
+  quality:
+  - type: library
+    metric: rowCount
+    mustBeGreaterThan: 0
+  - type: sql
+    description: The newest load is less than two days old
+    query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM product_sales__fct_items
+    mustBeLessThan: 48
+- name: product_sales__fct_units_per_sku
+  physicalName: product_sales__fct_units_per_sku
+  physicalType: table
+  description: One row per stock keeping unit.
+  properties:
+  - name: sku
+    classification: internal
+    description: Stock keeping unit that was sold.
+    logicalType: string
+    physicalType: varchar
+    primaryKey: true
+    required: true
+    unique: true
+  - name: units_sold
+    classification: internal
+    description: Number of order lines with the item.
+    logicalType: integer
+    physicalType: bigint
+    required: true
+  - name: order_count
+    classification: internal
+    description: Number of orders the item is in.
+    logicalType: integer
+    physicalType: bigint
+    required: true
+  - name: _loaded_at
+    classification: internal
+    description: Moment the load this row came with started, in UTC.
+    logicalType: timestamp
+    physicalType: timestamp(0)
+    required: true
+  quality:
+  - type: library
+    metric: rowCount
+    mustBeGreaterThan: 0
+  - type: sql
+    description: The newest load is less than two days old
+    query: SELECT date_diff('hour', max(_loaded_at), CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)) FROM product_sales__fct_units_per_sku
+    mustBeLessThan: 48
+  - type: sql
+    description: The units per item add up to the order lines
+    query: SELECT (SELECT count(*) FROM product_sales__fct_items) - (SELECT sum(units_sold) FROM product_sales__fct_units_per_sku)
+    mustBe: 0

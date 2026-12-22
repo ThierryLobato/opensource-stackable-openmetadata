@@ -1,7 +1,7 @@
 # opensource-stackable-openmetadata
 
-**Order a data product and choose the engine that builds it: DuckDB, Trino, Spark or
-Postgres.** The choice is made per product, by the team that owns it. This is how:
+**Order a data product and choose the engine that builds it: DuckDB, Trino, Spark,
+Postgres or ClickHouse.** The choice is made per product, by the team that owns it. This is how:
 
 <!-- engine-diagram:start -->
 ```mermaid
@@ -13,20 +13,24 @@ flowchart TD
     step2{{"2. Does it read tables in the warehouse,<br/>or is it for Postgres and needs no lake?"}}:::question
     step2 -- "no" --> step3
     step2 -- "yes" --> end2["<b>Postgres</b><br/>its tables are in Postgres itself"]:::postgres
-    step3{{"3. Is there Spark code or a Spark cluster to come,<br/>or must the table stay readable during a full rebuild?"}}:::question
+    step3{{"3. Does it read tables in ClickHouse, or does it total very many rows<br/>or keep a stream of events, and needs no lake?"}}:::question
     step3 -- "no" --> step4
-    step3 -- "yes" --> end3["<b>Spark</b><br/>runs Spark code as it is and<br/>replaces a table in one step"]:::spark
-    step4{{"4. Must new fields of the source arrive by themselves?"}}:::question
+    step3 -- "yes" --> end3["<b>ClickHouse</b><br/>built for totals over<br/>very many rows"]:::clickhouse
+    step4{{"4. Is there Spark code or a Spark cluster to come,<br/>or must the table stay readable during a full rebuild?"}}:::question
     step4 -- "no" --> step5
-    step4 -- "yes" --> end4["<b>DuckDB</b><br/>takes a new field without a change"]:::duckdb
-    step5{{"5. What does the work ask for most?"}}:::question
-    step5 -- "large joins, or room to<br/>grow by adding machines" --> large["<b>Trino</b><br/>built for large queries"]:::trino
-    step5 -- "a quick start every hour,<br/>or a build on a laptop" --> small["<b>DuckDB</b><br/>the fastest start, one library"]:::duckdb
+    step4 -- "yes" --> end4["<b>Spark</b><br/>runs Spark code as it is and<br/>replaces a table in one step"]:::spark
+    step5{{"5. Must new fields of the source arrive by themselves?"}}:::question
+    step5 -- "no" --> step6
+    step5 -- "yes" --> end5["<b>DuckDB</b><br/>takes a new field without a change"]:::duckdb
+    step6{{"6. What does the work ask for most?"}}:::question
+    step6 -- "large joins, or room to<br/>grow by adding machines" --> large["<b>Trino</b><br/>built for large queries"]:::trino
+    step6 -- "a quick start every hour,<br/>or a build on a laptop" --> small["<b>DuckDB</b><br/>the fastest start, one library"]:::duckdb
     classDef question fill:#dbeafe,stroke:#1d4ed8,color:#0b1f4d
     classDef duckdb fill:#fef08a,stroke:#a16207,color:#3b2a04
     classDef trino fill:#fbcfe8,stroke:#be185d,color:#4a0a26
     classDef spark fill:#fed7aa,stroke:#c2410c,color:#431407
     classDef postgres fill:#bbf7d0,stroke:#15803d,color:#052e13
+    classDef clickhouse fill:#ddd6fe,stroke:#6d28d9,color:#2e1065
 ```
 <!-- engine-diagram:end -->
 
@@ -38,19 +42,23 @@ what speaks for and against each engine and the limits in full.
 ## Why the engine is a choice
 
 A product that runs every hour on a little data, one that joins large tables, one that
-reuses Spark code and one that feeds an application on Postgres do not want the same engine.
-A platform with one engine makes three of them pay for the fourth. A platform where every
+reuses Spark code, one that feeds an application on Postgres and one that totals a long
+stream of events do not want the same engine. A platform with one engine makes four of them
+pay for the fifth. A platform where every
 team brings its own leaves each with its own access rules, tests and documentation.
 
-Here the engine is one line in the product definition, `engine: duckdb`, `trino`, `spark` or
-`postgres`, and everything around it is the same for all four:
+Here the engine is one line in the product definition, `engine: duckdb`, `trino`, `spark`,
+`postgres` or `clickhouse`, and everything around it is the same for all five:
 
 - **They are equals.** None is the default and none is prescribed. Each reads the landing
-  zone itself, builds bronze, silver and gold, reads other products and reads gold of
-  another domain.
+  zone itself, builds bronze, silver and gold, tests the result against the contract, reads
+  other products and reads gold of another domain.
+- **They run apart.** A product needs its own engine and no other, from the landing zone up
+  to and including the contract test. With Trino down, a product on DuckDB, Spark, Postgres
+  or ClickHouse still runs.
 - **Consumers do not notice.** DuckDB, Trino and Spark write Iceberg tables to one catalog,
-  Postgres keeps its tables in a warehouse, and people query all of them through Trino under
-  one set of rules.
+  Postgres keeps its tables in a warehouse, ClickHouse in its own column store, and people
+  query all of them through Trino under one set of rules.
 - **It stays visible.** In OpenMetadata every engine is a database service of its own, so a
   table shows both what built it and where it is stored.
 
@@ -64,10 +72,10 @@ only, for data platform engineers who want to see such a platform work end to en
 
 ## Status
 
-The vending machine works for products fed by a REST API, on each of the four
+The vending machine works for products fed by a REST API, on each of the five
 engines: `vend new` scaffolds a product and Airflow runs it end to end. There are two
-domains, `sales` and `finance`, and ten products. Domains come from the identity provider
-and are enforced in the catalog and the warehouse (per table), in Trino (per domain,
+domains, `sales` and `finance`, and twelve products. Domains come from the identity provider
+and are enforced in the catalog, the warehouse and ClickHouse (per table), in Trino (per domain,
 column and row) and in Airflow. OpenMetadata is the shell around it: tables,
 lineage, pipelines, contracts and apps. It runs with Docker Compose, and on a local
 Kubernetes cluster with [Stackable](docs/kubernetes.md). It is built for local
@@ -109,7 +117,7 @@ everything. The first build downloads about 4 GB. `uv run poe` lists every task.
 | Airflow | http://localhost:8080 | log in through Keycloak, see [Access and secrets](docs/access.md) |
 | Sales overview | http://localhost:8501 | a Streamlit app on gold tables; log in through Keycloak, see [Apps](docs/access.md#apps) |
 | Superset | http://localhost:8088 | optional; dashboards on the metrics the products define, see [Dashboards: Superset](docs/access.md#dashboards-superset) |
-| Trino | https://localhost:8081 | catalogs `lake` and `warehouse`; needs a token, see [Access and secrets](docs/access.md) |
+| Trino | https://localhost:8081 | catalogs `lake`, `warehouse` and `clickhouse`; needs a token, see [Access and secrets](docs/access.md) |
 | OpenMetadata | http://localhost:8585 | optional; start it as [The catalog](docs/catalog.md) says, log in through Keycloak |
 | Keycloak | http://localhost:8082 | `admin` / `KEYCLOAK_ADMIN_PASSWORD` in `.env` |
 | Lakekeeper | http://localhost:8181 | Iceberg REST catalog |
@@ -138,7 +146,7 @@ creates two things:
   (`semantic.ossie.yaml`: [what the tables mean](docs/semantic-model.md)).
 - `dbt/models/sales/customers/`: a bronze, silver and gold model per resource.
 
-Options: `--engine duckdb|trino|spark|postgres` names the engine and skips the questions,
+Options: `--engine duckdb|trino|spark|postgres|clickhouse` names the engine and skips the questions,
 `--key` names the identifying column (`--key products=sku` for one
 resource), `--kind dim` names the gold table `<product>__dim_<resource>` instead of
 `<product>__fct_<resource>` (a fact is something that happened, a dimension is what it
@@ -164,8 +172,11 @@ request; once merged, Airflow shows a DAG named
 1. `ingest`: dlt writes Parquet to the landing zone.
 2. `dbt_bronze`: the product's engine loads the landing zone into `<domain>__bronze`.
 3. `dbt_build`: the same engine builds `<domain>__silver` and `<domain>__gold` and runs the
-   tests. The schemas are in the catalog `lake`, or in `warehouse` for a product on Postgres.
-4. `contract_test`: the gold tables are checked against the contract through Trino.
+   tests. The schemas are in the catalog `lake`, in `warehouse` for a
+   product on Postgres, or in `clickhouse` for one on ClickHouse.
+4. `contract_test`: the gold tables are checked against the contract, on that engine again.
+   The contract stays written for its readers, in the types and SQL of Trino; the test
+   translates both to the engine.
 
 How the data moves, the same for every product:
 
@@ -176,7 +187,7 @@ How the data moves, the same for every product:
   empty answer does not empty the product.
 - Every gold table has `_loaded_at`, the moment its load started, and the scaffolded
   contract has a rule that the newest load is less than two days old.
-- All four engines work in UTC.
+- All five engines work in UTC.
 - Gold is replaced before the contract test runs, so for the length of that task consumers
   can read a table that then fails its contract. What the contract calls required or unique
   already fails the build one step earlier.
@@ -204,33 +215,38 @@ flowchart LR
         trino["Trino"]
         spark["Spark"]
         postgres["Postgres"]
+        clickhouse["ClickHouse"]
     end
     yml --> engines
     iceberg[("lake<br/>one Iceberg catalog, Lakekeeper")]
     warehouse[("warehouse<br/>Postgres")]
+    columns[("clickhouse<br/>ClickHouse's own tables")]
     duckdb --> iceberg
     trino --> iceberg
     spark --> iceberg
     postgres --> warehouse
+    clickhouse --> columns
     iceberg --> other["other products<br/>ref() across engines"]
     iceberg --> people["consumers<br/>through Trino"]
     warehouse --> people
+    columns --> people
     iceberg --> catalog["OpenMetadata<br/>a database service per engine"]
     warehouse --> catalog
+    columns --> catalog
 ```
 
 What stays the same whatever a product picks: the contract and its test, the domain's
 identity and rights, the schemas `<domain>__bronze`, `__silver` and `__gold`, the order
 between products, and how the product shows up in OpenMetadata. There each engine is a
-database service (`duckdb`, `trino`, `spark`, `postgres`) holding the tables it builds,
-and under it a database that says where they are stored (`lake` or `warehouse`). A table
+database service (`duckdb`, `trino`, `spark`, `postgres`, `clickhouse`) holding the tables it builds,
+and under it a database that says where they are stored (`lake`, `warehouse` or `clickhouse`). A table
 and its pipeline also carry the tag of their engine. What changes is one line and the SQL
 dialect of the models. `sales/order_items` shows it end to end: a model on DuckDB that
 joins its own data to a table Spark built, read by consumers through Trino.
 
 #### Which engine
 
-None of the four is the default and `product.yml` has to name one. What sets them apart is
+None of the five is the default and `product.yml` has to name one. What sets them apart is
 what each is good at and where each stops, so that is what the choice goes by. [The tree at the top](#opensource-stackable-openmetadata) is
 made of the two:
 
@@ -243,13 +259,13 @@ made of the two:
 uv run vend engine
 ```
 
-`uv run vend engine --compare` shows the four side by side without asking anything.
+`uv run vend engine --compare` shows the five side by side without asking anything.
 `vend new` asks the same questions when it gets no `--engine`, and writes the answers into
 `product.yml` as `engine_choice`, so it stays readable why a product is on its engine.
 Without a terminal, give the answers that are yes: `--answer in_postgres=yes`.
 
 The tree advises and the team decides. Where nothing in it holds, or the limits rule out all
-four, there is no advice and `vend new` wants an `--engine`: it never picks one by itself.
+five, there is no advice and `vend new` wants an `--engine`: it never picks one by itself.
 `--engine` together with answers records both, and where a product is on an engine its
 answers rule out or do not call for, `vend validate` says so in a note and does not fail.
 
@@ -258,21 +274,23 @@ answers rule out or do not call for, `vend validate` says so in a note and does 
 
 | Engine | For | Against |
 |---|---|---|
-| **DuckDB** | + The fastest start of the four: it runs inside the task, with no server or session to start.<br/>+ One library: the build that runs in the task runs on a laptop as it is. | - Runs inside the task, within the memory that task has.<br/>- Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino.<br/>- Cannot replace a lake table in one step: it builds the new one aside and swaps it in, and for the moment of the swap the table is not there.<br/>- Not when readers must never miss the table while it is built anew in full.<br/>- Not when the product reads tables of other products that are kept in the warehouse.<br/>- Not when it reads another domain's table without the right to all its columns and rows. |
-| **Trino** | + Built for large queries and joins over many tables.<br/>+ A server that grows by adding workers; here it has one node. | - Shares the one Trino node with the contract tests and with the people who query.<br/>- Not when readers must never miss the table while it is built anew in full.<br/>- Not when a new field of the source must arrive in bronze without a change to the product.<br/>- Not when the product reads tables of other products that are kept in the warehouse. |
-| **Spark** | + Spark code a team already has runs as it is.<br/>+ The same models run on a Spark cluster; here Spark runs as a local session. | - Runs as a local session inside the task: slow to start and no cluster behind it.<br/>- Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino.<br/>- Not when the product reads tables of other products that are kept in the warehouse.<br/>- Not when it reads another domain's table without the right to all its columns and rows. |
-| **Postgres** | + The tables are in Postgres itself, under a role of the product's own domain.<br/>+ Known by most teams: the same SQL runs in their own Postgres. | - People read it through Trino; a product on a lake engine does not read it.<br/>- Shares a server with the platform's own databases here.<br/>- Not when the tables must be in the lake, as Iceberg.<br/>- Not when the product reads tables of other products that are kept in the lake.<br/>- Not when it reads another domain's table without the right to all its columns and rows. |
+| **DuckDB** | + The fastest start of the five: it runs inside the task, with no server or session to start.<br/>+ One library: the build that runs in the task runs on a laptop as it is. | - Runs inside the task, within the memory that task has.<br/>- Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino.<br/>- Cannot replace a lake table in one step: it builds the new one aside and swaps it in, and for the moment of the swap the table is not there.<br/>- Not when readers must never miss the table while it is built anew in full.<br/>- Not when the product reads tables of other products that are kept in the warehouse.<br/>- Not when the product reads tables of other products that are kept in ClickHouse.<br/>- Not when it reads another domain's table without the right to all its columns and rows. |
+| **Trino** | + Built for large queries and joins over many tables.<br/>+ A server that grows by adding workers; here it has one node. | - Shares the one Trino node with the people who query.<br/>- Not when readers must never miss the table while it is built anew in full.<br/>- Not when a new field of the source must arrive in bronze without a change to the product.<br/>- Not when the product reads tables of other products that are kept in the warehouse.<br/>- Not when the product reads tables of other products that are kept in ClickHouse. |
+| **Spark** | + Spark code a team already has runs as it is.<br/>+ The same models run on a Spark cluster; here Spark runs as a local session. | - Runs as a local session inside the task: slow to start and no cluster behind it.<br/>- Not a server OpenMetadata can read: the catalog reads its tables in the lake through Trino, so its database service there carries the type Trino.<br/>- Not when the product reads tables of other products that are kept in the warehouse.<br/>- Not when the product reads tables of other products that are kept in ClickHouse.<br/>- Not when it reads another domain's table without the right to all its columns and rows. |
+| **Postgres** | + The tables are in Postgres itself, under a role of the product's own domain.<br/>+ Known by most teams: the same SQL runs in their own Postgres. | - People read it through Trino; a product on a lake engine does not read it.<br/>- Shares a server with the platform's own databases here.<br/>- Not when the tables must be in the lake, as Iceberg.<br/>- Not when the product reads tables of other products that are kept in the lake.<br/>- Not when the product reads tables of other products that are kept in ClickHouse.<br/>- Not when it reads another domain's table without the right to all its columns and rows. |
+| **ClickHouse** | + Built for totals over very many rows: it reads only the columns a query names.<br/>+ Takes in large numbers of new rows quickly and keeps them small on disk. | - People read it through Trino, which hands over simple totals and does the rest itself; a product on another engine does not read it.<br/>- Meant for adding rows: changing or deleting single rows is slow.<br/>- Keeps a time to the second where people read it: Trino does not read its finer types.<br/>- Not when the tables must be in the lake, as Iceberg.<br/>- Not when the product reads tables of other products that are kept in the lake.<br/>- Not when the product reads tables of other products that are kept in the warehouse.<br/>- Not when it reads another domain's table without the right to all its columns and rows. |
 
 **The limits in one view.** A yes rules an engine out.
 
-| Limit: a yes rules out | DuckDB | Trino | Spark | Postgres |
-|---|---|---|---|---|
-| Must readers never miss the table while it is built anew in full? | ruled out | ruled out |  |  |
-| Must a new field of the source arrive in bronze without a change to the product? |  | ruled out |  |  |
-| Must the tables be in the lake, as Iceberg? |  |  |  | ruled out |
-| Does the product read tables of other products that are kept in the lake? |  |  |  | ruled out |
-| Does the product read tables of other products that are kept in the warehouse? | ruled out | ruled out | ruled out |  |
-| Does it read another domain's table without the right to all its columns and rows? | ruled out |  | ruled out | ruled out |
+| Limit: a yes rules out | DuckDB | Trino | Spark | Postgres | ClickHouse |
+|---|---|---|---|---|---|
+| Must readers never miss the table while it is built anew in full? | ruled out | ruled out |  |  |  |
+| Must a new field of the source arrive in bronze without a change to the product? |  | ruled out |  |  |  |
+| Must the tables be in the lake, as Iceberg? |  |  |  | ruled out | ruled out |
+| Does the product read tables of other products that are kept in the lake? |  |  |  | ruled out | ruled out |
+| Does the product read tables of other products that are kept in the warehouse? | ruled out | ruled out | ruled out |  | ruled out |
+| Does the product read tables of other products that are kept in ClickHouse? | ruled out | ruled out | ruled out | ruled out |  |
+| Does it read another domain's table without the right to all its columns and rows? | ruled out |  | ruled out | ruled out | ruled out |
 
 **What else differs.** Where the tables are kept, what an engine reads of another domain and how it loads incrementally.
 
@@ -282,13 +300,14 @@ answers rule out or do not call for, `vend validate` says so in a note and does 
 | `trino` | Iceberg tables on Parquet files, in the lake | Tables in the lake, through the policy engine: masked per column and filtered per row, so also with a right to part of a table | `merge` on a unique key, with `views_enabled=false`: the catalog of the lake takes no view from Trino. |
 | `spark` | Iceberg tables on Parquet files, in the lake | Tables in the lake, whole, so only where the reading domain holds the right to all its columns and rows | `merge` on a unique key. |
 | `postgres` | Tables of Postgres itself, in the database `warehouse` | Tables in the warehouse, whole, so only where the reading domain holds the right to all its columns and rows | `merge` on a unique key. |
+| `clickhouse` | Tables of ClickHouse itself, column by column and sorted on the key the model names | Tables in ClickHouse, whole, so only where the reading domain holds the right to all its columns and rows | `legacy` on a unique key, which copies the table and swaps it in one step; `delete+insert` is lighter on a large table, but readers miss rows until it is done. |
 
 On every engine:
 
 - The templates build every table anew on each run. A model loads incrementally when its own config says so: every engine can, adding and changing rows on a unique key, and the table then stays the same table.
-- A table built anew is a new table on DuckDB, Trino and Postgres; Spark replaces it and keeps it. A pipeline of another domain that reads a new table directly gets it back in the next round of the access sync, up to two minutes later; its DAG retries for that.
+- A table built anew is a new table on DuckDB, Trino and Postgres; Spark replaces it and keeps it, and on ClickHouse the right to read goes by the name of the table and stays. A pipeline of another domain that reads a new table directly gets it back in the next round of the access sync, up to two minutes later; its DAG retries for that.
 
-Delta Lake is not offered: the catalog of the lake speaks Iceberg only, and of the four engines only Spark and Trino write Delta in full. Both formats keep the data in Parquet.
+Delta Lake is not offered: the catalog of the lake speaks Iceberg only, and of the five engines only Spark and Trino write Delta in full. Both formats keep the data in Parquet.
 <!-- engine-tree:end -->
 
 Every engine reads the landing zone in its own way, which is the one place where they are
@@ -298,17 +317,18 @@ not alike:
 |---|---|---|---|
 | `duckdb` | `read_parquet` over the folder | The domain's temporary read key | Arrives by itself |
 | `spark` | `parquet.<folder>` over s3a | The domain's temporary read key | Arrives by itself |
+| `clickhouse` | `s3()` over the folder, through the named collection of its domain | The domain's temporary read key, which the access sync renews in that collection | Arrives by itself |
 | `postgres` | `landing.load()`, which copies the files into `<domain>__landing` with pg_parquet | The warehouse's own key; the function takes the domain from the role that logged in | Arrives by itself |
 | `trino` | A table in the catalog `landing`, declared from `sources.yml` on every run | Trino's own key; the policy engine allows a domain only its own folder | After `sources.yml` names it |
 
 SQL differs per engine. The scaffold writes bronze for the engine chosen, and silver and
-gold for Trino, Spark and Postgres in SQL all three accept, each file marked with its lint
+gold for Trino, Spark, Postgres and ClickHouse in SQL all four accept, each file marked with its lint
 dialect (`-- sqlfluff:dialect:trino`). The choices behind this are in
 [docs/adr](docs/adr/README.md).
 
 Every engine reads gold of another domain itself, with `ref()`, where that table is in
 its own store. How differs. Trino reads through the policy engine, masked per column and
-filtered per row. DuckDB, Spark and Postgres read a table straight from where it is stored,
+filtered per row. DuckDB, Spark, Postgres and ClickHouse read a table straight from where it is stored,
 so they get it whole; the [access sync](docs/access.md) therefore gives a domain's pipeline
 one table at a time, and only a table of which it may see every column and every row
 according to the identity provider. Within a domain there is no difference.
@@ -324,7 +344,9 @@ according to the identity provider. Within a domain there is no difference.
 | `sales/order_items` | duckdb | a fact that joins its own lines to the orders and to the Spark-built menu |
 | `sales/supplies` | postgres | a dimension in the warehouse, with a confidential column |
 | `finance/prices_duckdb`, `prices_trino`, `prices_spark` | one each | the same product on three engines; each reads the menu of `sales` from the lake |
+| `sales/product_sales` | clickhouse | a fact and totals per product, in ClickHouse |
 | `finance/prices_postgres` | postgres | reads the supplies of `sales` from the warehouse |
+| `finance/prices_clickhouse` | clickhouse | reads the product sales of `sales` from ClickHouse |
 
 The contracts of `sales` are `active`; those of `finance` are drafts. A new product starts
 as `draft`; before its status moves on, `vend validate` wants the contract to say what a consumer needs: purpose, limitations,
@@ -346,7 +368,8 @@ no read.
 
 `sales/order_items` reads `sales/menu`, so a run of `sales__menu` starts
 `sales__order_items`. The same holds across domains: the three `finance` products in the
-lake start after `sales__menu`, and `finance__prices_postgres` after `sales__supplies`.
+lake start after `sales__menu`, `finance__prices_postgres` after `sales__supplies`, and
+`finance__prices_clickhouse` after `sales__product_sales`.
 
 ## Documentation
 

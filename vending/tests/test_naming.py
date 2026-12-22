@@ -28,3 +28,8 @@ def test_artifacts_are_kept_under_the_domain() -> None:
 
 def test_a_connection_and_a_secret_of_one_identity_are_named_alike() -> None:
     assert naming.identity_secret("landing_sales_writer") == "identity-landing-sales-writer"
+
+
+def test_a_connection_to_a_store_is_of_one_domain_and_one_role() -> None:
+    assert naming.store_connection("clickhouse", "sales") == "clickhouse_sales"
+    assert naming.store_connection("clickhouse", "sales", "test") == "test_sales__clickhouse"

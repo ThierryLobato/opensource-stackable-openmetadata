@@ -11,14 +11,15 @@ from vend.contract import SUPPORTED_API_VERSION
 from vend.product import PRODUCT_FILE, Engine
 from vend.semantic import SEMANTIC_FILE
 
-# Every engine has its own bronze; Trino, Spark and Postgres share silver and gold, written in
-# the SQL all three accept, with only the lint dialect differing.
-SHARED_TEMPLATES = {Engine.TRINO: "ansi", Engine.SPARK: "ansi", Engine.POSTGRES: "ansi"}
+# Every engine has its own bronze; all but DuckDB share silver and gold, written in the SQL
+# they all accept, with only the lint dialect differing.
+SHARED_TEMPLATES = {engine: "ansi" for engine in Engine if engine is not Engine.DUCKDB}
 SQLFLUFF_DIALECT = {
     Engine.DUCKDB: "duckdb",
     Engine.TRINO: "trino",
     Engine.SPARK: "sparksql",
     Engine.POSTGRES: "postgres",
+    Engine.CLICKHOUSE: "clickhouse",
 }
 
 

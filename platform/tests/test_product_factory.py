@@ -93,6 +93,7 @@ def test_no_task_is_given_anything_of_another_domain(
         (Engine.SPARK, "domain_sales", True),
         (Engine.TRINO, "domain_sales", False),
         (Engine.POSTGRES, "warehouse_sales", False),
+        (Engine.CLICKHOUSE, "clickhouse_sales", False),
     ],
 )
 def test_a_build_runs_as_the_domain_on_the_engine_of_the_product(
@@ -107,7 +108,9 @@ def test_a_build_runs_as_the_domain_on_the_engine_of_the_product(
     assert connections(dag, "dbt_build") == {identity, "artifacts_sales"}
     assert ("landing_sales_reader" in connections(dag, "dbt_bronze")) is reads_landing_itself
     assert ("WAREHOUSE_PASSWORD" in env(dag, "dbt_bronze")) is (engine is Engine.POSTGRES)
-    assert ("LAKE_CLIENT_SECRET" in env(dag, "dbt_bronze")) is (engine is not Engine.POSTGRES)
+    in_the_lake = engine.catalog == "lake"
+    assert ("LAKE_CLIENT_SECRET" in env(dag, "dbt_bronze")) is in_the_lake
+    assert ("CLICKHOUSE_PASSWORD" in env(dag, "dbt_bronze")) is (engine is Engine.CLICKHOUSE)
     command = dag.tasks["dbt_bronze"].made_with["bash_command"]
     assert command.startswith("TRINO_TOKEN=$(") is (engine is Engine.TRINO)
     assert f"--target {engine.value} " in command
@@ -146,18 +149,18 @@ def test_what_a_source_says_cannot_become_a_command(
     assert words[8:10] == ["--resource", "orders"]
 
 
-def test_the_contract_is_tested_as_the_test_identity_on_the_gold_of_the_product(
-    product_factory: Factory, tmp_path: Path
+@pytest.mark.parametrize("engine", list(Engine))
+def test_a_contract_is_tested_on_the_engine_that_built_the_product(
+    product_factory: Factory, tmp_path: Path, engine: Engine
 ) -> None:
-    product = a_product(tmp_path, "sales", "orders", Engine.POSTGRES)
+    product = a_product(tmp_path, "sales", "orders", engine)
     factory = product_factory()
-    command = factory.contract_command(product)
-    assert command.startswith("DATACONTRACT_TRINO_JWT_TOKEN=$(")
-    here = shlex.join([str(product.contract_path), "warehouse", "sales__gold"])
-    assert here in command
-    tested = env(factory.sales__orders, "contract_test")
-    assert "conn.test_sales.login" in tested["LAKE_CLIENT_ID"]
-    assert "WAREHOUSE_PASSWORD" not in tested
+    words = shlex.split(factory.contract_command(product))
+    assert words[2:5] == [str(product.contract_path), engine.value, "sales__gold"]
+    assert words[5].endswith("sales__orders/contract_test.json")
+    given = connections(factory.sales__orders, "contract_test")
+    own = {Engine.POSTGRES: "test_sales__warehouse", Engine.CLICKHOUSE: "test_sales__clickhouse"}
+    assert given == {own.get(engine, "test_sales"), "artifacts_sales"}
 
 
 def test_artifacts_are_left_also_when_the_command_failed_and_its_outcome_stands(
@@ -234,14 +237,16 @@ def test_on_kubernetes_a_pod_gets_the_secrets_of_its_own_domain_and_no_template(
 ) -> None:
     a_product(tmp_path, "sales", "orders", engine)
     dag = product_factory(**ON_KUBERNETES).sales__orders
-    build = "warehouse" if engine is Engine.POSTGRES else "domain"
+    store = {Engine.POSTGRES: "warehouse", Engine.CLICKHOUSE: "clickhouse"}.get(engine)
+    build = store or "domain"
+    test = f"identity-test-sales--{store}" if store else "identity-test-sales"
     itself = engine in (Engine.DUCKDB, Engine.SPARK)
     expected = {
         "ingest": {"identity-landing-sales-writer"},
         "dbt_bronze": {f"identity-{build}-sales"}
         | ({"identity-landing-sales-reader"} if itself else set()),
         "dbt_build": {f"identity-{build}-sales", "identity-artifacts-sales"},
-        "contract_test": {"identity-test-sales", "identity-artifacts-sales"},
+        "contract_test": {test, "identity-artifacts-sales"},
     }
     for task in TASKS:
         assert isinstance(dag.tasks[task], KubernetesPodOperator)
@@ -279,6 +284,7 @@ def test_on_kubernetes_a_pod_reaches_the_internet_and_the_warehouse_only_where_i
     product_factory: Factory, tmp_path: Path
 ) -> None:
     a_product(tmp_path, "sales", "orders", Engine.POSTGRES)
+    a_product(tmp_path, "sales", "items", Engine.CLICKHOUSE)
     a_product(tmp_path, "sales", "menu", Engine.DUCKDB)
     factory = product_factory(**ON_KUBERNETES)
 
@@ -289,12 +295,13 @@ def test_on_kubernetes_a_pod_reaches_the_internet_and_the_warehouse_only_where_i
             for task, found in labels.items()
         }
 
-    assert reach(factory.sales__orders) == {
-        "ingest": {"internet"},
-        "dbt_bronze": {"warehouse"},
-        "dbt_build": {"warehouse"},
-        "contract_test": set(),
-    }
+    for dag, store in ((factory.sales__orders, "warehouse"), (factory.sales__items, "clickhouse")):
+        assert reach(dag) == {
+            "ingest": {"internet"},
+            "dbt_bronze": {store},
+            "dbt_build": {store},
+            "contract_test": {store},
+        }
     assert reach(factory.sales__menu) == {task: set() for task in TASKS} | {"ingest": {"internet"}}
 
 

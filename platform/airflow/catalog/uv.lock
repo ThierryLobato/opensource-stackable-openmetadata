@@ -31,6 +31,27 @@ wheels = [
 ]
 
 [[package]]
+name = "asynch"
+version = "0.4.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "ciso8601" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
+    { name = "tzlocal" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/08/cf/e3fe7a3c9df1fa61fb21607c8e2ad9151a4a8c01079811755114f5e8591e/asynch-0.4.1.tar.gz", hash = "sha256:80061501e49e5ee854bcdb99ad3ed1d1c3fd2228f74ddf26fa93d6febf2d48e2", size = 93940, upload-time = "2026-12-04T01:52:33.057Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9c/be/4c1567ad49b073ebb4039989f8a4b788dee054443c9518cc7705ae07eb79/asynch-0.4.1-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:cf038c7ce6e0ffff61e36ccf049932c881d53544083881b5ca2c77265c012f07", size = 5461019, upload-time = "2026-12-04T01:51:14.268Z" },
+    { url = "https://files.pythonhosted.org/packages/73/ab/029d381711764b4adcb04631f43990bf1b946b7bc75dee1083a4fe465100/asynch-0.4.1-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:4ef5b8a175c7c38aa0dad9520edfe18ebe5a2d6d825e8ea207d9d511ae244256", size = 5444940, upload-time = "2026-12-04T01:51:15.92Z" },
+    { url = "https://files.pythonhosted.org/packages/31/37/266d0ff285179691f6e32fd2a1873637d8e84bc1770fe786dedb2a02be03/asynch-0.4.1-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:6fa2f17573e66bc4a9000395dea4f252fea9d6de17a495d6f9ed56a660d60747", size = 15307252, upload-time = "2026-12-04T01:51:17.774Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/d0/3b94f2668d2c756f146aff52923e8a32dc58ebfa25256c0ac44bed8df68f/asynch-0.4.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:aea06ec28939e175efbfddc4f911783ee5a03b558e79b5a931c86d91e01bc9fa", size = 15347886, upload-time = "2026-12-04T01:51:20.156Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/62/480865a087a6693a7bc234fb64d7323a22b760ecd6918aa85bd3f5040598/asynch-0.4.1-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:e933eb974136e0aa03d1455970cb2812b8b5c366acc73c54798e082917d02ac1", size = 14959052, upload-time = "2026-12-04T01:51:22.34Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/ee/0d033b278383ac8d76aa068cbc3df0c3a9633b24f25f2aa6fcbc0b7d94a6/asynch-0.4.1-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:6c86bf5eeda7a477849da2bcc1fdf3c5e8985f347bac0ae4062c82e4f6cc87c0", size = 15168703, upload-time = "2026-12-04T01:51:24.488Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/b6/dce53da8c4216385b6288f0a2a8c5b14d412caf80a1342e3d09e586ab0aa/asynch-0.4.1-cp311-cp311-win32.whl", hash = "sha256:81382b973cb36fcf206608dad97362c080882d35f6bd039b6e98e62036fa9093", size = 5004434, upload-time = "2026-12-04T01:51:26.508Z" },
+    { url = "https://files.pythonhosted.org/packages/31/9b/e0d1c97d81290d3f6a8e552975dc39f2a00c8d1380476107d8bfbccf5b75/asynch-0.4.1-cp311-cp311-win_amd64.whl", hash = "sha256:1e68d33d0bf6baf9a1c1a533216a29fa1637874a7528e4565f861fa8e584e9ef", size = 5203309, upload-time = "2026-12-04T01:51:28.022Z" },
+]
+
+[[package]]
 name = "attrs"
 version = "26.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -158,14 +179,14 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "jsonschema" },
-    { name = "openmetadata-ingestion", extra = ["dbt", "postgres", "trino"] },
+    { name = "openmetadata-ingestion", extra = ["clickhouse", "dbt", "postgres", "trino"] },
     { name = "sqlglot" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "jsonschema", specifier = ">=4.23,<5" },
-    { name = "openmetadata-ingestion", extras = ["trino", "postgres", "dbt"], specifier = "==2.1.1.0" },
+    { name = "openmetadata-ingestion", extras = ["trino", "postgres", "clickhouse", "dbt"], specifier = "==2.1.1.0" },
     { name = "sqlglot", specifier = ">=26,<31" },
 ]
 
@@ -253,6 +274,25 @@ wheels = [
 ]
 
 [[package]]
+name = "ciso8601"
+version = "2.4.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ae/18/1dae4f49f59e71082e853742f97e9a5012e107e68151dd2786ffe911872c/ciso8601-2.4.1.tar.gz", hash = "sha256:76452eacea17b948645c66ca92b7d282e909dc04e9b158340adced09b3f77ee3", size = 28067, upload-time = "2026-11-09T18:58:08.096Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/99/cd/acf25f5217f410b19bf1aa5258208ba26034788418429fb22eaed99b735b/ciso8601-2.4.1-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:e1368b4cf4c0ca79735d5712258a3f3db89efbf52776931592dd5dd8f7c0a35f", size = 16184, upload-time = "2026-11-09T18:56:58.192Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/75/e1774371dcb5ee9058b0c1d133164980f02a786165f74c0c8e8e21e01731/ciso8601-2.4.1-cp311-cp311-macosx_11_0_universal2.whl", hash = "sha256:cddfaa8888229f61a432f26c48240ea1f618e0a2dbe3b242490a3749701e5cbb", size = 23247, upload-time = "2026-11-09T18:56:59.054Z" },
+    { url = "https://files.pythonhosted.org/packages/25/59/488d8324392c0bec6d24e052d9f7145bc2c9f0a8a6fccdfcace92ca8cd67/ciso8601-2.4.1-cp311-cp311-macosx_11_0_x86_64.whl", hash = "sha256:598605286307497af8d06bf66e98136920adc22da7de5a52f1a1881b1693e86f", size = 15791, upload-time = "2026-11-09T18:56:59.912Z" },
+    { url = "https://files.pythonhosted.org/packages/05/75/c733909a27c73097177e2215c19e96f1c5d72b42353f78e984901d23678b/ciso8601-2.4.1-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:cf79325c2470054e5989e2620b42ac19a474b5749e8fd01a0397b07022eaf49a", size = 40116, upload-time = "2026-11-09T18:57:01.16Z" },
+    { url = "https://files.pythonhosted.org/packages/62/bf/b92bc5c7954fbcc70a07bb3d4690e233f8c498a712ce5929ec973ca66472/ciso8601-2.4.1-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9655042a4811bec0fc0a426552dfe448538e423b2eb02cd9592a103e0194c409", size = 40949, upload-time = "2026-11-09T18:57:02.023Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/b4/5c7e65537fb0fa69093c51683e508f4b05f01059b53476bdc48d990cfd00/ciso8601-2.4.1-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:831f9a94f0e7ca166dcd5ed12d02fb77bb1833c409885aba27f081f6c9353417", size = 40267, upload-time = "2026-11-09T18:57:02.911Z" },
+    { url = "https://files.pythonhosted.org/packages/41/1d/6459f7eebd1466b95a296856556bcb7b4b7297660a65fc65852009ab3873/ciso8601-2.4.1-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:81c4a29856ff9e82651aadf12d048c236ef1b7f151828e68f356fc8a999fe70f", size = 40205, upload-time = "2026-11-09T18:57:03.849Z" },
+    { url = "https://files.pythonhosted.org/packages/46/bc/1c473f8e79c5f2347149275421506105ef7b33e15e4ad558450f37efacff/ciso8601-2.4.1-cp311-cp311-win_amd64.whl", hash = "sha256:b88b9d1d3b0740e5f2bae57df33fd8c87cd8818c0eb1f79dbd1ac36a83af0566", size = 17727, upload-time = "2026-11-09T18:57:04.733Z" },
+    { url = "https://files.pythonhosted.org/packages/21/94/65160ea0113db0569752903b2e5218be175449cd95245d7cb34176bdb3e7/ciso8601-2.4.1-cp311-cp311-win_arm64.whl", hash = "sha256:75dfe6c1eeb3709c8c5991ce204ff98e006bcfaa7a6b79fd6db62afc0c1d4a80", size = 17686, upload-time = "2026-11-09T18:57:05.532Z" },
+    { url = "https://files.pythonhosted.org/packages/b0/a7/a37b5e0da4ef229629eb9baf079c3316ded5675a122f322047aa602e74c4/ciso8601-2.4.1-pp311-pypy311_pp80-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:61fa7ebdbef36e1f352593c4196fc04800c9d6d0d4ba95d164e3a7c5570e257e", size = 16925, upload-time = "2026-11-09T18:57:59.99Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/91/360568290c801f3e27527945abb8904e5059850fc652c449fa76d3b788b8/ciso8601-2.4.1-pp311-pypy311_pp80-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e00c102a839ead565b784610a71f71b216e188d045b493c80e84a1738de22fbc", size = 18244, upload-time = "2026-11-09T18:58:00.966Z" },
+]
+
+[[package]]
 name = "click"
 version = "8.3.3"
 source = { registry = "https://pypi.org/simple" }
@@ -263,6 +303,47 @@ sdist = { url = "https://files.pythonhosted.org/packages/bb/63/f9e1ea081ce35720d
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ae/44/c1221527f6a71a01ec6fbad7fa78f1d50dfa02217385cf0fa3eec7087d59/click-8.3.3-py3-none-any.whl", hash = "sha256:a2bf429bb3033c89fa4936ffb35d5cb471e3719e1f3c8a7c3fff0b8314305613", size = 110502, upload-time = "2026-04-22T15:11:25.044Z" },
 ]
+
+[[package]]
+name = "clickhouse-driver"
+version = "0.2.11"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pytz" },
+    { name = "tzlocal" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/da/75/42c6c0f1e0b84213ff096f913ac0ff82037da6f06754bff28685b2d1e23a/clickhouse_driver-0.2.11.tar.gz", hash = "sha256:1bec70343bde9e9a55c2254c5960d34c682ff7d60256589226d96c67a112f95a", size = 434076, upload-time = "2026-07-17T18:31:46.035Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/77/12/1cef2951eedd085a1dbf090e34f07775b22119fbaf783b9c208a44ab7ae5/clickhouse_driver-0.2.11-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:01baad49a7855ffa08e1825df385cb740a9f1bbef9b7768661245f1e85db1d63", size = 244669, upload-time = "2026-07-17T18:29:51.162Z" },
+    { url = "https://files.pythonhosted.org/packages/2e/d4/3ddaa163c2343d70c76764807bb222d2d1ade6ae2a85d017443ef10e43fe/clickhouse_driver-0.2.11-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:e5b0a62a79282ee0c801bcdcaebe8aa8e5cf2baee4f285b47c4245825b2e8d5d", size = 248955, upload-time = "2026-07-17T18:29:52.564Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/9f/83bce6bca79bb6815f294515117c524a0a6bf467a4dc94c4c675238b1102/clickhouse_driver-0.2.11-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:370ca56a6a8511559d623e776b6297b7a1bd9285928b56942442e296a5ff20a1", size = 1032626, upload-time = "2026-07-17T18:29:53.878Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/52/2cb862eac6a31dc0edf9b48ef3a8fac8dd91014289b76c30167f956b91e2/clickhouse_driver-0.2.11-cp311-cp311-manylinux2014_ppc64le.manylinux_2_17_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:4b2520f767ef65e94edf91a5817ca55d0f4edbebd7fac4b48db008fb871b26e2", size = 1087492, upload-time = "2026-07-17T18:29:55.558Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/8d/8163507299eada78bb310f3eb8271f31e8eabf3d065911b2ca27b60a1585/clickhouse_driver-0.2.11-cp311-cp311-manylinux2014_s390x.manylinux_2_17_s390x.manylinux_2_28_s390x.whl", hash = "sha256:b665f3e8b0890e86891f90a1044c08f399e3be8db438eedb1b05eea5c0d8ec6f", size = 1096655, upload-time = "2026-07-17T18:29:57.103Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/d4/be40b84cf25bcf27c8bb94c68285ac73b6f3e47a325534d2b07e878a13a9/clickhouse_driver-0.2.11-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e4ba6f49ab6acad604f8b2aaf5540c73a56fd0307a8f448cbc9542ac36227424", size = 1024076, upload-time = "2026-07-17T18:29:58.73Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/02/a29da31c3bfcd400b933fa506c5582a64dad6c8a670323ecb116293dfd23/clickhouse_driver-0.2.11-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:3dccff8ba12b76965fbaa602b92e67ad92e9fb87d560af6269c00f3354e3698a", size = 1002118, upload-time = "2026-07-17T18:30:00.422Z" },
+    { url = "https://files.pythonhosted.org/packages/3d/d0/30c728e05750c26f1e770b332d561dd26f163c594a4373d388d7b209eb1b/clickhouse_driver-0.2.11-cp311-cp311-musllinux_1_2_ppc64le.whl", hash = "sha256:b372b13a70040f454b1cbbd5475c1141d5ed594f9220daf5cdf530c450203f12", size = 1052020, upload-time = "2026-07-17T18:30:01.935Z" },
+    { url = "https://files.pythonhosted.org/packages/41/b0/bf78a65bfcaf9252f1eadb67195ef4e079da062a2d0e071685d61724b145/clickhouse_driver-0.2.11-cp311-cp311-musllinux_1_2_s390x.whl", hash = "sha256:0c50fef33562f31c253a8d9e89941ad98efd8e04d684532f49ce3f44d56ec9fa", size = 1044657, upload-time = "2026-07-17T18:30:03.583Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/90/5cb56cc6d5fa713d72adbb3ce48165b500f940436518ca9e95e4107d43cd/clickhouse_driver-0.2.11-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:a8167090007e4a2d128914e3eebbd203d5a729c57d17f6696b9c4badad691aa7", size = 1002660, upload-time = "2026-07-17T18:30:05.293Z" },
+    { url = "https://files.pythonhosted.org/packages/07/73/c4d5aaf0c3fd6b00f2bbe38022116b54bcf3d4d8920e33afcafaa053bce4/clickhouse_driver-0.2.11-cp311-cp311-win32.whl", hash = "sha256:af6b5bc8ad395650600fb1fe75decbd52a78b37b4face681123a5adcb31fd8c5", size = 217614, upload-time = "2026-07-17T18:30:06.888Z" },
+    { url = "https://files.pythonhosted.org/packages/42/08/277a35ecda6c1ce63a48a1e77f0501f6e87959663e809714bd4bea80afe6/clickhouse_driver-0.2.11-cp311-cp311-win_amd64.whl", hash = "sha256:72e0e3107b9133abf16f34fc619b1b2f9b915735191cd310a814583ea342902d", size = 230965, upload-time = "2026-07-17T18:30:08.117Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/6e/0dfd224c36afca5da8ec19b0b5e7276140254a68b81e250bbad91be41eb9/clickhouse_driver-0.2.11-pp311-pypy311_pp73-macosx_10_15_x86_64.whl", hash = "sha256:609bc8cb854e5bb9935cd509e4bd5cf728f1c776a4c7467248d38c16063c87aa", size = 220993, upload-time = "2026-07-17T18:31:31.775Z" },
+    { url = "https://files.pythonhosted.org/packages/17/8a/50fe07d189f010046afd89de14a904b87c8975472acb13f0d71f6b3b5fb2/clickhouse_driver-0.2.11-pp311-pypy311_pp73-macosx_11_0_arm64.whl", hash = "sha256:e724b5240e4db4d35846cfe2a3c41de5467fdeccf58a655eb8dc56d2f3c57c77", size = 221827, upload-time = "2026-07-17T18:31:33.392Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/ba/9e3dae6774aeef626f33dd5db9a7e7a5951649fdb38b81a568b7dd892f23/clickhouse_driver-0.2.11-pp311-pypy311_pp73-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3e79fcdd128288a9634d3f7165910d4df7f60b45844ba915f4fd9269c75f7565", size = 245200, upload-time = "2026-07-17T18:31:34.733Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/9b/7f53ed802917df3a50ac94a426d36b5a15245a923740805afc2a223d64b2/clickhouse_driver-0.2.11-pp311-pypy311_pp73-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ef4410642a37cf87e11e04cfbf7f5b814e6d90fe1b850f3f096a74dac9d24cb5", size = 248168, upload-time = "2026-07-17T18:31:36.12Z" },
+    { url = "https://files.pythonhosted.org/packages/fc/97/28ecf9251973ec29caa4369e5e265a108dbbe0613258b9ed037d23c99712/clickhouse_driver-0.2.11-pp311-pypy311_pp73-win_amd64.whl", hash = "sha256:e2fe477f41fc48ac9c4effa1fb3f8d4b95333f84deb811bad993e277a8ee69e2", size = 220422, upload-time = "2026-07-17T18:31:37.5Z" },
+]
+
+[[package]]
+name = "clickhouse-sqlalchemy"
+version = "0.3.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "asynch" },
+    { name = "clickhouse-driver" },
+    { name = "requests" },
+    { name = "sqlalchemy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2d/b9/801073bb20edd4efc5e7240ea318b755867fb0d62acb374daafc35419b39/clickhouse-sqlalchemy-0.3.2.tar.gz", hash = "sha256:267f3a9a1d0d186eb99a41895a684922d31125cea21702cd7dc73af1ccdd10e7", size = 45206, upload-time = "2024-06-12T12:08:58.044Z" }
 
 [[package]]
 name = "collate-data-diff"
@@ -289,6 +370,9 @@ wheels = [
 ]
 
 [package.optional-dependencies]
+clickhouse = [
+    { name = "clickhouse-driver" },
+]
 trino = [
     { name = "trino" },
 ]
@@ -1220,6 +1304,11 @@ wheels = [
 ]
 
 [package.optional-dependencies]
+clickhouse = [
+    { name = "clickhouse-driver" },
+    { name = "clickhouse-sqlalchemy" },
+    { name = "collate-data-diff", extra = ["clickhouse"] },
+]
 dbt = [
     { name = "azure-identity" },
     { name = "azure-storage-blob" },

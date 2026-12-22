@@ -4,7 +4,7 @@ lakehouse:
     duckdb:
       type: duckdb
       path: ":memory:"
-      # Every engine works in UTC, so a timestamp means the same on all four.
+      # Every engine works in UTC, so a timestamp means the same on all five.
       settings:
         TimeZone: UTC
       extensions: [httpfs, iceberg]
@@ -44,7 +44,7 @@ lakehouse:
       jwt_token: "{{ env_var('TRINO_TOKEN', '') }}"
       http_scheme: https
       cert: "{{ env_var('TRINO_CA', '') }}"
-      # Every engine works in UTC, so a timestamp means the same on all four.
+      # Every engine works in UTC, so a timestamp means the same on all five.
       timezone: UTC
       host: "{{ env_var('TRINO_HOST') }}"
       port: "{{ env_var('TRINO_PORT') | int }}"
@@ -90,3 +90,24 @@ lakehouse:
       dbname: warehouse
       schema: default
       threads: 4
+    clickhouse:
+      type: clickhouse
+      driver: http
+      host: "{{ env_var('CLICKHOUSE_HOST', 'clickhouse') }}"
+      port: 8123
+      # The user of the product's domain, which owns that domain's databases and no others.
+      user: "{{ env_var('CLICKHOUSE_USER', '') }}"
+      password: "{{ env_var('CLICKHOUSE_PASSWORD', '') }}"
+      # Models name their own; the adapter makes this one when the user cannot see it, and a
+      # domain may make none.
+      schema: "{{ env_var('CLICKHOUSE_USER', 'domain_') | replace('domain_', '') }}__bronze"
+      # The server can swap two tables in one step. Trying that out first takes a right to
+      # create tables outside the domain.
+      check_exchange: false
+      use_lw_deletes: true
+      threads: 4
+      custom_settings:
+        # A row without a match gives NULL, as on every other engine, and not 0 or ''.
+        join_use_nulls: 1
+        # Every column any landing file has, so a new field of the source arrives by itself.
+        schema_inference_mode: union

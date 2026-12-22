@@ -16,11 +16,12 @@ def catalog() -> FakeCatalog:
 
 @pytest.fixture
 def no_keys(access_sync: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Leave out what a domain gets outside the catalog: identities, keys, a warehouse role."""
+    """Leave out what a domain gets outside the catalog: identities, keys, its own stores."""
     monkeypatch.setattr(access_sync, "identity", lambda *_, **__: None)
     monkeypatch.setattr(access_sync, "landing_key", lambda *_: {})
     monkeypatch.setattr(access_sync, "artifacts_key", lambda *_: {})
     monkeypatch.setattr(access_sync, "warehouse_role", lambda *_: {})
+    monkeypatch.setattr(access_sync.clickhouse_access, "domain_users", lambda *_: {})
 
 
 def sync_sales(sync: ModuleType, catalog: FakeCatalog, groups: dict, roles: list[str]) -> None:
@@ -185,6 +186,23 @@ def test_the_brake_on_withdrawing_everything_at_once(
     assert access_sync.most_domains_gone(groups, roles) is gone
 
 
+@pytest.mark.usefixtures("no_keys")
+def test_the_contract_test_reads_gold_and_nothing_else(
+    access_sync: ModuleType, catalog: FakeCatalog
+) -> None:
+    tester = {"id": "u-test", "username": "service-account-svc-sales-test"}
+    groups = {"domain-sales-owner": [SALES], "domain-sales-tester": [tester]}
+    sync_sales(access_sync, catalog, groups, ["owner", "tester"])
+    held = {
+        layer: catalog.held(
+            "namespace", catalog.namespaces[f"sales__{layer}"], role="r-domain-sales-tester"
+        )
+        for layer in ("bronze", "silver", "gold")
+    }
+    assert held == {"bronze": set(), "silver": set(), "gold": {"describe", "select"}}
+    assert catalog.held("role", "r-domain-sales-tester", user="oidc~u-test")
+
+
 def test_a_domain_is_a_group_named_as_one(access_sync: ModuleType) -> None:
     groups = {
         "domain-sales-owner": [],
@@ -192,9 +210,13 @@ def test_a_domain_is_a_group_named_as_one(access_sync: ModuleType) -> None:
         "domain-finance-owner": [],
         "domain-sales-tester": [],
         "domain-sales-store_id-all": [],
+        "domain-left_over-tester": [],
         "platform-reader-metadata": [],
     }
-    assert access_sync.domains(groups) == {"sales": ["owner", "consumer"], "finance": ["owner"]}
+    assert access_sync.domains(groups) == {
+        "sales": ["owner", "consumer", "tester"],
+        "finance": ["owner"],
+    }
 
 
 def test_small_names(access_sync: ModuleType) -> None:
@@ -215,6 +237,7 @@ class Round:
         self.kept_connections = {"domain_gone", "landing_gone_writer", "someone_elses"}
         self.stored: dict[str, dict[str, str]] = {}
         self.retired: list[set[str]] = []
+        self.retired_users: list[set[str]] = []
         self.deleted: list[str] = []
         self.withdraw_seen: list[bool] = []
         monkeypatch.setenv("OIDC_PLATFORM_ADMIN_SECRET", "x")
@@ -230,6 +253,8 @@ class Round:
         monkeypatch.setattr(sync, "sync_domain", self.sync_domain)
         monkeypatch.setattr(sync, "share_tables", self.share_tables)
         monkeypatch.setattr(sync, "retire_warehouse_roles", self.retired.append)
+        monkeypatch.setattr(sync.clickhouse_access, "retire_users", self.retired_users.append)
+        monkeypatch.setattr(sync.clickhouse_access, "ensure_readers", lambda: {"login": "k"})
         monkeypatch.setattr(sync, "ensure_airflow_roles", lambda _domains: None)
         monkeypatch.setattr(sync, "store_connections", self.stored.update)
         monkeypatch.setattr(sync, "stored_connections", lambda: set(self.kept_connections))
@@ -264,7 +289,7 @@ def test_a_round_takes_away_what_no_longer_follows_from_the_identity_provider(
     catalog.roles = {"domain-gone-owner": "r-gone", "domain-sales-owner": "r-sales", "other": "r-o"}
     access_sync.main()
     assert set(catalog.roles) == {"domain-sales-owner", "other"}
-    assert a_round.retired == [{"sales", "finance"}]
+    assert a_round.retired == a_round.retired_users == [{"sales", "finance"}]
     assert sorted(a_round.deleted) == ["domain_gone", "landing_gone_writer"]
     assert {"landing_sales_writer", "landing_finance_writer", "catalog_warehouse"} <= set(
         a_round.stored
@@ -290,7 +315,7 @@ def test_a_round_in_which_a_domain_failed_withdraws_only_the_direct_reads(
         access_sync.main()
     assert a_round.withdraw_seen == [True]
     assert "domain-gone-owner" in catalog.roles
-    assert a_round.retired == []
+    assert a_round.retired == a_round.retired_users == []
     assert a_round.deleted == []
 
 
@@ -302,7 +327,7 @@ def test_nothing_is_withdrawn_when_most_domains_vanish_at_once(
     access_sync.main()
     assert len(catalog.roles) == 4
     assert a_round.withdraw_seen == [False]
-    assert a_round.retired == []
+    assert a_round.retired == a_round.retired_users == []
     assert a_round.deleted == []
     monkeypatch.setenv("SYNC_ALLOW_MASS_WITHDRAWAL", "1")
     access_sync.main()
@@ -402,7 +427,11 @@ def test_on_kubernetes_airflow_holds_no_key_of_a_domain(
 ) -> None:
     a_round.kept_connections = {"landing_sales_writer", "domain_sales", "artifacts_reader"}
     access_sync.main()
-    assert set(a_round.stored) == {"artifacts_reader", "catalog_warehouse"}
+    assert set(a_round.stored) == {
+        "artifacts_reader",
+        "catalog_warehouse",
+        "catalog_clickhouse",
+    }
     assert sorted(a_round.deleted) == ["domain_sales", "landing_sales_writer"]
     assert {"landing_sales_writer", "landing_finance_writer", "artifacts_reader"} <= (
         on_kubernetes["stored"]
@@ -420,7 +449,7 @@ def test_on_kubernetes_the_secrets_of_a_domain_go_with_it(
     access_sync.main()
     assert access_sync.domain_connections("gone") <= on_kubernetes["removed"]
     # What a domain that is still there no longer has goes as well.
-    assert "warehouse_sales" in on_kubernetes["removed"]
+    assert {"warehouse_sales", "test_sales__clickhouse"} <= on_kubernetes["removed"]
     assert "domain-gone-owner" not in catalog.roles
 
 

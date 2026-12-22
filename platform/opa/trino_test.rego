@@ -236,38 +236,53 @@ test_product_that_does_not_load_shows_consumers_no_rows if {
 	count(trino.rowFilters) == 0 with input as broken_table("service-account-svc-sales") with data.platform as platform
 }
 
-# ---- the warehouse ---------------------------------------------------------------
+# ---- the stores beside the lake ----------------------------------------------------
 
-warehouse_table(user, operation, schema) := object.union(
+stores := {"warehouse", "clickhouse"}
+
+store_table(store, user, operation, schema) := object.union(
 	table(user, operation, schema),
-	{"action": {"resource": {"table": {"catalogName": "warehouse"}}}},
+	{"action": {"resource": {"table": {"catalogName": store}}}},
 )
 
 decided(request) if trino.allow with input as request with data.platform as platform
 
-test_consumer_reads_gold_in_the_warehouse if decided(warehouse_table("anna", "SelectFromColumns", "sales__gold"))
-
-test_consumer_of_other_domain_reads_nothing_in_the_warehouse if not decided(warehouse_table("carol", "SelectFromColumns", "sales__gold"))
-
-test_nobody_writes_the_warehouse_through_trino if {
-	not decided(warehouse_table("service-account-svc-sales", "CreateTable", "sales__gold"))
-	not decided(warehouse_table("service-account-svc-sales", "InsertIntoTable", "sales__gold"))
+test_consumer_reads_gold_in_every_store if {
+	every store in stores {
+		decided(store_table(store, "anna", "SelectFromColumns", "sales__gold"))
+	}
 }
 
-test_confidential_column_is_masked_in_the_warehouse if {
-	masked := {"context": {"identity": {"user": "anna"}}, "action": {"operation": "GetColumnMask", "resource": {"column": {
-		"catalogName": "warehouse", "schemaName": "sales__gold",
-		"tableName": "customers", "columnName": "name",
-	}}}}
-	trino.columnMask == {"expression": "NULL"} with input as masked with data.platform as platform
+test_consumer_of_other_domain_reads_nothing_in_any_store if {
+	every store in stores {
+		not decided(store_table(store, "carol", "SelectFromColumns", "sales__gold"))
+	}
 }
 
-test_functions_of_the_warehouse_are_closed if {
-	some catalog in {"warehouse", "lake", "landing"}
-	not decided({
-		"context": {"identity": {"user": "service-account-svc-sales"}},
-		"action": {"operation": "ExecuteFunction", "resource": {"function": {"catalogName": catalog, "schemaName": "system", "functionName": "query"}}},
-	})
+test_nobody_writes_a_store_through_trino if {
+	every store in stores {
+		not decided(store_table(store, "service-account-svc-sales", "CreateTable", "sales__gold"))
+		not decided(store_table(store, "service-account-svc-sales", "InsertIntoTable", "sales__gold"))
+	}
+}
+
+test_confidential_column_is_masked_in_every_store if {
+	every store in stores {
+		masked := {"context": {"identity": {"user": "anna"}}, "action": {"operation": "GetColumnMask", "resource": {"column": {
+			"catalogName": store, "schemaName": "sales__gold",
+			"tableName": "customers", "columnName": "name",
+		}}}}
+		trino.columnMask == {"expression": "NULL"} with input as masked with data.platform as platform
+	}
+}
+
+test_functions_of_a_catalog_are_closed if {
+	every catalog in stores | {"lake", "landing"} {
+		not decided({
+			"context": {"identity": {"user": "service-account-svc-sales"}},
+			"action": {"operation": "ExecuteFunction", "resource": {"function": {"catalogName": catalog, "schemaName": "system", "functionName": "query"}}},
+		})
+	}
 }
 
 # ---- the landing zone ------------------------------------------------------------

@@ -1,0 +1,31 @@
+<clickhouse>
+    <!-- Every engine works in UTC, so a timestamp means the same on all of them. -->
+    <timezone>UTC</timezone>
+    <listen_host>0.0.0.0</listen_host>
+    <!-- Only HTTP is used: by dbt, Trino, the access sync and the catalog. -->
+    <tcp_port remove="remove"/>
+    <mysql_port remove="remove"/>
+    <postgresql_port remove="remove"/>
+    <interserver_http_port remove="remove"/>
+    <!-- The one address a query may reach outside the server: the object store. -->
+    <remote_url_allow_hosts>
+        <host>s3</host>
+    </remote_url_allow_hosts>
+    <logger>
+        <level>warning</level>
+        <console>1</console>
+        <log remove="remove"/>
+        <errorlog remove="remove"/>
+    </logger>
+    <!-- What the server records about itself grows without end and nothing here reads it. The
+         log of queries stays, for a week. -->
+    <query_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </query_log>
+    <asynchronous_metric_log remove="remove"/>
+    <metric_log remove="remove"/>
+    <processors_profile_log remove="remove"/>
+    <query_metric_log remove="remove"/>
+    <text_log remove="remove"/>
+    <trace_log remove="remove"/>
+</clickhouse>

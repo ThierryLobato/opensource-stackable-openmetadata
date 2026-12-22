@@ -29,11 +29,12 @@ operation := input.action.operation
 resource := input.action.resource
 
 # The lake holds the products that write Iceberg; domains write there. The warehouse holds
-# the products on Postgres, which people read here and domains write in Postgres itself.
-# The rules for reading, masking and filtering are the same for both.
+# the products on Postgres and `clickhouse` those on ClickHouse, which people read here and
+# domains write in the engine itself. The rules for reading, masking and filtering are the
+# same for all three.
 lake := "lake"
 
-governed := {lake, "warehouse"}
+governed := {lake, "warehouse", "clickhouse"}
 
 # The landing zone as tables, for the products on Trino to build bronze from.
 landing := "landing"
@@ -93,8 +94,8 @@ allow if {
 }
 
 # Functions of a catalog read tables on their own: table_changes returns a table's rows
-# without its column masks and row filters, and the warehouse's query function passes SQL
-# straight to Postgres. Nobody needs them, so only functions from elsewhere, the built-in
+# without its column masks and row filters, and the query function of the warehouse and of
+# ClickHouse passes SQL straight to the server. Nobody needs them, so only functions from elsewhere, the built-in
 # ones, are open.
 allow if {
 	count(groups) > 0

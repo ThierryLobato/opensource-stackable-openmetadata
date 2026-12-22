@@ -8,7 +8,7 @@ import os
 import requests
 
 
-def main() -> None:
+def fetch() -> str:
     response = requests.post(
         os.environ["LAKE_TOKEN_URI"],
         data={
@@ -19,7 +19,11 @@ def main() -> None:
         timeout=30,
     )
     response.raise_for_status()
-    print(response.json()["access_token"])
+    return response.json()["access_token"]
+
+
+def main() -> None:
+    print(fetch())
 
 
 if __name__ == "__main__":

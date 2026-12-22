@@ -1,0 +1,176 @@
+"""What the access sync gives and takes away in ClickHouse, where the products on it live.
+
+Every domain has a user that owns the three databases of that domain and no others, and a
+named collection with the domain's temporary read key, which stops at the domain's own part
+of the landing zone. The user may read files with the collection and cannot see the key in it.
+The contract tests of a domain have a user of their own, which only reads its gold.
+"""
+
+import hashlib
+import hmac
+import json
+import os
+import re
+from collections.abc import Iterable
+
+import requests
+
+from vend import naming, policy
+
+HOST = os.environ.get("CLICKHOUSE_HOST", "clickhouse")
+ADMIN = "platform"
+STORE = "clickhouse"
+USER = re.compile(rf"^(?:domain|test)_(?P<domain>{naming.NAME})$")
+TRINO_READER = "trino_reader"
+CATALOG_READER = "catalog_reader"
+# On its own databases a domain may do what dbt needs to build a table, and give no rights.
+BUILDS = (
+    "SHOW, SELECT, INSERT, ALTER, CREATE TABLE, CREATE VIEW, DROP TABLE, DROP VIEW, TRUNCATE, "
+    "OPTIMIZE"
+)
+# A right someone holds on a gold database or a table in it.
+GOLD_RIGHTS = """
+    SELECT DISTINCT database, ifNull(table, ''), coalesce(user_name, role_name)
+    FROM system.grants
+    WHERE endsWith(ifNull(database, ''), '__gold') AND NOT is_partial_revoke
+"""
+
+
+def literal(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace("'", "\\'")
+    return f"'{escaped}'"
+
+
+def run(statement: str) -> list[list[str]]:
+    """Run one statement as the platform's own user; returns the rows of a SELECT."""
+    response = requests.post(
+        f"http://{HOST}:8123/",
+        params={"default_format": "JSONCompactEachRow"},
+        data=statement.encode(),
+        headers={
+            "X-ClickHouse-User": ADMIN,
+            "X-ClickHouse-Key": os.environ["CLICKHOUSE_ADMIN_PASSWORD"],
+        },
+        timeout=30,
+    )
+    if not response.ok:
+        # A statement can hold a password or a key, and an error can quote the statement.
+        code = response.headers.get("X-ClickHouse-Exception-Code", response.status_code)
+        what = " ".join(statement.split()[:3])
+        raise RuntimeError(f"clickhouse: {what} failed with code {code}")
+    return [json.loads(line) for line in response.text.splitlines()]
+
+
+def ensure_user(name: str, password: str, settings: str) -> None:
+    run(f"CREATE USER IF NOT EXISTS {name}")
+    run(
+        f"ALTER USER {name} IDENTIFIED WITH sha256_password BY {literal(password)} HOST ANY "
+        f"SETTINGS {settings}"
+    )
+
+
+def ensure_readers() -> dict[str, str]:
+    """The users of Trino and the catalog; returns the catalog's as a connection."""
+    catalog_password = os.environ["CLICKHOUSE_CATALOG_PASSWORD"]
+    # 2 allows a client to change settings for its own query, and nothing to be written.
+    ensure_user(TRINO_READER, os.environ["CLICKHOUSE_TRINO_PASSWORD"], "readonly = 2")
+    ensure_user(CATALOG_READER, catalog_password, "readonly = 2")
+    return {"login": CATALOG_READER, "password": catalog_password, "host": HOST}
+
+
+def derived_password(name: str) -> str:
+    return hmac.new(
+        os.environ["CLICKHOUSE_ROLE_KEY"].encode(), name.encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def domain_users(domain: str, landing_key: dict[str, str]) -> dict[str, dict[str, str]]:
+    """The domain's users, databases and landing key in ClickHouse; returns the users, of its
+    pipeline and of its contract test, as connections."""
+    name, test_name = f"domain_{domain}", f"test_{domain}"
+    ensure_user(name, derived_password(name), "readonly = 0")
+    ensure_user(test_name, derived_password(test_name), "readonly = 2")
+    for layer in naming.LAYERS:
+        database = naming.schema(domain, layer)
+        run(f"CREATE DATABASE IF NOT EXISTS {database}")
+        run(f"GRANT {BUILDS} ON {database}.* TO {name}")
+        # The catalog lists what there is and reads none of it.
+        run(f"GRANT SHOW ON {database}.* TO {CATALOG_READER}")
+    run(f"GRANT SELECT ON {naming.schema(domain, 'gold')}.* TO {TRINO_READER}, {test_name}")
+
+    collection = f"landing_{domain}"
+    bucket = f"{os.environ['S3_ENDPOINT']}/{os.environ['LANDING_BUCKET']}"
+    values = {
+        "url": f"{bucket}/{naming.landing_prefix(domain)}/",
+        "access_key_id": landing_key["login"],
+        "secret_access_key": landing_key["password"],
+        "session_token": json.loads(landing_key["extra"])["session_token"],
+    }
+    settings = ", ".join(f"{key} = {literal(value)}" for key, value in values.items())
+    run(f"CREATE NAMED COLLECTION IF NOT EXISTS {collection} AS {settings}")
+    # A fresh key every round: the one before ends by itself.
+    run(f"ALTER NAMED COLLECTION {collection} SET {settings}")
+    run(f"GRANT NAMED COLLECTION ON {collection} TO {name}")
+    run(f"GRANT READ ON S3 TO {name}")
+    run(f"GRANT CREATE TEMPORARY TABLE ON *.* TO {name}")
+    return {
+        naming.store_connection(STORE, domain, kind): {
+            "login": one,
+            "password": derived_password(one),
+            "host": HOST,
+        }
+        for kind, one in (("domain", name), ("test", test_name))
+    }
+
+
+def retire_users(current: set[str]) -> None:
+    """End the login and the landing key of every domain that is gone; its tables stay."""
+    for (name,) in run("SELECT name FROM system.users WHERE NOT has(host_names, 'none.invalid')"):
+        match = USER.match(name)
+        if match and match["domain"] not in current:
+            run(f"ALTER USER {name} HOST NAME 'none.invalid'")
+            run(f"DROP NAMED COLLECTION IF EXISTS landing_{match['domain']}")
+            print(f"clickhouse: user {name} can no longer log in, its domain is gone")
+
+
+def _outsiders() -> set[policy.Right]:
+    return {(d, t, who) for d, t, who in run(GOLD_RIGHTS) if policy.outsider(d, who)}
+
+
+def _report(rights: Iterable[policy.Right], said: str) -> None:
+    for database, table, who in sorted(rights):
+        print(f"clickhouse: {who} {said} {database}.{table or '*'}")
+
+
+def share_tables(wanted: set[policy.Right], withdraw: bool) -> list[str]:
+    """SELECT per gold table to the user of another domain, and no other right to anyone.
+
+    A right goes by the name of a table, so it stays when the table is built anew. It can
+    also be there before the table is, which is why only tables that exist are shared.
+    """
+    tables = {
+        (database, table)
+        for database, table in run(
+            "SELECT database, name FROM system.tables WHERE endsWith(database, '__gold')"
+        )
+    }
+    users = {name for (name,) in run("SELECT name FROM system.users")}
+    wanted = {(d, t, who) for d, t, who in wanted if (d, t) in tables and who in users}
+    give, take = policy.reconcile(_outsiders(), wanted, withdraw)
+    failed = []
+    for rights, statement in (
+        (take, "REVOKE ALL ON {} FROM {}"),
+        (give, "GRANT SELECT ON {} TO {}"),
+    ):
+        for database, table, who in sorted(rights):
+            target = f"{database}.{f'`{table}`' if table else '*'}"
+            try:
+                run(statement.format(target, f"`{who}`"))
+            except (requests.RequestException, RuntimeError) as error:
+                failed.append(f"{database}.{table or '*'}")
+                print(f"{error}")
+                continue
+            _report([(database, table, who)], "reads" if rights is give else "no longer reads")
+    stayed = take & _outsiders()
+    _report(stayed, "still holds a right on")
+    return failed + [f"{database}.{table or '*'}" for database, table, _ in sorted(stayed)]

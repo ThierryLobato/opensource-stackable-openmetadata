@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-12-18)
 
-Supersedes [0008](0008-engines-and-storage-in-the-catalog.md).
+Takes the place of 0008 (services named after the store), which is gone.
 
 ## Context
 
-0008 put a table under the service of where it is stored: `lake` or `warehouse`. What
+A table used to be under the service of where it is stored: `lake` or `warehouse`. What
 built it was a tag. In the list of databases Trino and Postgres then looked like systems,
 by the type of those two services, and DuckDB and Spark were not there at all. For four
 engines that are equals that is the wrong picture, and the question it left open is the
@@ -27,7 +27,7 @@ pipelines.
 
 ## Alternatives
 
-- Services per store with a tag per engine, as in 0008. It answers where a table is and
+- Services per store with a tag per engine, as before. It answers where a table is and
   hides two of the four engines from the list of databases.
 - Both: a table under its store and again under its engine. The same table would be in the
   catalog twice, with its lineage and its contract on one of the two.

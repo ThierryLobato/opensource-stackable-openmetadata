@@ -65,10 +65,10 @@ def _advice(answer: list[str] | None) -> engine_tree.Advice:
 
 
 def _chosen(advice: engine_tree.Advice) -> Engine:
-    """The engine the advice names, or the team's pick where it names none or several."""
-    if len(advice.engines) == 1:
-        return advice.engines[0]
-    names = [e.value for e in (advice.engines or tuple(Engine))]
+    """The engine the advice names, or the team's pick where it names none."""
+    if advice.engine:
+        return advice.engine
+    names = [e.value for e in Engine]
     if not sys.stdin.isatty():
         typer.echo(f"error: choose one with --engine: {', '.join(names)}", err=True)
         raise typer.Exit(1)
@@ -162,7 +162,7 @@ def engine(
 ) -> None:
     """Advise an engine for a product: what it needs, set against what each engine is good at."""
     if markdown:
-        typer.echo(engine_tree.markdown())
+        typer.echo(f"{engine_tree.diagram()}\n\n{engine_tree.markdown()}")
     elif compare:
         typer.echo(engine_tree.compare())
     else:

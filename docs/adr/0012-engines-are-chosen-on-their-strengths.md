@@ -1,66 +1,79 @@
 # 0012 Engines are equals, chosen on what each is good at
 
-Status: Accepted (2026-12-18); the rule for Trino is superseded by
-[0013](0013-every-engine-reads-another-domain-itself.md); its questions are refined by
-[0016](0016-the-engine-tree-on-measured-facts.md)
-
-Supersedes the order of questions in
-[0010](0010-a-decision-tree-for-the-engine.md) and adds to
-[0008](0008-engines-and-storage-in-the-catalog.md).
+Status: Accepted (2026-12-18). Takes in 0010 (a decision tree for the engine) and 0016 (the
+tree on measured facts), which are gone. What an engine may read of another domain is in
+[0013](0013-every-engine-reads-another-domain-itself.md).
 
 ## Context
 
-The four engines were meant as equals, and three things said otherwise.
-
-- DuckDB was the fallback: the default of `engine` in `product.yml`, and the end of the
-  tree for whoever said no to everything. It was the one engine nobody had to choose.
-- The tree of 0010 excluded. It asked for a reason to leave DuckDB, in a fixed order, and
-  the first yes won; an engine's strengths played no part beyond the one question that led
-  to it.
-- In OpenMetadata an engine was a tag that said "Built by dbt on duckdb" and nothing else,
-  while the service of the lake carries the type Trino. Two engines looked like systems and
-  two like labels.
+A product chooses its own engine, and there are four. The choice began as an option of
+`vend new` that fell back to DuckDB, with a table in the README to read first. Nothing asked
+why a product was on its engine. A first decision tree (0010) did ask, but in a fixed order
+that looked for a reason to leave DuckDB: the first yes won, and whoever said no to
+everything got the one engine nobody had to choose. A review of its questions then found
+some that were not true, some that overlapped, and none about loading incrementally.
 
 ## Decision
+
+**The questions are written down once**, in `vending/vend/engine_tree.py`. `vend engine`
+asks them and explains the advice; `vend new` does the same when it gets no `--engine`;
+the tree and the table in the docs are generated from it, and a test fails when they
+differ.
+
+**The README opens with it.** An earlier drawing had fifteen questions and could not be
+followed, and the tables that replaced it did not show how a choice comes about. The tree
+now has five steps. What speaks for and against each engine is a table further down.
+
+**The advice advises, the team decides.** The answers are recorded in `product.yml` as
+`engine_choice`. `vend validate` notes it, without failing, when the engine differs from
+where the answers lead.
 
 **No default.** `engine` is required in `product.yml`, and `vend new` never picks one by
 itself.
 
-**The questions are the strengths.** Every engine has the same number of strengths, each
-written as a statement about a product that is true or not. The advice is the engine with
-the most statements that hold; `vend engine` shows the count for all four. On a tie, or
-when no statement holds, there is no advice and the team chooses from what is shown.
+**The tree ends in one engine.** It is walked from the top and the first step that holds
+names the engine. The order goes from what leaves one engine (reading part of another
+domain's table, reading the warehouse), by what a team already has (Postgres, Spark), to
+the size of the work, where Trino and DuckDB each need a reason of their own. So there is
+no engine for whoever says no to everything: then there is no advice and the team chooses.
 
-**One rule stays outside the count.** A product that reads another domain's gold runs on
-Trino, because only Trino reads it masked and filtered. `vend validate` already refuses
-the others there, so this is asked first and settles it.
+Until 2026-12-22 the advice was the engine with the most strengths that held, and a tie had
+none. That was even-handed, but it could not be drawn as a tree that ends somewhere, and a
+team that asks which engine to take was left without an answer.
 
-**An engine has a page in the catalog.** The tag `Engine.<name>` carries what the engine is
-good at and where it stops, from the same data as the command line and the README. It is on
-the tables and on the pipeline of every product, so the page of a tag lists what that
-engine builds. The services `lake` and `warehouse` say in their description which engines
-build into them.
+**The strengths** are two per engine, one about the work and one about the team or where the
+product is going, that do not overlap.
+
+**Limits rule out, and rest on what was measured** on k3d:
+
+- Built anew in full, a table is missing for about 0.2 seconds on DuckDB and on Trino, read
+  ten times a second through Trino; not on Spark, which replaces the table and keeps it,
+  nor on Postgres, which renames it in one transaction.
+- Every engine loads a model incrementally and keeps the table: `delete+insert` on DuckDB,
+  `merge` on Trino, Spark and Postgres. Trino needs `views_enabled=false`, because the
+  lake's catalog takes no view from it. The finance example products show it on all four.
+
+What holds on every engine is said once, for all four, not under one of them.
+
+**The store is the boundary, not the domain.** A product reads other products only in its
+own engine's store, and `vend validate` holds every `ref()` to that. A test keeps the
+limits and that rule the same.
 
 ## Alternatives
 
-- Keeping the fixed order and giving DuckDB a question of its own. Every engine would have
-  a reason, but the order would still decide between two engines that both fit.
-- Weights per strength. 0010 turned this down because the weights would be invented; that
-  still holds. Counting statements that hold needs no weights and can be read back.
-- A service of type Iceberg for the lake, so that no engine is the face of the storage.
-  Tried: the ingestion library of OpenMetadata 2.1.1 has no Iceberg connector. The lake
-  stays under a service that reads through Trino, with a description that says so.
-- A service per engine. A table belongs to one service in OpenMetadata, and that is where
-  it is stored (0008).
+- A table to read. It asks nothing, and nobody can tell afterwards whether it was read.
+- Letting the tree decide. The choice belongs to the team that owns the product.
+- Counting the strengths that hold, as it was. See above.
+- Weights per strength. More precise on paper, but the weights would be invented.
 
 ## Consequences
 
-- A `product.yml` without `engine` no longer loads. All products here name theirs.
+- The order decides where two engines fit: a product with Spark code that also runs every
+  hour is advised Spark. The explanation still shows what holds for the other engines, and
+  the team may choose one of those.
+- There is no advice where nothing holds. That is the price of having no default.
 - `vend new` without a terminal needs `--engine`, or answers that lead to one engine.
-- There is not always an advice. That is the price of having no default, and it is shown
-  rather than hidden.
-- `engine_choice` records statements, with new names; the three products that had answers
-  were rewritten.
-- The statements are few and equal in weight. A team for which one of them matters more
-  than two others chooses against the count, and `vend validate` notes it without failing.
-- The type of the service `lake` still reads Trino in the catalog.
+- The statements are few. They do not weigh cost or the size of a team.
+- `engine_choice` is what someone answered, not something the platform can check.
+- A product that must always be readable is advised Spark, or Postgres where it is for
+  Postgres, or it loads incrementally.

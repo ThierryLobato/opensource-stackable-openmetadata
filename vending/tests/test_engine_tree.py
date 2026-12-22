@@ -1,3 +1,4 @@
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -26,30 +27,43 @@ def test_every_engine_has_as_many_strengths_as_the_others() -> None:
 @pytest.mark.parametrize("engine", list(Engine))
 def test_the_strengths_of_an_engine_lead_to_it(engine: Engine) -> None:
     said = {strength.key: True for strength in engine_tree.PROFILES[engine].strengths}
-    assert engine_tree.advise(said).engines == (engine,)
+    assert engine_tree.advise(said).engine is engine
 
 
-def test_the_engine_with_the_most_strengths_wins() -> None:
-    advice = engine_tree.advise({"runs_often": True, "large_joins": True, "scale_out": True})
-    assert advice.engines == (Engine.TRINO,)
-    assert [s.key for s in advice.matched[Engine.DUCKDB]] == ["runs_often"]
+def test_every_set_of_answers_ends_in_an_engine_that_can_do_it() -> None:
+    for values in product([False, True], repeat=len(engine_tree.KEYS)):
+        advice = engine_tree.advise(dict(zip(engine_tree.KEYS, values, strict=True)))
+        left = [engine for engine, limits in advice.ruled_out.items() if not limits]
+        if advice.engine:
+            assert advice.engine in left
+        else:
+            assert not left or not any(advice.matched[engine] for engine in left)
 
 
-def test_a_tie_names_every_engine_that_fits() -> None:
-    advice = engine_tree.advise({"runs_often": True, "in_postgres": True})
-    assert advice.engines == (Engine.DUCKDB, Engine.POSTGRES)
-    assert "no single advice: DuckDB and Postgres fit equally" in engine_tree.explain(advice)
+def test_where_two_engines_fit_the_higher_step_decides() -> None:
+    advice = engine_tree.advise({"runs_often": True, "on_a_laptop": True, "in_postgres": True})
+    assert advice.engine is Engine.POSTGRES
+    assert [s.key for s in advice.matched[Engine.DUCKDB]] == ["runs_often", "on_a_laptop"]
+
+
+def test_the_questions_stop_where_the_tree_ends() -> None:
+    said = {limit.key: False for limit in engine_tree.LIMITS}
+    asked = []
+    while question := engine_tree.next_question(said):
+        asked.append(question.key)
+        said[question.key] = question.key == "spark_code"
+    assert asked == ["in_postgres", "postgres_tools", "spark_code"]
 
 
 def test_no_statement_that_holds_gives_no_advice() -> None:
     advice = engine_tree.advise({})
-    assert advice.engines == ()
+    assert advice.engine is None
     assert "no advice" in engine_tree.explain(advice)
 
 
 def test_a_limit_rules_an_engine_out_whatever_its_strengths() -> None:
     advice = engine_tree.advise({"always_readable": True, "runs_often": True, "on_a_laptop": True})
-    assert advice.engines == ()
+    assert advice.engine is Engine.SPARK
     assert [limit.key for limit in advice.ruled_out[Engine.DUCKDB]] == ["always_readable"]
     assert "DuckDB: ruled out" in engine_tree.explain(advice)
 
@@ -58,9 +72,9 @@ def test_no_engine_is_prescribed_for_reading_other_products() -> None:
     lake = engine_tree.advise({"reads_lake": True})
     assert [e for e, limits in lake.ruled_out.items() if limits] == [Engine.POSTGRES]
     warehouse = engine_tree.advise({"reads_warehouse": True})
-    assert warehouse.engines == (Engine.POSTGRES,)
+    assert warehouse.engine is Engine.POSTGRES
     partly = engine_tree.advise({"other_domain_partly": True})
-    assert partly.engines == (Engine.TRINO,)
+    assert partly.engine is Engine.TRINO
 
 
 def test_questions_of_an_engine_that_is_ruled_out_are_not_asked() -> None:
@@ -83,9 +97,28 @@ def test_the_catalog_text_names_what_an_engine_is_good_at_and_its_limits() -> No
 
 def test_the_readme_has_the_tree_as_it_is_written_here() -> None:
     readme = (ROOT / "README.md").read_text()
-    start, end = "<!-- engine-tree:start -->\n", "\n<!-- engine-tree:end -->"
-    shown = readme[readme.index(start) + len(start) : readme.index(end)]
-    assert shown == engine_tree.markdown(), "update it with: uv run vend engine --markdown"
+    written = {"engine-diagram": engine_tree.diagram(), "engine-tree": engine_tree.markdown()}
+    for name, text in written.items():
+        start, end = f"<!-- {name}:start -->\n", f"\n<!-- {name}:end -->"
+        shown = readme[readme.index(start) + len(start) : readme.index(end)]
+        assert shown == text, "update it with: uv run vend engine --markdown"
+
+
+def test_the_diagram_has_every_step_and_ends_in_each_engine() -> None:
+    shown = engine_tree.diagram()
+    assert all(step.question in shown and step.why in shown for step in engine_tree.TREE)
+    assert {step.engine for step in engine_tree.TREE} == set(Engine)
+    asked = {key for step in engine_tree.TREE for key in (*step.keys, *step.unless)}
+    assert asked == set(engine_tree.KEYS)
+
+
+def test_for_and_against_names_every_strength_and_every_limit_of_an_engine() -> None:
+    rows = engine_tree.for_and_against()[2:]
+    for row, (engine, profile) in zip(rows, engine_tree.PROFILES.items(), strict=True):
+        good, bad = row.split(" | ")[1:]
+        assert good.count("+ ") == len(profile.strengths)
+        assert all(limit.when in bad for limit in engine_tree.limits_of(engine))
+        assert all(text in bad for text in profile.always)
 
 
 def test_new_records_the_answers_that_chose_the_engine(tmp_path: Path) -> None:
@@ -111,11 +144,9 @@ def test_new_never_picks_an_engine_by_itself(tmp_path: Path) -> None:
     nothing = CliRunner().invoke(app, [*NEW, "--root", str(tmp_path)])
     assert nothing.exit_code == 1
     assert "give --engine" in nothing.output
-    tie = CliRunner().invoke(
-        app, [*NEW, *answers("runs_often", "spark_code"), "--root", str(tmp_path)]
-    )
-    assert tie.exit_code == 1
-    assert "choose one with --engine: duckdb, spark" in tie.output
+    small = CliRunner().invoke(app, [*NEW, "--answer", "in_the_lake=yes", "--root", str(tmp_path)])
+    assert small.exit_code == 1
+    assert "choose one with --engine: duckdb, trino, spark, postgres" in small.output
     assert not (tmp_path / "products").exists()
 
 

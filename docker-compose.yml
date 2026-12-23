@@ -34,8 +34,9 @@ x-lake-env: &lake-env
   OIDC_BROWSER_REALM_URL: http://localhost:${KEYCLOAK_PORT:-8082}/realms/platform
 
 x-airflow-common: &airflow-common
-  build: ./platform/airflow
+  # Built once, by airflow-init; it exists nowhere to pull it from.
   image: opensource-stackable-openmetadata/airflow:local
+  pull_policy: never
   environment: &airflow-env
     <<: *lake-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -350,6 +351,7 @@ services:
   airflow-init:
     restart: "on-failure:3"
     <<: *airflow-common
+    build: ./platform/airflow
     environment:
       <<: *airflow-env
       _AIRFLOW_DB_MIGRATE: "true"

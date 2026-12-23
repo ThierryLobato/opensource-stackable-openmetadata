@@ -51,7 +51,7 @@ spec:
                   accessModes: [ReadWriteOnce]
                   resources: {requests: {storage: "1"}}
     config:
-      resources: {cpu: {min: 100m, max: "1"}, memory: {limit: 1536Mi}}
+      resources: {cpu: {min: 100m, max: "1"}, memory: {limit: 768Mi}}
     roleGroups:
       default: {replicas: 1}
 ---

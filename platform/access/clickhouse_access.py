@@ -67,13 +67,19 @@ def ensure_user(name: str, password: str, settings: str) -> None:
     )
 
 
-def ensure_readers() -> dict[str, str]:
-    """The users of Trino and the catalog; returns the catalog's as a connection."""
-    catalog_password = os.environ["CLICKHOUSE_CATALOG_PASSWORD"]
+def catalog_connection() -> dict[str, str]:
+    return {
+        "login": CATALOG_READER,
+        "password": os.environ["CLICKHOUSE_CATALOG_PASSWORD"],
+        "host": HOST,
+    }
+
+
+def ensure_readers() -> None:
+    """The users of Trino and the catalog."""
     # 2 allows a client to change settings for its own query, and nothing to be written.
     ensure_user(TRINO_READER, os.environ["CLICKHOUSE_TRINO_PASSWORD"], "readonly = 2")
-    ensure_user(CATALOG_READER, catalog_password, "readonly = 2")
-    return {"login": CATALOG_READER, "password": catalog_password, "host": HOST}
+    ensure_user(CATALOG_READER, os.environ["CLICKHOUSE_CATALOG_PASSWORD"], "readonly = 2")
 
 
 def derived_password(name: str) -> str:
@@ -82,9 +88,21 @@ def derived_password(name: str) -> str:
     ).hexdigest()
 
 
-def domain_users(domain: str, landing_key: dict[str, str]) -> dict[str, dict[str, str]]:
-    """The domain's users, databases and landing key in ClickHouse; returns the users, of its
-    pipeline and of its contract test, as connections."""
+def connections(domain: str) -> dict[str, dict[str, str]]:
+    """The logins of the domain's two users, of its pipeline and of its contract test. They
+    follow from a key, so ClickHouse need not answer."""
+    return {
+        naming.store_connection(STORE, domain, kind): {
+            "login": f"{kind}_{domain}",
+            "password": derived_password(f"{kind}_{domain}"),
+            "host": HOST,
+        }
+        for kind in ("domain", "test")
+    }
+
+
+def domain_users(domain: str, landing_key: dict[str, str]) -> None:
+    """The domain's users, databases and landing key in ClickHouse."""
     name, test_name = f"domain_{domain}", f"test_{domain}"
     ensure_user(name, derived_password(name), "readonly = 0")
     ensure_user(test_name, derived_password(test_name), "readonly = 2")
@@ -116,14 +134,6 @@ def domain_users(domain: str, landing_key: dict[str, str]) -> dict[str, dict[str
     run(f"GRANT NAMED COLLECTION ON {collection} TO {name}")
     run(f"GRANT READ ON S3 TO {name}")
     run(f"GRANT CREATE TEMPORARY TABLE ON *.* TO {name}")
-    return {
-        naming.store_connection(STORE, domain, kind): {
-            "login": one,
-            "password": derived_password(one),
-            "host": HOST,
-        }
-        for kind, one in (("domain", name), ("test", test_name))
-    }
 
 
 def retire_users(current: set[str]) -> None:

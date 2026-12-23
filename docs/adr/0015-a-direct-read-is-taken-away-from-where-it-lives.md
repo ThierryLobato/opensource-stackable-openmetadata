@@ -51,3 +51,7 @@ directly could outlive the reason it was given:
 - A domain whose definition breaks loses its direct readers until it loads again, as its
   consumers lose its rows in Trino.
 - A round lists every gold table in the catalog, so it grows with the number of tables.
+- Since 2026-12-23 a round also goes on when a whole store is down. The brake compares with
+  the roles in the lake's catalog, so while that catalog does not answer direct reads in the
+  other stores are withdrawn without it, as Trino's rights always are. Holding them back
+  would keep a right standing for as long as the outage lasts.

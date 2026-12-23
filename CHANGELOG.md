@@ -249,6 +249,10 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
 
 ### Fixed
 
+- One store that is down no longer stops the products on every engine. The access sync gave
+  up its round when ClickHouse, the warehouse or the lake's catalog did not answer, and the
+  keys that every product needs ended within the hour. It now makes and stores those keys
+  first and lets each store fail on its own; the round is still reported as failed.
 - The catalog bootstrap gives the sync's bot a new token every time it runs. OpenMetadata
   answered with the one it had, which ended 30 days after the first start.
 - The quota for OpenShift asks 32 GiB of memory instead of 24: the platform with two tasks

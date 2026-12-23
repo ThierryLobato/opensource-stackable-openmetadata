@@ -19,9 +19,9 @@ is green. That check succeeds only when every job below did.
 
 A pull request runs only the jobs its paths call for: `scripts/ci_areas.py` holds which
 paths start which job, and a test keeps it in step with the workflow. Lint and unit tests
-always run. A change to the workflow, to that script or to the tooling runs everything,
-and so do a push to `main` and the weekly run. A change to the docs alone runs lint and
-unit tests.
+always run. A push to `main` is weighed the same way, on the paths it brought. A change to
+the workflow, to that script or to the tooling runs everything, and so does the weekly
+run. A change to the docs alone runs lint and unit tests.
 
 | Job | What it proves |
 |---|---|

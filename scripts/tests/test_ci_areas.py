@@ -47,3 +47,14 @@ def test_every_job_of_ci_is_decided_here_or_always_runs() -> None:
         assert jobs[name]["if"] == f"needs.changes.outputs.{name} == 'true'"
         assert "changes" in jobs[name]["needs"]
     assert set(jobs["passed"]["needs"]) == set(jobs) - {"passed"}
+
+
+def test_what_a_run_is_about_reaches_a_script_through_its_environment() -> None:
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    scripts = [step["run"] for job in jobs.values() for step in job["steps"] if "run" in step]
+    assert scripts and not [script for script in scripts if "${{" in script]
+
+
+def test_no_push_to_main_waits_where_the_next_one_would_replace_it() -> None:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    assert "github.sha" in workflow["concurrency"]["group"]

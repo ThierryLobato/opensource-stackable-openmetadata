@@ -96,6 +96,22 @@ start, `uv run poe clean` and `uv run poe up`, works as before and throws the da
 
 ### Changed
 
+- A second `uv run poe k3d` or `stackable` loads only the images whose build a node does
+  not hold yet, removes earlier builds from the nodes, and stops before building when
+  Docker's disk has less than 12 GB free. `--reload` loads every image anyway.
+- Trino on compose asks the policy engine about the resources and column masks of a query
+  in one request each, as it already did on Kubernetes. The rules are the same.
+- Silver reads bronze twice instead of three times and no longer joins it to itself, in
+  the models and in what `vend new` writes for Spark, ClickHouse and Postgres. A Trino
+  model that selects every column keeps the join: Trino cannot leave a column out of a star.
+- `vend validate` reads every product once: 3.1 s became 0.4 s for twelve products.
+- `uv run poe health` asks Airflow for the domain identities once for all five dbt
+  targets, and checks each warehouse role in one step.
+- CI: a push to main runs the jobs of the paths it brought, like a pull request; the
+  weekly run still does everything. The health check is tried twice, not eight times.
+- The Airflow image is built once on compose, not once per service.
+- On a local cluster Superset gets 768Mi and the Airflow webserver 1Gi; a cluster overlay
+  keeps 1536Mi for both.
 - The contract test runs on the engine that built the product, no longer through Trino. A
   product needs no other engine than its own, from the landing zone up to and including its
   contract test. Contracts stay as they are. See ADR 0024.

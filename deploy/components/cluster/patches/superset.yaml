@@ -9,6 +9,8 @@ spec:
       OIDC_BROWSER_REALM_URL: https://keycloak-platform.apps.cluster.invalid/realms/platform
       SUPERSET_URL: https://superset-platform.apps.cluster.invalid
       SUPERSET_BEHIND_PROXY: "true"
+    config:
+      resources: {memory: {limit: 1536Mi}}
     podOverrides:
       spec:
         initContainers:

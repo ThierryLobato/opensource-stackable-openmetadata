@@ -60,6 +60,11 @@ What a second run does and does not do by itself:
 - An image that was built anew reaches its pods: the script keeps which build every pod
   was given, in the ConfigMap `local-images`, and restarts what runs another one. The
   tag stays `local`, so without that nothing would notice.
+- An image whose build every node already holds is not loaded again; `uv run poe k3d
+  --reload` (or `stackable --reload`) loads all four anyway. Builds that lost their tag to
+  a later one are removed from the nodes first.
+- It stops before building when Docker's disk has less than 12 GB free, because a full
+  disk stops Postgres. `docker image prune` and `docker builder prune` make room.
 - An init job that still runs, from a run started a moment ago, is waited for, five
   minutes at most. After that the script stops and names the command to remove it.
 - A changed value in `.env` reaches the Secret but not a pod that already runs: restart

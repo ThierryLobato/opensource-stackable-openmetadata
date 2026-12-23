@@ -3,9 +3,10 @@
     uv run poe stackable    on kind
     uv run poe k3d          on k3d
 
-Needs Docker, kubectl, stackablectl and kind or k3d. Makes the cluster, installs the
-operators, builds the images and applies the manifests, each only where it is missing or
-changed, then waits until everything runs. Safe to repeat.
+Needs Docker, kubectl, stackablectl and kind or k3d. Makes the cluster and installs the
+operators where they are missing, builds the images, loads into the cluster the ones that
+were built anew or that it lacks, applies the manifests, then waits until everything runs.
+Safe to repeat. With --reload every image is loaded again, whatever the cluster has.
 Secrets go from .env into Kubernetes Secrets; they are never written into a manifest.
 """
 
@@ -56,6 +57,10 @@ INIT_JOBS = ("postgres-init", "s3-init", "catalog-init", "superset-sync")
 JOB_WAIT_SECONDS = 300
 # Where the cluster keeps which build of each local image its pods were last given.
 LOCAL_IMAGES = "local-images"
+RELOAD = "--reload"
+# The node shares Docker's disk with everything else on this machine: an import that fills
+# it stops the databases in the node. Below this much free space nothing is built or loaded.
+MIN_FREE_GB = 12
 # Not secret, and written as plain values in the manifests; .env has to agree with them.
 SETTINGS = {
     "LAKE_WAREHOUSE": "lake",
@@ -226,18 +231,85 @@ def cluster_with_operators(tool: str) -> None:
         run("stackablectl", "operator", "install", *missing)
 
 
-def images(tool: str) -> dict[str, str]:
-    """Build and load every local image; answers which build each tag now stands for."""
+def node_images(node: str) -> list[dict]:
+    """What a node holds; kind and k3d both name a node after its container."""
+    return json.loads(run("docker", "exec", node, "crictl", "images", "-o", "json"))["images"]
+
+
+def untagged(held: list[dict]) -> list[str]:
+    """The images in a node that no name leads to: earlier builds of a local image.
+
+    Loading a build moves the tag and leaves the build before it behind. An image that
+    still has a name stays, used or not: the one of a finished Job is never pulled again.
+    """
+    return [
+        image["id"] for image in held if not image.get("repoTags") and not image.get("repoDigests")
+    ]
+
+
+def tagged(held: list[dict]) -> dict[str, str]:
+    """Tag to the image a node has behind it."""
+    return {
+        name.removeprefix("docker.io/"): image["id"]
+        for image in held
+        for name in image.get("repoTags") or []
+    }
+
+
+def free_gb(df: str) -> float:
+    """What `df -Pk` reports as available, on the one file system asked for."""
+    return int(df.strip().splitlines()[-1].split()[3]) / 1024**2
+
+
+def enough_disk(node: str) -> None:
+    free = free_gb(run("docker", "exec", node, "df", "-Pk", "/"))
+    if free < MIN_FREE_GB:
+        sys.exit(
+            f"Docker's disk has {free:.1f} GB free; building and loading the images takes "
+            f"{MIN_FREE_GB} GB. Make room first, for example with docker image prune and "
+            "docker builder prune"
+        )
+
+
+def to_load(builds: dict[str, str], nodes: list[dict[str, str]], reload: bool) -> list[str]:
+    """The local images that some node does not have as built.
+
+    Asked of the nodes themselves, not of what an earlier run recorded: a run that broke
+    off after loading leaves a node with a build nobody wrote down.
+    """
+    return [
+        tag
+        for tag, build in builds.items()
+        if reload or any(node.get(tag) != build for node in nodes)
+    ]
+
+
+def images(tool: str, reload: bool = False) -> dict[str, str]:
+    """Build every local image and load what changed; answers which build each tag stands for."""
+    nodes = run("kubectl", "get", "nodes", "-o", "jsonpath={.items[*].metadata.name}").split()
+    held = {node: node_images(node) for node in nodes}
+    for node in nodes:
+        if earlier := untagged(held[node]):
+            print(f"removing {len(earlier)} earlier builds from {node}")
+            # Not worth stopping for: what stays behind is tried again on the next run.
+            subprocess.run(
+                ["docker", "exec", node, "crictl", "rmi", *earlier],
+                capture_output=True,
+                check=False,
+            )
+    enough_disk(nodes[0])
     builds = {}
     for tag, (context, dockerfile) in IMAGES.items():
-        print(f"building and loading {tag}")
+        print(f"building {tag}")
         run("docker", "build", "-q", "-f", dockerfile, "-t", tag, context)
+        builds[tag] = run("docker", "image", "inspect", "-f", "{{.Id}}", tag).strip()
+    for tag in to_load(builds, [tagged(held[node]) for node in nodes], reload):
+        print(f"loading {tag}")
         if tool == "kind":
             run("kind", "load", "docker-image", tag, "--name", CLUSTER)
         else:
             # Straight into the node; the default route keeps a second copy on the way.
             run("k3d", "image", "import", tag, "--cluster", CLUSTER, "--mode", "direct")
-        builds[tag] = run("docker", "image", "inspect", "-f", "{{.Id}}", tag).strip()
     return builds
 
 
@@ -307,9 +379,10 @@ def wait_until_running() -> None:
 
 
 def main() -> None:
-    tool = sys.argv[1] if len(sys.argv) > 1 else "kind"
-    if tool not in ("kind", "k3d"):
-        sys.exit("usage: stackable.py [kind|k3d]")
+    tools = [argument for argument in sys.argv[1:] if argument != RELOAD]
+    tool = tools[0] if tools else "kind"
+    if len(tools) > 1 or tool not in ("kind", "k3d"):
+        sys.exit(f"usage: stackable.py [kind|k3d] [{RELOAD}]")
     # Also completes one from an earlier release with the settings that came after.
     run(sys.executable, str(ROOT / "scripts" / "init_env.py"))
     env = env_file()
@@ -317,7 +390,7 @@ def main() -> None:
     if differing:
         sys.exit(f"the manifests in deploy/stackable fix {', '.join(differing)}; .env differs")
     cluster_with_operators(tool)
-    builds = images(tool)
+    builds = images(tool, reload=RELOAD in sys.argv[1:])
     subprocess.run(["kubectl", "create", "namespace", NAMESPACE], capture_output=True, check=False)
     built = kubectl("kustomize", "--load-restrictor", "LoadRestrictionsNone", str(OVERLAYS / tool))
     apply_platform_secrets(env, built)

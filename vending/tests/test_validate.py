@@ -1,10 +1,14 @@
+from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
+from typer.testing import CliRunner
 
-from vend import scaffold
+from vend import product, scaffold, semantic, validate
+from vend.cli import app
 from vend.product import Engine
 from vend.validate import validate_apps, validate_product
 
@@ -264,3 +268,38 @@ def test_the_macro_and_the_syncs_agree_on_the_name_of_a_table_being_built() -> N
     assert f"~ '{naming.BUILDING}'" in (root / "dbt" / "macros" / "iceberg_table.sql").read_text()
     assert "naming.is_being_built" in (root / "platform" / "access" / "sync.py").read_text()
     assert "naming.BUILDING" in (root / "platform" / "catalog" / "sync.py").read_text()
+
+
+def test_checking_every_product_reads_each_one_once(
+    repo: Path, request_orders: scaffold.ScaffoldRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scaffold.create(replace(request_orders, product="stores", resources=["stores"]), repo)
+    scaffold.create(replace(request_orders, product="menu", resources=["menu"]), repo)
+    (repo / "products" / "sales" / "menu" / "contract.odcs.yaml").unlink()
+    before = CliRunner().invoke(app, ["validate", "--root", str(repo), "--no-lint"])
+    read: Counter[str] = Counter()
+
+    def counted(name: str, real: Callable) -> Callable:
+        def call(subject: object) -> object:
+            read[f"{name} {getattr(subject, 'name', subject)}"] += 1
+            return real(subject)
+
+        return call
+
+    load_product = counted("product", product.load_product)
+    for module in (product, validate):
+        monkeypatch.setattr(module, "load_product", load_product)
+    monkeypatch.setattr(semantic, "_valid", counted("model", semantic._valid))
+    after = CliRunner().invoke(app, ["validate", "--root", str(repo), "--no-lint"])
+
+    assert after.output == before.output
+    assert "2 of 3 products valid" in after.output
+    assert "FAIL  sales/menu\n      missing file: " in after.output
+    # The broken one is read again where it is checked, for what is wrong with it.
+    assert read == {
+        "product orders": 1,
+        "product stores": 1,
+        "product menu": 3,
+        "model orders": 1,
+        "model stores": 1,
+    }

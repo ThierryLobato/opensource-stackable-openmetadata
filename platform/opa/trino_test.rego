@@ -314,3 +314,157 @@ test_consumers_and_other_domains_do_not_reach_landing if {
 }
 
 test_nothing_is_written_through_a_landing_table if not decided(landing_table("service-account-svc-sales", "InsertIntoTable", ""))
+
+# ---- a batch answers as the single requests do -----------------------------------
+
+people := {"service-account-svc-sales", "service-account-svc-sales-test", "anna", "bob", "carol", "mallory"}
+
+listed_tables := [{"table": {"catalogName": catalog, "schemaName": schema, "tableName": "customers"}} |
+	some catalog in ["lake", "warehouse", "clickhouse", "landing", "system"]
+	some schema in ["sales__gold", "sales__silver", "finance__gold", "sales__gold__extra", "sales", "metadata", "information_schema"]
+]
+
+listed_schemas := [{"schema": object.remove(listed.table, ["tableName"])} | some listed in listed_tables]
+
+# information_schema is listed for anyone, with or without a group; its rows are what is filtered.
+data_tables := [listed | some listed in listed_tables; listed.table.schemaName != "information_schema"]
+
+data_schemas := [listed | some listed in listed_schemas; listed.schema.schemaName != "information_schema"]
+
+listed_catalogs := [{"catalog": {"name": name}} | some name in ["lake", "warehouse", "clickhouse", "landing", "system", "other"]]
+
+listed_columns := [{"column": {"catalogName": catalog, "schemaName": schema, "tableName": "customers", "columnName": name}} |
+	some catalog in ["lake", "warehouse", "clickhouse", "landing"]
+	some schema in ["sales__gold", "sales__silver", "finance__gold", "sales__gold__extra"]
+	some name in ["id", "name", "_dlt_id"]
+]
+
+together(user, operation, resources) := {
+	"context": {"identity": {"user": user}},
+	"action": {"operation": operation, "filterResources": resources},
+}
+
+alone(user, operation, resource) := {
+	"context": {"identity": {"user": user}},
+	"action": {"operation": operation, "resource": resource},
+}
+
+batched(user, operation, resources, known) := found if {
+	found := trino.batch with input as together(user, operation, resources) with data.platform as known
+}
+
+one_by_one(user, operation, resources, known) := {index |
+	some index, resource in resources
+	trino.allow with input as alone(user, operation, resource) with data.platform as known
+}
+
+masks_batched(user, columns, known) := found if {
+	found := trino.batchColumnMasks with input as together(user, "GetColumnMask", columns) with data.platform as known
+}
+
+masks_one_by_one(user, columns, known) := {{"index": index, "viewExpression": mask} |
+	some index, resource in columns
+	mask := trino.columnMask with input as alone(user, "GetColumnMask", resource) with data.platform as known
+}
+
+test_batch_allows_exactly_what_single_requests_allow if {
+	filtered := {"FilterTables": listed_tables, "FilterSchemas": listed_schemas, "FilterCatalogs": listed_catalogs}
+	every user in people {
+		every operation, resources in filtered {
+			batched(user, operation, resources, platform) == one_by_one(user, operation, resources, platform)
+		}
+	}
+	some_tables := batched("anna", "FilterTables", listed_tables, platform)
+	count(some_tables) > 0
+	count(some_tables) < count(listed_tables)
+}
+
+test_batch_of_columns_allows_exactly_what_single_requests_allow if {
+	names := ["id", "name", "_dlt_id"]
+	every user in people {
+		every listed in listed_tables {
+			asked := [{"table": object.union(listed.table, {"columns": names})}]
+			each := [{"table": object.union(listed.table, {"columns": [name]})} | some name in names]
+			batched(user, "FilterColumns", asked, platform) == one_by_one(user, "FilterColumns", each, platform)
+		}
+	}
+}
+
+test_batch_masks_exactly_what_single_requests_mask if {
+	every user in people {
+		masks_batched(user, listed_columns, platform) == masks_one_by_one(user, listed_columns, platform)
+	}
+	some_masks := masks_batched("anna", listed_columns, platform)
+	count(some_masks) > 0
+	count(some_masks) < count(listed_columns)
+}
+
+test_batch_on_data_that_is_too_old_allows_nothing if {
+	filtered := {"FilterTables": data_tables, "FilterSchemas": data_schemas, "FilterCatalogs": listed_catalogs}
+	every user in people {
+		every operation, resources in filtered {
+			count(batched(user, operation, resources, stale)) == 0
+		}
+		count(batched(user, "FilterColumns", columns_of("sales__gold", ["id", "name"]), stale)) == 0
+	}
+}
+
+test_batch_on_data_that_is_too_old_masks_as_single_requests_do if {
+	every user in people {
+		masks_batched(user, listed_columns, stale) == masks_one_by_one(user, listed_columns, stale)
+	}
+
+	# The owner and the holder of the group lose what their groups gave.
+	every user in {"service-account-svc-sales", "bob"} {
+		masks_batched(user, [customer_column("id"), customer_column("name"), customer_column("_dlt_id")], stale) == {
+			{"index": 1, "viewExpression": {"expression": "NULL"}},
+			{"index": 2, "viewExpression": {"expression": "NULL"}},
+		}
+	}
+}
+
+test_batch_without_resources_allows_and_masks_nothing if {
+	every operation in {"FilterTables", "FilterSchemas", "FilterCatalogs", "FilterColumns"} {
+		unasked := {"context": {"identity": {"user": "service-account-svc-sales"}}, "action": {"operation": operation}}
+		count(trino.batch) == 0 with input as unasked with data.platform as platform
+		count(batched("service-account-svc-sales", operation, [], platform)) == 0
+	}
+	unasked := {"context": {"identity": {"user": "anna"}}, "action": {"operation": "GetColumnMask"}}
+	count(trino.batchColumnMasks) == 0 with input as unasked with data.platform as platform
+	count(masks_batched("anna", [], platform)) == 0
+}
+
+columns_of(schema, columns) := [{"table": {"catalogName": "lake", "schemaName": schema, "tableName": "customers", "columns": columns}}]
+
+test_batch_of_columns_is_empty_where_the_table_may_not_be_described if {
+	count(batched("carol", "FilterColumns", columns_of("sales__gold", ["id", "name"]), platform)) == 0
+	count(batched("anna", "FilterColumns", columns_of("sales__silver", ["id", "name"]), platform)) == 0
+	count(batched("anna", "FilterColumns", columns_of("sales__gold", []), platform)) == 0
+	without_columns := [{"table": {"catalogName": "lake", "schemaName": "sales__gold", "tableName": "customers"}}]
+	count(batched("anna", "FilterColumns", without_columns, platform)) == 0
+}
+
+test_unknown_user_gets_nothing_from_a_batch if {
+	filtered := {"FilterTables": data_tables, "FilterSchemas": data_schemas, "FilterCatalogs": listed_catalogs}
+	every operation, resources in filtered {
+		count(batched("mallory", operation, resources, platform)) == 0
+	}
+	masks_batched("mallory", [customer_column("id"), customer_column("name"), customer_column("_dlt_id")], platform) == {
+		{"index": 1, "viewExpression": {"expression": "NULL"}},
+		{"index": 2, "viewExpression": {"expression": "NULL"}},
+	}
+}
+
+test_batch_masks_nothing_for_owner_and_tester if {
+	every user in {"service-account-svc-sales", "service-account-svc-sales-test"} {
+		count(masks_batched(user, [customer_column("id"), customer_column("name"), customer_column("_dlt_id")], platform)) == 0
+	}
+}
+
+test_batch_masks_a_confidential_column_in_every_store if {
+	every store in stores {
+		columns := [{"column": {"catalogName": store, "schemaName": "sales__gold", "tableName": "customers", "columnName": name}} | some name in ["id", "name"]]
+		masks_batched("anna", columns, platform) == {{"index": 1, "viewExpression": {"expression": "NULL"}}}
+		count(masks_batched("bob", columns, platform)) == 0
+	}
+}

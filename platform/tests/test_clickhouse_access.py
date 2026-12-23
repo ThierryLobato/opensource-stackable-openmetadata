@@ -55,7 +55,8 @@ def server(access: ModuleType, monkeypatch: pytest.MonkeyPatch) -> Server:
 def test_a_domain_works_in_its_own_databases_and_its_test_reads_gold(
     access: ModuleType, server: Server
 ) -> None:
-    stored = access.domain_users("sales", LANDING_KEY)
+    access.domain_users("sales", LANDING_KEY)
+    stored = access.connections("sales")
     assert {name: c["login"] for name, c in stored.items()} == {
         "clickhouse_sales": "domain_sales",
         "test_sales__clickhouse": "test_sales",

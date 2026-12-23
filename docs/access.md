@@ -97,6 +97,18 @@ Least privilege is a requirement of this project. What holds today, and is check
   round without failures. The records live beside the policy data: in the policy engine
   on compose, on Kubernetes in the ConfigMaps `access-sync-last-round` and
   `access-sync-last-success`. A reason is kept as the log has it, without command lines.
+- A store that is down does not stop the products on the other engines. A round makes and
+  stores every domain's keys first, with the identity provider and the object store alone;
+  after that the lake's catalog, the warehouse and ClickHouse each fail on their own, and
+  the round is reported as failed.
+  - Gap: Keycloak, the object store and Postgres stay shared. Without the first two there
+    are no keys, and the one Postgres server also holds the databases of Airflow, Keycloak
+    and the catalog.
+  - Gap: that most domain groups are gone at once shows only against the roles in the lake's
+    catalog. While that is down, a wrong answer of the identity provider ends the direct
+    reads in the warehouse and in ClickHouse; they come back with the next right answer.
+  - Gap: on compose the first round after a start has to succeed before the rounds repeat,
+    so every store has to be up then; a stack that already runs goes on without one.
 - A domain that fails in a round does not stop the others. Nothing is withdrawn in a round
   in which most domain groups seem to have gone at once; in a round in which a domain
   failed only the direct reads of another domain's tables are.

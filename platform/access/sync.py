@@ -32,9 +32,13 @@ This script reads them and makes sure that:
   the warehouse and of their users in ClickHouse. Namespaces, schemas and their tables are
   never dropped, they only become unreachable.
 
-A domain that fails does not stop the others. Nothing is withdrawn in a round in which
-most domains seem to have disappeared at once; in a round in which a domain failed only
-the direct reads are, as those are cheap to give back.
+A domain that fails does not stop the others, and neither does a store that is down: the
+keys are made and stored first, with the identity provider and the object store alone, and
+after that the lake, the warehouse and ClickHouse each fail on their own. Nothing is
+withdrawn in a round in which most domains seem to have disappeared at once; in a round in
+which something failed only the direct reads are, as those are cheap to give back. Whether
+most have disappeared is held against the lake's catalog; while that is down, the direct
+reads in the other stores are withdrawn without that check.
 
 Safe to repeat; with `--every <seconds>` it keeps repeating, so a change in the identity
 provider takes effect without a restart. It is the only component that holds the
@@ -52,6 +56,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -147,6 +152,10 @@ class Identity:
     @property
     def user_id(self) -> str:
         return f"oidc~{self.subject}"
+
+    @property
+    def connection(self) -> dict[str, str]:
+        return {"login": self.client_id, "password": self.secret}
 
 
 def token(client_id: str, secret: str, scope: str = "lakekeeper") -> str:
@@ -347,6 +356,8 @@ def warehouse() -> psycopg.Connection:
         user=WAREHOUSE_DATABASE,
         password=os.environ["WAREHOUSE_DB_PASSWORD"],
         autocommit=True,
+        # Without it a host that does not answer holds up the round for minutes per domain.
+        connect_timeout=10,
     )
 
 
@@ -356,9 +367,21 @@ def warehouse_password(name: str) -> str:
     ).hexdigest()
 
 
-def warehouse_role(domain: str) -> dict[str, dict[str, str]]:
+def warehouse_connections(domain: str) -> dict[str, dict[str, str]]:
+    """The logins of the two roles below. They follow from a key, so Postgres need not answer."""
+    return {
+        naming.store_connection("warehouse", domain, kind): {
+            "login": f"{kind}_{domain}",
+            "password": warehouse_password(f"{kind}_{domain}"),
+            "host": WAREHOUSE_HOST,
+        }
+        for kind in ("domain", "test")
+    }
+
+
+def warehouse_role(domain: str) -> None:
     """The domain's roles in the warehouse, for its pipeline and its contract test, and its
-    schemas; returns the roles as connections."""
+    schemas."""
     name, test_name = f"domain_{domain}", f"test_{domain}"
     role, tester = sql.Identifier(name), sql.Identifier(test_name)
     landing = sql.Identifier(f"{domain}{naming.SEPARATOR}landing")
@@ -409,14 +432,6 @@ def warehouse_role(domain: str) -> dict[str, dict[str, str]]:
         ]
         for statement in statements:
             connection.execute(statement)
-    return {
-        naming.store_connection("warehouse", domain, kind): {
-            "login": one,
-            "password": warehouse_password(one),
-            "host": WAREHOUSE_HOST,
-        }
-        for kind, one in (("domain", name), ("test", test_name))
-    }
 
 
 def retire_warehouse_roles(current: set[str]) -> None:
@@ -657,15 +672,53 @@ def store_connections(connections: dict[str, dict[str, str]]) -> None:
         )
 
 
-def sync_domain(
-    keycloak: Api,
+def domain_keys(keycloak: Api, domain: str, roles: list[str]) -> dict[str, dict[str, str]]:
+    """Everything a domain's tasks log in with, as connections.
+
+    It takes the identity provider and the object store and no engine's own store, so one
+    that is down cannot end the keys of the others.
+    """
+    keys: dict[str, dict[str, str]] = {}
+    for client_id, connection, purpose in (
+        (f"svc-{domain}", f"domain_{domain}", "pipeline"),
+        (f"svc-{domain}-test", f"test_{domain}", "contract test"),
+    ):
+        service = identity(keycloak, client_id)
+        if service is None:
+            print(f"domain {domain}: no client {client_id}, so no {purpose} identity")
+        else:
+            keys[connection] = service.connection
+    keys |= {f"landing_{domain}_{kind}": landing_key(domain, kind) for kind in LANDING_KEYS}
+    keys[f"artifacts_{domain}"] = artifacts_key(domain)
+    if "owner" in roles:
+        keys |= warehouse_connections(domain) | clickhouse_access.connections(domain)
+    return keys
+
+
+def platform_keys(keycloak: Api) -> dict[str, dict[str, str]]:
+    """What the platform's own tasks log in with, as connections."""
+    readers = {name: identity(keycloak, client_id) for client_id, name in READERS.items()}
+    return {
+        ARTIFACTS_READER: artifacts_key(None),
+        # The catalog lists what the two hold, as a role and a user that can read no table.
+        "catalog_warehouse": {
+            "login": "catalog_reader",
+            "password": os.environ["WAREHOUSE_CATALOG_PASSWORD"],
+            "host": WAREHOUSE_HOST,
+        },
+        "catalog_clickhouse": clickhouse_access.catalog_connection(),
+        **{name: reader.connection for name, reader in readers.items() if reader},
+    }
+
+
+def sync_lake_domain(
     catalog: Api,
     warehouse_id: str,
     groups: dict[str, list[dict[str, str]]],
     domain: str,
     roles: list[str],
-) -> tuple[dict[str, Identity], dict[str, dict[str, str]]]:
-    """One domain's namespaces, roles and members; returns its identities and landing keys."""
+) -> None:
+    """One domain's namespaces, roles and members in the lake's catalog."""
     namespaces = {
         layer: ensure_namespace(catalog, warehouse_id, f"{domain}__{layer}") for layer in LAYERS
     }
@@ -699,23 +752,7 @@ def sync_domain(
         withdrawn = set_members(catalog, role_id, set(services))
         if withdrawn:
             print(f"domain {domain}: withdrew {withdrawn} member(s) from role {role}")
-    identities: dict[str, Identity] = {}
-    for client_id, connection, purpose in (
-        (f"svc-{domain}", f"domain_{domain}", "pipeline"),
-        (f"svc-{domain}-test", f"test_{domain}", "contract test"),
-    ):
-        service = identity(keycloak, client_id)
-        if service is None:
-            print(f"domain {domain}: no client {client_id}, so no {purpose} identity")
-        else:
-            identities[connection] = service
-    landing = {f"landing_{domain}_{kind}": landing_key(domain, kind) for kind in LANDING_KEYS}
-    landing[f"artifacts_{domain}"] = artifacts_key(domain)
-    if "owner" in roles:
-        landing |= warehouse_role(domain)
-        landing |= clickhouse_access.domain_users(domain, landing[f"landing_{domain}_reader"])
     print(f"domain {domain}: namespaces and roles {', '.join(sorted(roles))} in place")
-    return identities, landing
 
 
 def pipeline_identities(
@@ -880,12 +917,15 @@ def share_warehouse_tables(wanted: set[tuple[str, str, str]], withdraw: bool) ->
 
 
 def share_tables(
-    catalog: Api, warehouse_id: str, groups: dict[str, list[dict[str, str]]], withdraw: bool
+    catalog: Api,
+    warehouse_id: str | None,
+    groups: dict[str, list[dict[str, str]]],
+    withdraw: bool,
 ) -> list[str]:
     """Let a pipeline read a table of another domain directly where it may see all of it.
 
-    Returns what failed. Each store goes on when the other fails, and each table when
-    another table fails.
+    Returns what failed. Without a warehouse id the lake did not answer and is left out.
+    Each store goes on when the other fails, and each table when another table fails.
     """
     held, ids = pipeline_identities(groups)
     lake: dict[tuple[str, str], set[str]] = {}
@@ -899,8 +939,13 @@ def share_tables(
         else:
             lake.setdefault((schema, table), set()).add(ids[domain])
     failed: list[str] = []
+    in_lake = (
+        [("lake", lambda: share_lake_tables(catalog, warehouse_id, lake, withdraw))]
+        if warehouse_id
+        else []
+    )
     for name, share in (
-        ("lake", lambda: share_lake_tables(catalog, warehouse_id, lake, withdraw)),
+        *in_lake,
         ("warehouse", lambda: share_warehouse_tables(in_warehouse, withdraw)),
         ("clickhouse", lambda: clickhouse_access.share_tables(in_clickhouse, withdraw)),
         ("clickhouse", clickhouse_access.close_strays),
@@ -923,46 +968,17 @@ def most_domains_gone(groups: dict[str, list[dict[str, str]]], roles: dict[str, 
     return len(known) >= 4 and len(known & set(groups)) < len(known) / 2
 
 
-def main() -> None:
-    secret = os.environ["OIDC_PLATFORM_ADMIN_SECRET"]
-    # Two tokens: the one the catalog receives is not valid for the identity provider's
-    # admin API.
-    admin = token(ADMIN_CLIENT, secret)
-    keycloak = Api(f"{KEYCLOAK}/admin/realms/{REALM}", token(ADMIN_CLIENT, secret, "kc-admin-api"))
-    groups = memberships(keycloak)
-    # First, and without the catalog: this is what ends a person's access in Trino.
-    load_policy_data(groups)
+def attempt[T](what: str, step: Callable[[], T], failed: list[str]) -> T | None:
+    """Do one part of a round; when it fails, say so, keep its name and let the rest go on."""
+    try:
+        return step()
+    except SYNC_ERRORS as error:
+        failed.append(what)
+        print(f"{what}: failed, the rest goes on: {error}")
+        return None
 
-    catalog = Api(LAKEKEEPER, admin)
-    warehouse_id = ensure_warehouse(catalog)
-    roles_before = catalog_roles(catalog)
-    withdraw = True
-    if most_domains_gone(groups, roles_before) and not os.environ.get("SYNC_ALLOW_MASS_WITHDRAWAL"):
-        withdraw = False
-        print(
-            "most domain groups are gone from the identity provider; nothing is withdrawn. "
-            "Set SYNC_ALLOW_MASS_WITHDRAWAL=1 for one round if that is intended"
-        )
-    identities: dict[str, Identity] = {}
-    landing: dict[str, dict[str, str]] = {}
-    failed: list[str] = []
-    # First: every domain gives these two their rights on its databases.
-    clickhouse_reader = clickhouse_access.ensure_readers()
-    for domain, roles in sorted(domains(groups).items()):
-        try:
-            found, keys = sync_domain(keycloak, catalog, warehouse_id, groups, domain, roles)
-        except SYNC_ERRORS as error:
-            failed.append(domain)
-            print(f"domain {domain}: failed, the others go on: {error}")
-            continue
-        identities |= found
-        landing |= keys
-    # A direct read is taken away whatever else failed: it needs only the identity
-    # provider's answer, read in full above, and it comes back in the next round.
-    shared_failed = share_tables(catalog, warehouse_id, groups, withdraw)
-    withdraw = withdraw and not failed
-    failed += shared_failed
 
+def grant_trino(keycloak: Api, catalog: Api, warehouse_id: str) -> None:
     # Trino reaches the catalog as one identity for all its users, so it holds rights on
     # the whole warehouse; what each user may do is decided by the policy engine.
     trino = identity(keycloak, TRINO_CLIENT, with_secret=False)
@@ -976,59 +992,118 @@ def main() -> None:
                 for action in ("describe", "select", "create", "modify")
             ],
         )
-    for client_id, connection in READERS.items():
-        reader = identity(keycloak, client_id)
-        if reader:
-            identities[connection] = reader
-    if withdraw:
-        retire_warehouse_roles(set(domains(groups)))
-        clickhouse_access.retire_users(set(domains(groups)))
-    # The catalog lists what the two hold, as a role and a user that can read no table.
-    catalog_reader = {
-        "catalog_warehouse": {
-            "login": "catalog_reader",
-            "password": os.environ["WAREHOUSE_CATALOG_PASSWORD"],
-            "host": WAREHOUSE_HOST,
-        },
-        "catalog_clickhouse": clickhouse_reader,
-    }
-    connections = (
-        landing
-        | {ARTIFACTS_READER: artifacts_key(None)}
-        | catalog_reader
-        | {
-            name: {"login": who.client_id, "password": who.secret}
-            for name, who in identities.items()
-        }
+
+
+def sync_lake(
+    keycloak: Api, catalog: Api, groups: dict[str, list[dict[str, str]]], failed: list[str]
+) -> tuple[str, dict[str, str]]:
+    """The lake's catalog: its warehouse, every domain in it and Trino; returns the
+    warehouse and the roles that were there before."""
+    warehouse_id = ensure_warehouse(catalog)
+    roles_before = catalog_roles(catalog)
+    for domain, roles in sorted(domains(groups).items()):
+        attempt(
+            f"{domain} in the lake",
+            partial(sync_lake_domain, catalog, warehouse_id, groups, domain, roles),
+            failed,
+        )
+    attempt("trino in the lake", partial(grant_trino, keycloak, catalog, warehouse_id), failed)
+    return warehouse_id, roles_before
+
+
+def sync_clickhouse(owners: list[str], keys: dict[str, dict[str, str]], failed: list[str]) -> None:
+    # First: every domain gives these two their rights on its databases.
+    clickhouse_access.ensure_readers()
+    for domain in owners:
+        # A domain whose key failed is reported already, and keeps the one it had.
+        if key := keys.get(f"landing_{domain}_reader"):
+            attempt(
+                f"{domain} in the clickhouse",
+                partial(clickhouse_access.domain_users, domain, key),
+                failed,
+            )
+
+
+def main() -> None:
+    secret = os.environ["OIDC_PLATFORM_ADMIN_SECRET"]
+    # Two tokens: the one the catalog receives is not valid for the identity provider's
+    # admin API.
+    admin = token(ADMIN_CLIENT, secret)
+    keycloak = Api(f"{KEYCLOAK}/admin/realms/{REALM}", token(ADMIN_CLIENT, secret, "kc-admin-api"))
+    groups = memberships(keycloak)
+    # First, and without the catalog: this is what ends a person's access in Trino.
+    load_policy_data(groups)
+
+    found = sorted(domains(groups).items())
+    current = {domain for domain, _ in found}
+    owners = [domain for domain, roles in found if "owner" in roles]
+    failed: list[str] = []
+    # Next, and stored before any engine's store is asked anything: these keys last an hour,
+    # so a store that is down would otherwise stop the products on every engine.
+    connections: dict[str, dict[str, str]] = (
+        attempt("keys of the platform", partial(platform_keys, keycloak), failed) or {}
     )
-    current = set(domains(groups))
+    for domain, roles in found:
+        keys = attempt(f"keys of {domain}", partial(domain_keys, keycloak, domain, roles), failed)
+        connections |= keys or {}
     in_airflow = connections
     if NAMESPACE:
-        store_secrets(connections)
-        print(f"kubernetes: stored identities {', '.join(sorted(connections)) or '(none)'}")
-        # The sync may not list Secrets. The catalog still has a role for a domain that is
-        # gone, which is why its Secrets go before that role does.
-        known = current | set(domains(dict.fromkeys(roles_before, [])))
-        of_domains = set().union(*map(domain_connections, known))
-        if withdraw:
-            for name in sorted(of_domains - set(connections)):
-                remove_secret(name)
+        attempt("storing the Secrets", partial(store_secrets, connections), failed)
+        print(f"kubernetes: identities {', '.join(sorted(connections)) or '(none)'}")
         # Airflow gives any task any connection, so there it holds none of a domain: the
         # pod of a product's task takes them from the Secrets.
+        of_domains = set().union(*map(domain_connections, current))
         in_airflow = {name: held for name, held in connections.items() if name not in of_domains}
-    for name, role_id in roles_before.items():
-        if withdraw and GROUP.match(name) and name not in groups:
-            catalog.call("DELETE", f"/management/v1/role/{role_id}")
-            print(f"catalog: removed role {name}, its group is gone")
+    attempt("storing the connections", partial(store_connections, in_airflow), failed)
+
+    catalog = Api(LAKEKEEPER, admin)
+    warehouse_id, roles_before = attempt(
+        "all domains in the lake", partial(sync_lake, keycloak, catalog, groups, failed), failed
+    ) or (None, {})
+    for domain in owners:
+        attempt(f"{domain} in the warehouse", partial(warehouse_role, domain), failed)
+    attempt(
+        "all domains in the clickhouse",
+        partial(sync_clickhouse, owners, connections, failed),
+        failed,
+    )
+    # Without the lake there is nothing to hold the groups against. The direct reads then go
+    # without this brake, as Trino's rights always do: they come back in the next round.
+    withdraw = True
+    if most_domains_gone(groups, roles_before) and not os.environ.get("SYNC_ALLOW_MASS_WITHDRAWAL"):
+        withdraw = False
+        print(
+            "most domain groups are gone from the identity provider; nothing is withdrawn. "
+            "Set SYNC_ALLOW_MASS_WITHDRAWAL=1 for one round if that is intended"
+        )
+    # A direct read is taken away whatever else failed: it needs only the identity
+    # provider's answer, read in full above, and it comes back in the next round.
+    shared_failed = share_tables(catalog, warehouse_id, groups, withdraw)
+    withdraw = withdraw and not failed
+    failed += shared_failed
+
+    if withdraw:
+        retire_warehouse_roles(current)
+        clickhouse_access.retire_users(current)
+        if NAMESPACE:
+            # The sync may not list Secrets. The catalog still has a role for a domain that is
+            # gone, which is why its Secrets go before that role does.
+            known = current | set(domains(dict.fromkeys(roles_before, [])))
+            for name in sorted(set().union(*map(domain_connections, known)) - set(connections)):
+                remove_secret(name)
+        for name, role_id in roles_before.items():
+            if GROUP.match(name) and name not in groups:
+                catalog.call("DELETE", f"/management/v1/role/{role_id}")
+                print(f"catalog: removed role {name}, its group is gone")
     ensure_airflow_roles(sorted(current))
-    store_connections(in_airflow)
-    for name in stored_connections() - set(in_airflow):
-        if withdraw and name.startswith(OWNED_CONNECTIONS):
-            subprocess.run(
-                ["airflow", "connections", "delete", name], check=True, capture_output=True
-            )
-            print(f"airflow: removed connection {name}")
-    print(f"airflow: stored connections {', '.join(sorted(in_airflow)) or '(none)'}")
+    if withdraw:
+        for name in stored_connections() - set(in_airflow):
+            if name.startswith(OWNED_CONNECTIONS):
+                subprocess.run(
+                    ["airflow", "connections", "delete", name], check=True, capture_output=True
+                )
+                print(f"airflow: removed connection {name}")
+    print(f"airflow: connections {', '.join(sorted(in_airflow)) or '(none)'}")
     if failed:
         raise RuntimeError(f"failed this round: {', '.join(failed)}")
 

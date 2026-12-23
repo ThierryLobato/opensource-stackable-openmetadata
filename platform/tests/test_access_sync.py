@@ -14,21 +14,10 @@ def catalog() -> FakeCatalog:
     return FakeCatalog()
 
 
-@pytest.fixture
-def no_keys(access_sync: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Leave out what a domain gets outside the catalog: identities, keys, its own stores."""
-    monkeypatch.setattr(access_sync, "identity", lambda *_, **__: None)
-    monkeypatch.setattr(access_sync, "landing_key", lambda *_: {})
-    monkeypatch.setattr(access_sync, "artifacts_key", lambda *_: {})
-    monkeypatch.setattr(access_sync, "warehouse_role", lambda *_: {})
-    monkeypatch.setattr(access_sync.clickhouse_access, "domain_users", lambda *_: {})
-
-
 def sync_sales(sync: ModuleType, catalog: FakeCatalog, groups: dict, roles: list[str]) -> None:
-    sync.sync_domain(None, catalog, catalog.WAREHOUSE, groups, "sales", roles)
+    sync.sync_lake_domain(catalog, catalog.WAREHOUSE, groups, "sales", roles)
 
 
-@pytest.mark.usefixtures("no_keys")
 def test_an_owner_gets_every_right_in_every_layer_and_a_consumer_none(
     access_sync: ModuleType, catalog: FakeCatalog
 ) -> None:
@@ -45,7 +34,6 @@ def test_an_owner_gets_every_right_in_every_layer_and_a_consumer_none(
         assert catalog.held("namespace", namespace, role="r-domain-sales-consumer") == set()
 
 
-@pytest.mark.usefixtures("no_keys")
 def test_a_right_from_an_earlier_version_of_the_rules_is_withdrawn(
     access_sync: ModuleType, catalog: FakeCatalog
 ) -> None:
@@ -58,7 +46,6 @@ def test_a_right_from_an_earlier_version_of_the_rules_is_withdrawn(
     assert catalog.held("namespace", gold, role="r-domain-sales-consumer") == set()
 
 
-@pytest.mark.usefixtures("no_keys")
 def test_only_a_service_account_becomes_a_member_and_one_that_left_goes(
     access_sync: ModuleType, catalog: FakeCatalog
 ) -> None:
@@ -78,7 +65,6 @@ def test_only_a_service_account_becomes_a_member_and_one_that_left_goes(
     assert "oidc~p-anna" not in catalog.users
 
 
-@pytest.mark.usefixtures("no_keys")
 def test_a_second_round_writes_no_right_anew(access_sync: ModuleType, catalog: FakeCatalog) -> None:
     groups = {"domain-sales-owner": [SALES]}
     sync_sales(access_sync, catalog, groups, ["owner"])
@@ -186,7 +172,6 @@ def test_the_brake_on_withdrawing_everything_at_once(
     assert access_sync.most_domains_gone(groups, roles) is gone
 
 
-@pytest.mark.usefixtures("no_keys")
 def test_the_contract_test_reads_gold_and_nothing_else(
     access_sync: ModuleType, catalog: FakeCatalog
 ) -> None:
@@ -233,42 +218,75 @@ class Round:
     ) -> None:
         self.sync, self.catalog = sync, catalog
         self.groups: dict[str, list[dict[str, str]]] = {}
+        # What does not answer in this round: a domain in the lake, or a whole store.
         self.failing: set[str] = set()
+        self.reached: list[tuple[str, str]] = []
         self.kept_connections = {"domain_gone", "landing_gone_writer", "someone_elses"}
         self.stored: dict[str, dict[str, str]] = {}
         self.retired: list[set[str]] = []
         self.retired_users: list[set[str]] = []
         self.deleted: list[str] = []
         self.withdraw_seen: list[bool] = []
+        self.lake_seen: list[str | None] = []
         monkeypatch.setenv("OIDC_PLATFORM_ADMIN_SECRET", "x")
-        monkeypatch.setenv("WAREHOUSE_CATALOG_PASSWORD", "x")
+        for name in ("WAREHOUSE_CATALOG_PASSWORD", "WAREHOUSE_ROLE_KEY"):
+            monkeypatch.setenv(name, "x")
+        for name in ("CLICKHOUSE_CATALOG_PASSWORD", "CLICKHOUSE_ROLE_KEY"):
+            monkeypatch.setenv(name, "x")
         monkeypatch.delenv("SYNC_ALLOW_MASS_WITHDRAWAL", raising=False)
         monkeypatch.setattr(sync, "token", lambda *_: "t")
         monkeypatch.setattr(sync, "Api", lambda base, _bearer: catalog if "8181" in base else None)
-        monkeypatch.setattr(sync, "memberships", lambda _keycloak: self.groups)
+        monkeypatch.setattr(sync, "memberships", self.memberships)
         monkeypatch.setattr(sync, "load_policy_data", lambda _groups: None)
-        monkeypatch.setattr(sync, "ensure_warehouse", lambda _catalog: catalog.WAREHOUSE)
+        monkeypatch.setattr(sync, "ensure_warehouse", self.ensure_warehouse)
         monkeypatch.setattr(sync, "identity", lambda *_, **__: None)
         monkeypatch.setattr(sync, "artifacts_key", lambda _domain: {"login": "k"})
-        monkeypatch.setattr(sync, "sync_domain", self.sync_domain)
+        monkeypatch.setattr(sync, "landing_key", lambda _domain, _kind: {"login": "k"})
+        monkeypatch.setattr(sync, "sync_lake_domain", self.sync_lake_domain)
+        monkeypatch.setattr(sync, "warehouse_role", self.warehouse_role)
+        monkeypatch.setattr(sync.clickhouse_access, "domain_users", self.domain_users)
         monkeypatch.setattr(sync, "share_tables", self.share_tables)
         monkeypatch.setattr(sync, "retire_warehouse_roles", self.retired.append)
         monkeypatch.setattr(sync.clickhouse_access, "retire_users", self.retired_users.append)
-        monkeypatch.setattr(sync.clickhouse_access, "ensure_readers", lambda: {"login": "k"})
+        monkeypatch.setattr(sync.clickhouse_access, "ensure_readers", self.ensure_readers)
         monkeypatch.setattr(sync, "ensure_airflow_roles", lambda _domains: None)
-        monkeypatch.setattr(sync, "store_connections", self.stored.update)
+        monkeypatch.setattr(sync, "store_connections", self.store_connections)
         monkeypatch.setattr(sync, "stored_connections", lambda: set(self.kept_connections))
         monkeypatch.setattr(
             sync.subprocess, "run", lambda command, **_: self.deleted.append(command[-1])
         )
 
-    def sync_domain(self, *arguments: object) -> tuple[dict, dict]:
-        domain = arguments[4]
-        if domain in self.failing:
-            raise RuntimeError("the catalog did not answer")
-        return {}, {f"landing_{domain}_writer": {"login": "k"}}
+    def memberships(self, _keycloak: None) -> dict[str, list[dict[str, str]]]:
+        self.reached.clear()
+        return self.groups
+
+    def reach(self, store: str, domain: str = "") -> None:
+        if {store, domain} & self.failing:
+            raise RuntimeError(f"the {store} did not answer")
+        self.reached.append((store, domain))
+
+    def ensure_warehouse(self, _catalog: FakeCatalog) -> str:
+        self.reach("lake")
+        return self.catalog.WAREHOUSE
+
+    def sync_lake_domain(self, *arguments: object) -> None:
+        self.reach("lake", arguments[3])
+
+    def warehouse_role(self, _domain: str) -> None:
+        self.reach("warehouse")
+
+    def ensure_readers(self) -> None:
+        self.reach("clickhouse")
+
+    def domain_users(self, _domain: str, _key: dict[str, str]) -> None:
+        self.reach("clickhouse")
+
+    def store_connections(self, connections: dict[str, dict[str, str]]) -> None:
+        assert self.reached == [], "the keys are stored before any store is asked anything"
+        self.stored.update(connections)
 
     def share_tables(self, *arguments: object) -> list[str]:
+        self.lake_seen.append(arguments[1])
         withdraw = arguments[3]
         self.withdraw_seen.append(withdraw)
         return []
@@ -300,10 +318,82 @@ def test_a_domain_that_fails_does_not_stop_the_others_and_the_round_fails(
     access_sync: ModuleType, a_round: Round
 ) -> None:
     a_round.failing = {"finance"}
-    with pytest.raises(RuntimeError, match="failed this round: finance"):
+    with pytest.raises(RuntimeError, match="failed this round: finance in the lake"):
+        access_sync.main()
+    assert ("lake", "sales") in a_round.reached
+
+
+def test_a_domain_without_keys_does_not_stop_the_others(
+    access_sync: ModuleType, a_round: Round, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def landing_key(domain: str, _kind: str) -> dict[str, str]:
+        if domain == "finance":
+            raise RuntimeError("no key")
+        return {"login": "k"}
+
+    monkeypatch.setattr(access_sync, "landing_key", landing_key)
+    with pytest.raises(RuntimeError, match="failed this round: keys of finance"):
         access_sync.main()
     assert "landing_sales_writer" in a_round.stored
     assert "landing_finance_writer" not in a_round.stored
+    # A key that failed is no reason to take away the one of the round before.
+    assert a_round.deleted == []
+
+
+@pytest.mark.parametrize("down", ["lake", "warehouse", "clickhouse"])
+def test_a_store_that_is_down_leaves_every_key_and_the_other_stores(
+    access_sync: ModuleType, a_round: Round, catalog: FakeCatalog, down: str
+) -> None:
+    catalog.roles = {"domain-gone-owner": "r-gone"}
+    a_round.failing = {down}
+    with pytest.raises(RuntimeError, match=f"(in|all domains in) the {down}"):
+        access_sync.main()
+    for domain in ("sales", "finance"):
+        assert {
+            f"landing_{domain}_writer",
+            f"landing_{domain}_reader",
+            f"artifacts_{domain}",
+            f"warehouse_{domain}",
+            f"clickhouse_{domain}",
+        } <= set(a_round.stored)
+    assert {store for store, _ in a_round.reached} == {"lake", "warehouse", "clickhouse"} - {down}
+    # Direct reads in the stores that answer are still taken away, and nothing else is.
+    assert a_round.withdraw_seen == [True]
+    assert a_round.lake_seen == [None if down == "lake" else catalog.WAREHOUSE]
+    assert "domain-gone-owner" in catalog.roles
+    assert a_round.retired == a_round.retired_users == []
+    assert a_round.deleted == []
+
+
+def test_a_failing_grant_of_trino_takes_neither_the_lake_nor_the_brake_away(
+    access_sync: ModuleType, a_round: Round, catalog: FakeCatalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def ensure_user(*_: object) -> None:
+        raise RuntimeError("no")
+
+    trino = access_sync.Identity("trino", "", "s-trino")
+    monkeypatch.setattr(access_sync, "identity", lambda *_, **__: trino)
+    monkeypatch.setattr(access_sync, "ensure_user", ensure_user)
+    catalog.roles = {f"domain-d{i}-owner": f"r-{i}" for i in range(4)}
+    with pytest.raises(RuntimeError, match="failed this round: trino in the lake"):
+        access_sync.main()
+    assert a_round.lake_seen == [catalog.WAREHOUSE]
+    assert a_round.withdraw_seen == [False]
+
+
+def test_without_the_lake_the_other_stores_are_still_shared(
+    access_sync: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr(access_sync, "share_lake_tables", lambda *_: asked.append("lake") or [])
+    monkeypatch.setattr(
+        access_sync, "share_warehouse_tables", lambda *_: asked.append("warehouse") or []
+    )
+    clickhouse = access_sync.clickhouse_access
+    monkeypatch.setattr(clickhouse, "share_tables", lambda *_: asked.append("clickhouse") or [])
+    monkeypatch.setattr(clickhouse, "close_strays", lambda: [])
+    assert access_sync.share_tables(None, None, {}, True) == []
+    assert asked == ["warehouse", "clickhouse"]
 
 
 def test_a_round_in_which_a_domain_failed_withdraws_only_the_direct_reads(
@@ -449,7 +539,7 @@ def test_on_kubernetes_the_secrets_of_a_domain_go_with_it(
     access_sync.main()
     assert access_sync.domain_connections("gone") <= on_kubernetes["removed"]
     # What a domain that is still there no longer has goes as well.
-    assert {"warehouse_sales", "test_sales__clickhouse"} <= on_kubernetes["removed"]
+    assert {"domain_sales", "test_sales"} <= on_kubernetes["removed"]
     assert "domain-gone-owner" not in catalog.roles
 
 

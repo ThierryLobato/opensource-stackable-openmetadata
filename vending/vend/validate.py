@@ -178,8 +178,7 @@ def _column_tests(schema_file: Path) -> dict[str, dict[str, list[str]]]:
     }
 
 
-def _dependency_issues(product: Product, dbt_dir: Path) -> list[str]:
-    products = load_valid_products(product.directory.parent.parent)
+def _dependency_issues(product: Product, products: list[Product], dbt_dir: Path) -> list[str]:
     issues = []
     same_name = [
         p.domain for p in products if p.name == product.name and p.domain != product.domain
@@ -240,9 +239,11 @@ def _lint_issues(product: Product) -> list[str]:
     return [f"datacontract lint failed:\n{(result.stdout + result.stderr).strip()}"]
 
 
-def validate_apps(root: Path) -> dict[str, list[str]]:
+def validate_apps(root: Path, loaded: list[Product] | None = None) -> dict[str, list[str]]:
     """App to what is wrong with it: an app reads products whose contract is active."""
-    products = {f"{p.domain}/{p.name}": p for p in load_valid_products(root / "products")}
+    if loaded is None:
+        loaded = load_valid_products(root / "products")
+    products = {f"{p.domain}/{p.name}": p for p in loaded}
     found = {}
     for definition in sorted((root / "apps").glob("*/app.yml")):
         issues = []
@@ -258,14 +259,20 @@ def validate_apps(root: Path) -> dict[str, list[str]]:
     return found
 
 
-def engine_warnings(directory: Path) -> list[str]:
+def _loaded(directory: Path, products: list[Product] | None) -> Product:
+    """The product among those already loaded; one that is not there is loaded for its error."""
+    found = [product for product in products or [] if product.directory == directory]
+    return found[0] if found else load_product(directory)
+
+
+def engine_warnings(directory: Path, products: list[Product] | None = None) -> list[str]:
     """Where a product's engine differs from what its recorded answers lead to.
 
     Not a problem: the tree advises and the team decides. It is worth a line, because the
     answers no longer say why the product is on this engine.
     """
     try:
-        product = load_product(directory)
+        product = _loaded(directory, products)
     except (FileNotFoundError, ValidationError):
         return []
     answers = product.spec.engine_choice
@@ -292,27 +299,36 @@ def _engine_choice_issues(product: Product) -> list[str]:
 
 
 def validate_product(
-    directory: Path, dbt_dir: Path, lint: bool = True, domains: set[str] | None = None
+    directory: Path,
+    dbt_dir: Path,
+    lint: bool = True,
+    domains: set[str] | None = None,
+    products: list[Product] | None = None,
+    metrics: dict[Path, list[str]] | None = None,
 ) -> list[str]:
     """Return every problem found; an empty list means the product is valid.
 
     With `domains`, the set the identity provider knows, a product in any other
-    domain is a problem.
+    domain is a problem. `products` is every valid product and `metrics` what
+    `semantic.defined_metrics` gives for them, for a caller that checks many products
+    and reads them once.
     """
     try:
-        product = load_product(directory)
+        product = _loaded(directory, products)
     except FileNotFoundError as error:
         return [f"missing file: {error.filename}"]
     except ValidationError as error:
         return _format(error)
+    if products is None:
+        products = load_valid_products(directory.parent.parent)
 
     issues = (
         _engine_choice_issues(product)
         + _contract_issues(product)
         + _model_issues(product, dbt_dir)
         + _landing_issues(product, dbt_dir)
-        + _dependency_issues(product, dbt_dir)
-        + semantic.semantic_issues(product, load_valid_products(directory.parent.parent))
+        + _dependency_issues(product, products, dbt_dir)
+        + semantic.semantic_issues(product, products, metrics)
     )
     if domains is not None and product.domain not in domains:
         issues.append(

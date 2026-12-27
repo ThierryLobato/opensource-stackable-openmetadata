@@ -1,0 +1,17 @@
+-- sqlfluff:dialect:[[ dialect ]]
+-- The landing zone keeps every load; silver is the latest one, so a record that is gone
+-- at the source is gone here too.
+WITH ranked AS (
+    SELECT
+        *,  -- noqa: AM04
+        ROW_NUMBER() OVER (PARTITION BY [[ key ]] ORDER BY _dlt_id) AS load_rank
+    FROM {{ ref('[[ product ]]__raw_[[ resource ]]') }}
+    WHERE _dlt_load_id = (
+        SELECT MAX(loads._dlt_load_id) FROM {{ ref('[[ product ]]__raw_[[ resource ]]') }} AS loads
+    )
+)
+
+-- Replace the star with typed, renamed columns once the source shape is known.
+SELECT * EXCEPT (load_rank)  -- noqa: AM04
+FROM ranked
+WHERE load_rank = 1

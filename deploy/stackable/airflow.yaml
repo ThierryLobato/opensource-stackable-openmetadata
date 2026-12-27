@@ -100,7 +100,7 @@ spec:
             env:
               - {name: OIDC_AIRFLOW_SECRET, valueFrom: {secretKeyRef: {name: env-airflow, key: OIDC_AIRFLOW_SECRET}}}
     config:
-      resources: {cpu: {min: 100m, max: "1"}, memory: {limit: 1536Mi}}
+      resources: {cpu: {min: 100m, max: "1"}, memory: {limit: 1Gi}}
     roleGroups:
       default: {replicas: 1}
   schedulers:

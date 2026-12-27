@@ -12,13 +12,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # A newer push to a pull request replaces the run; every commit on main is checked.
+  # A newer push to a pull request replaces the run. On main each push has a group of its
+  # own: one that waited behind another would be replaced by the next, and the paths it
+  # brought would never be checked.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # A pull request runs the jobs its paths call for; scripts/ci_areas.py holds which.
-  # A push to main and the weekly run do everything.
+  # A push to main runs those of the paths it brought; the weekly run does everything.
   changes:
     name: What changed
     runs-on: ubuntu-latest
@@ -38,12 +40,15 @@ jobs:
         id: areas
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            git diff --name-only "$BASE...HEAD" > "$RUNNER_TEMP/changed"
-          else
-            echo .github/workflows/ci.yml > "$RUNNER_TEMP/changed"
-          fi
+          everything() { echo .github/workflows/ci.yml > "$RUNNER_TEMP/changed"; }
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) git diff --name-only "$BASE...HEAD" > "$RUNNER_TEMP/changed" ;;
+            # A first push has no commit before it, and a forced one may have lost it.
+            push) git diff --name-only "$BEFORE" HEAD > "$RUNNER_TEMP/changed" 2> /dev/null || everything ;;
+            *) everything ;;
+          esac
           python3 scripts/ci_areas.py < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
 
   checks:
@@ -154,14 +159,15 @@ jobs:
           echo "COMPOSE_PROFILES=catalog,bi" >> .env
           uv run poe up
       - name: Health check
-        # The access sync needs a round or two before every key and role is there.
+        # Once more after a failure: the access sync may need a second round before every
+        # key and role is there.
+        env:
+          PYTHONUNBUFFERED: "1"
         run: |
-          for attempt in 1 2 3 4 5 6 7 8; do
-            if uv run poe health; then exit 0; fi
-            echo "attempt $attempt failed"
-            sleep 60
-          done
-          exit 1
+          if uv run poe health; then exit 0; fi
+          echo "first attempt failed"
+          sleep 60
+          uv run poe health
       - name: What ran, if it failed
         if: failure()
         run: |

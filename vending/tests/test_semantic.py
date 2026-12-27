@@ -7,7 +7,7 @@ import yaml
 
 from vend import scaffold
 from vend.product import load_product
-from vend.semantic import SEMANTIC_FILE, metrics
+from vend.semantic import SEMANTIC_FILE, defined_metrics, metrics, semantic_issues
 from vend.validate import validate_product
 
 TABLE = "orders__fct_orders"
@@ -199,4 +199,17 @@ def test_a_metric_name_is_used_by_one_product(repo: Path, product_dir: Path, sto
     assert any(
         "stores_stores_count is also defined by sales/stores" in issue
         for issue in issues(repo, product_dir)
+    )
+
+
+def test_the_metrics_of_the_other_products_may_be_read_once_for_all(
+    repo: Path, product_dir: Path, stores: Path
+) -> None:
+    model(lambda m: m["datasets"][0]["metrics"][0].update(name="stores_stores_count"))(product_dir)
+    products = [load_product(product_dir), load_product(stores)]
+    defined = defined_metrics(products)
+    assert defined == {product_dir: ["stores_stores_count"], stores: ["stores_stores_count"]}
+    assert semantic_issues(products[0], products, defined) == semantic_issues(products[0], products)
+    assert any(
+        "also defined by sales/stores" in i for i in semantic_issues(*products[:1], products)
     )

@@ -9,7 +9,7 @@ from typing import Annotated
 import typer
 from pydantic import ValidationError
 
-from vend import codeowners, dependencies, engine_tree, idp, idp_admin, scaffold
+from vend import codeowners, dependencies, engine_tree, idp, idp_admin, scaffold, semantic
 from vend.product import (
     Engine,
     Product,
@@ -247,18 +247,22 @@ def validate(
             os.environ.get("VEND_IDP_CLIENT", "domain-reader"),
             os.environ["OIDC_DOMAIN_READER_SECRET"],
         )
+    products = load_valid_products(root / "products")
+    metrics = semantic.defined_metrics(products)
     failed = 0
     for directory in directories:
-        issues = validate_product(directory, root / "dbt", lint=lint, domains=domains)
+        issues = validate_product(
+            directory, root / "dbt", lint=lint, domains=domains, products=products, metrics=metrics
+        )
         label = f"{directory.parent.name}/{directory.name}"
         typer.echo(f"{'FAIL' if issues else 'ok  '}  {label}")
         for issue in issues:
             typer.echo(f"      {issue}")
-        for warning in engine_warnings(directory):
+        for warning in engine_warnings(directory, products):
             typer.echo(f"      note: {warning}")
         failed += bool(issues)
     typer.echo(f"{len(directories) - failed} of {len(directories)} products valid")
-    for name, issues in validate_apps(root).items():
+    for name, issues in validate_apps(root, products).items():
         typer.echo(f"{'FAIL' if issues else 'ok  '}  app {name}")
         for issue in issues:
             typer.echo(f"      {issue}")

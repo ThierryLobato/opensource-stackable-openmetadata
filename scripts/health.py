@@ -2,6 +2,7 @@
 that the least-privilege rules this stack already enforces still hold."""
 
 import base64
+import functools
 import json
 import os
 import subprocess
@@ -229,17 +230,23 @@ def roles_are_plain() -> bool:
     return plain.stdout.strip() == str(len(SERVICE_ROLES)) and elevated.stdout.strip() == "0"
 
 
+# Prints each database the role given first gets into.
+REACHED_DATABASES = """
+role=$1
+shift
+for database in "$@"; do
+    psql -U "$role" -d "$database" -tAc 'SELECT 1' >/dev/null 2>&1 && echo "$database"
+done
+exit 0
+"""
+
+
 def role_is_confined(role: str) -> Callable[[], bool]:
     """A service role reaches its own database and none of the others."""
 
     def check() -> bool:
-        own = compose("postgres", "psql", "-U", role, "-d", role, "-tAc", "SELECT 1")
-        others = [
-            compose("postgres", "psql", "-U", role, "-d", other, "-tAc", "SELECT 1")
-            for other in SERVICE_ROLES
-            if other != role
-        ]
-        return own.returncode == 0 and all(other.returncode != 0 for other in others)
+        reached = compose("postgres", "sh", "-c", REACHED_DATABASES, "sh", role, *SERVICE_ROLES)
+        return reached.returncode == 0 and reached.stdout.split() == [role]
 
     return check
 
@@ -286,7 +293,8 @@ def holds_no_foreign_secret(service: str, env: dict[str, str]) -> Callable[[], b
 
 
 # dbt reaches the catalog, the warehouse and ClickHouse as a domain, so the check borrows the first
-# domain identity Airflow holds for each. It stays inside the container; nothing is printed.
+# domain identity Airflow holds for each. It stays inside the container; all that is printed
+# is which of the targets given answered.
 DBT_AS_DOMAIN = """
 import json, os, subprocess, sys
 
@@ -294,24 +302,46 @@ def connections(*arguments):
     command = ["airflow", "connections", *arguments, "-o", "json"]
     return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
 
-name = next(c["conn_id"] for c in connections("list") if c["conn_id"].startswith("domain_"))
-identity = connections("get", name)[0]
+names = [c["conn_id"] for c in connections("list")]
+
+def first(prefix):
+    return connections("get", next(name for name in names if name.startswith(prefix)))[0]
+
+identity = first("domain_")
 os.environ.update(LAKE_CLIENT_ID=identity["login"], LAKE_CLIENT_SECRET=identity["password"])
 for store in ("warehouse", "clickhouse"):
-    name = next(c["conn_id"] for c in connections("list") if c["conn_id"].startswith(f"{store}_"))
-    role = connections("get", name)[0]
+    role = first(f"{store}_")
     for part, field in (("HOST", "host"), ("USER", "login"), ("PASSWORD", "password")):
         os.environ[f"{store.upper()}_{part}"] = role[field]
 token = subprocess.run(
     ["python", "/opt/platform/access/access_token.py"], capture_output=True, text=True, check=True
 )
 os.environ["TRINO_TOKEN"] = token.stdout.strip()
-os.execvp("dbt", ["dbt", "debug", "--target", sys.argv[1], "--project-dir", "/opt/platform/dbt"])
+reached = {}
+for target in sys.argv[1:]:
+    debug = ["dbt", "debug", "--target", target, "--project-dir", "/opt/platform/dbt"]
+    reached[target] = subprocess.run(debug, capture_output=True, check=False).returncode == 0
+print(json.dumps(reached))
 """
 
 
-def dbt_check(target: str) -> Callable[[], bool]:
-    return lambda: compose_ok("airflow-scheduler", "python", "-c", DBT_AS_DOMAIN, target)
+def dbt_checks() -> list[tuple[str, Callable[[], bool]]]:
+    """A check per dbt target. The identities are the same for all, so they are fetched once."""
+
+    @functools.cache
+    def reached() -> dict[str, bool]:
+        result = compose("airflow-scheduler", "python", "-c", DBT_AS_DOMAIN, *DBT_TARGETS)
+        lines = result.stdout.strip().splitlines()
+        try:
+            found = json.loads(lines[-1]) if result.returncode == 0 and lines else {}
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def check(target: str) -> Callable[[], bool]:
+        return lambda: reached().get(target, False)
+
+    return [(f"dbt target {target}", check(target)) for target in DBT_TARGETS]
 
 
 def probe(
@@ -434,7 +464,7 @@ def main() -> int:
         ("identity provider: the realm is as realm.json has it", lambda: realm_is_current(env)),
         ("lakekeeper", lambda: http_ok(f"http://localhost:{env['LAKEKEEPER_PORT']}/health")),
         ("object storage", lambda: compose_ok("s3", "mc", "ready", "local")),
-        *((f"dbt target {target}", dbt_check(target)) for target in DBT_TARGETS),
+        *dbt_checks(),
         (
             "least privilege: people see only the DAGs of their domain",
             lambda: airflow_follows_domains(env),

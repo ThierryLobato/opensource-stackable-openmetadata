@@ -97,6 +97,29 @@ def test_other_engines_read_landing_their_own_way_and_set_their_lint_dialect(
     assert product["engine"] == engine.value
 
 
+@pytest.mark.parametrize(
+    ("engine", "reads_bronze"),
+    [
+        (Engine.DUCKDB, 2),
+        (Engine.SPARK, 2),
+        (Engine.CLICKHOUSE, 2),
+        (Engine.POSTGRES, 2),
+        # Trino cannot leave the rank out of a star, so it joins the rows back.
+        (Engine.TRINO, 3),
+    ],
+)
+def test_silver_reads_bronze_no_more_than_the_engine_needs(
+    tmp_path: Path, request_orders: scaffold.ScaffoldRequest, engine: Engine, reads_bronze: int
+) -> None:
+    files = scaffold.plan(replace(request_orders, engine=engine), tmp_path)
+    sql = files[tmp_path / "dbt/models/sales/orders/silver/orders__orders.sql"]
+    assert sql.count("{{ ref('orders__raw_orders') }}") == reads_bronze
+    assert ("JOIN" in sql) == (engine is Engine.TRINO)
+    # The rank picks the row and is no column of silver.
+    if "AS load_rank" in sql and engine is not Engine.TRINO:
+        assert "SELECT * EXCEPT (load_rank)" in sql
+
+
 def test_every_engine_names_its_own_landing_source(
     tmp_path: Path, request_orders: scaffold.ScaffoldRequest
 ) -> None:

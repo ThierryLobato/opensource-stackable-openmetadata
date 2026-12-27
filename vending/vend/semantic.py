@@ -165,8 +165,18 @@ def _valid(product: Product) -> dict | None:
     return model if model is not None and _VALIDATOR.is_valid(model) else None
 
 
-def semantic_issues(product: Product, products: list[Product]) -> list[str]:
-    """Every problem in the product's semantic model; none when it has no model."""
+def defined_metrics(products: list[Product]) -> dict[Path, list[str]]:
+    """Product directory to the names of the metrics its valid model defines."""
+    return {product.directory: _metric_names(_valid(product) or {}) for product in products}
+
+
+def semantic_issues(
+    product: Product, products: list[Product], defined: dict[Path, list[str]] | None = None
+) -> list[str]:
+    """Every problem in the product's semantic model; none when it has no model.
+
+    `defined` is what `defined_metrics` gives for the products, read once for many calls.
+    """
     try:
         model = load(product)
     except yaml.YAMLError as error:
@@ -218,10 +228,12 @@ def semantic_issues(product: Product, products: list[Product]) -> list[str]:
     issues += [
         f"metric {name} is defined twice" for name in sorted(set(names)) if names.count(name) > 1
     ]
+    if defined is None:
+        defined = defined_metrics(products)
     for other in products:
         if other.directory == product.directory:
             continue
-        taken = set(_metric_names(_valid(other) or {})) & set(names)
+        taken = set(defined.get(other.directory, ())) & set(names)
         issues += [
             f"metric {name} is also defined by {other.domain}/{other.name}; a metric has "
             "one definition"

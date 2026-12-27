@@ -1,0 +1,11 @@
+-- sqlfluff:dialect:[[ dialect ]]
+-- Replace the star with typed, renamed columns once the source shape is known.
+SELECT DISTINCT ON (landed.[[ key ]]) landed.*  -- noqa: AM04
+FROM {{ ref('[[ product ]]__raw_[[ resource ]]') }} AS landed
+-- The landing zone keeps every load; silver is the latest one, so a record that is gone
+-- at the source is gone here too.
+WHERE
+    landed._dlt_load_id = (
+        SELECT MAX(loads._dlt_load_id) FROM {{ ref('[[ product ]]__raw_[[ resource ]]') }} AS loads
+    )
+ORDER BY landed.[[ key ]], landed._dlt_id

@@ -12,6 +12,8 @@ WITH ranked AS (
 )
 
 -- Replace the star with typed, renamed columns once the source shape is known.
+-- Trino has no star that leaves a column out, so the rank is joined back: with the columns
+-- named, select them from `ranked` and drop the join.
 SELECT landed.*  -- noqa: AM04
 FROM {{ ref('[[ product ]]__raw_[[ resource ]]') }} AS landed
 INNER JOIN ranked ON landed._dlt_id = ranked._dlt_id
